@@ -36,6 +36,8 @@ describe('iniciarRecepcion — TSK-015-N28-1 (ceish_test_db)', () => {
   let app: INestApplication;
   let ds: DataSource;
   let usuarioId: number;
+  // Usuario que el guard inyecta en cada petición; el caso de atomicidad lo cambia por uno inexistente.
+  let solicitanteId: number;
 
   const api = () => request(app.getHttpServer());
 
@@ -105,7 +107,7 @@ describe('iniciarRecepcion — TSK-015-N28-1 (ceish_test_db)', () => {
         canActivate: (context: any) => {
           const req = context.switchToHttp().getRequest();
           req.user = {
-            id: usuarioId,
+            id: solicitanteId,
             email: 'e2e-n28-1@ceish.test',
             roles: ['SECRETARIA'],
             permissions: [],
@@ -133,6 +135,7 @@ describe('iniciarRecepcion — TSK-015-N28-1 (ceish_test_db)', () => {
       'SELECT id FROM catalogos.usuarios ORDER BY id LIMIT 1',
     );
     usuarioId = usuario[0].id as number;
+    solicitanteId = usuarioId;
     await cleanup();
   });
 
@@ -177,5 +180,45 @@ describe('iniciarRecepcion — TSK-015-N28-1 (ceish_test_db)', () => {
 
     expect(await recepcionesDelProtocolo(id)).toBe(1);
     expect(await filasDelProtocolo(id)).toEqual(antes);
+  });
+
+  it('atomicidad: si falla la recepción (FK creado_por) después del checklist, no queda versión, checklist ni versionActualId', async () => {
+    const id = await crearProtocolo('atomicidad');
+    const versionAntes = await ds.query(
+      'SELECT version_actual_id FROM public.protocolos WHERE id = $1',
+      [id],
+    );
+
+    // Usuario inexistente: la FK recepciones.creado_por rechaza la inserción de la recepción,
+    // que es el último paso y viene después de escribir la versión y el checklist.
+    solicitanteId = 999999999;
+    let respuesta: { status: number };
+    try {
+      respuesta = await api().post(`/api/reception/protocol/${id}/start`);
+    } finally {
+      solicitanteId = usuarioId;
+    }
+
+    expect(respuesta.status).not.toBe(409);
+    expect(respuesta.status).toBeGreaterThanOrEqual(400);
+
+    const versiones = await ds.query(
+      'SELECT count(*)::int AS n FROM public.versiones_protocolo WHERE protocolo_id = $1',
+      [id],
+    );
+    expect(versiones[0].n).toBe(0);
+    expect(await filasDelProtocolo(id)).toEqual({
+      n: 0,
+      claves: 0,
+      versiones: 0,
+    });
+    expect(await recepcionesDelProtocolo(id)).toBe(0);
+    const versionDespues = await ds.query(
+      'SELECT version_actual_id FROM public.protocolos WHERE id = $1',
+      [id],
+    );
+    expect(versionDespues[0].version_actual_id).toEqual(
+      versionAntes[0].version_actual_id,
+    );
   });
 });
