@@ -2,7 +2,7 @@
 
 **Código de Especificación:** `specs/003-flujo-mvp/spec.md`  
 **Proyecto:** CEISH-ESPOCH Backend  
-**Versión:** 1.7.0  
+**Versión:** 1.7.1  
 **Estado:** Aprobado  
 **Historial:** 2026-10-10 — v1.4.0: alineado con decisiones de Secretaría/Tutor (ver Pendientes por confirmar)  
 **Historial:** 2026-10-10 — v1.4.1: RF-ALR renovación cambia a `alerta_renovacion_offsets_dias` [90, 60, 15]; HU-015 EARS 3 usa el parámetro  
@@ -20,6 +20,7 @@
 **Historial:** 2026-11-27 — v1.6.8: el resultado del pleno por protocolo es **calculado e inmutable** (decisión 27/11/2026, reemplaza la decisión 3 de RF-17.1, registro manual por la Secretaría). Regla de combinación de los dictámenes (`resultado_id` 1/2/3), precondición de asignaciones activas completas, cálculo al leer, congelación en la primera carta (`resolucion.cartas_firmadas.resultado`), reemplazos sin recalcular, sin escritura en `convocatoria_protocolos.dictamen_*` ni en el historial, sin migración. N08 (`PATCH …/resultado`) responde 410; bloqueo legacy por versión; contexto N25 con `estadoResultado`, `resultadoCalculado` y `resumenDictamenes` por conteo; el cliente deja de enviar `anexoCodigo`. Corrige la referencia a `determineResolutionType` (`resolutions.service.ts:79-89`).
 **Historial:** 2026-11-27 — v1.6.9: la carta firmada se sube solo con la reunión realizada (instante `fecha_reunion` posterior a `NOW()` de la base; sin fecha o futura → 409) y solo si la convocatoria no está `CANCELADA`; una carta por versión evaluada (409 si otra convocatoria de la misma versión ya tiene carta). El contexto de la convocatoria sin carta propia muestra `CONGELADO` y la convocatoria donde se resolvió. Nota: cuando exista N16 (cierre de sesión) se exigirá además `CONCLUIDA`. Comprobado en `ceish_db` (27/11/2026): `fecha_reunion` guarda la hora real; `convocatorias.hora` está vacía en todas las filas.
 **Historial:** 2026-11-28 — v1.7.0: solicitudes de documentos en la subsanación de versión mayor (decisión de la usuaria del 28/11/2026; el documento de referencia `decision-solicitud-documentos-v2-2026-11-28` no está en el repositorio). La Secretaría solicita documentos solo en M1 (validación documental inicial) y M2 (carta consolidada `APROBADO_CON_CONDICION`, Anexo 15, que crea la v2.0); cada solicitud se elige de un listbox del catálogo. Nuevos RF-14.2 a RF-14.9 (RF-14.9: verificación del Paso 0 en `ceish_db`, solo lectura, 28/11/2026); pendientes en Secciones 8 y 9; tareas TSK-015-N28 (fase 1) y TSK-015-N29 (diseño) en `tasks-rf15-seguimiento.md`.
+**Historial:** 2026-11-28 — v1.7.1: RF-14.10 (asignación de las filas duplicadas de `protocolo_requisitos` a versiones: ganadora, respaldo, guardas, clave con `COALESCE`, restricción única en `versiones_protocolo`, retiro futuro de la tabla de respaldo) y RF-14.11 (`iniciarRecepcion` escribe `version_id`, transaccional e idempotente); se registra la verificación de `ec1234c` (hipótesis del código vacío no confirmada) y la medición de `ceish_test_db`.
 
 ---
 
@@ -207,6 +208,23 @@ Especificar las reglas operativas, funcionales y de integridad para:
   - **Creación de la v2.0** (`version-subsanacion.service.ts:26-68`, `crearSiguiente`): versión nueva en estado 21 (`:46`); protocolo a 21 (`:57`); recepción nueva con `ProtocolStatus.INICIADO` = 9 (`:61-68`; `protocol-status.enum.ts:2`). **Hallazgo**: el paso 4 (`:70-83`) pone en `NO_PRESENTADO` los requisitos del protocolo que no estén APROBADO ni NO_APLICA, **sin filtrar por versión**: hoy modifica la versión anterior en sitio. N28-2 lo reemplaza.
   - **`InheritEvaluatorsUseCase`** (`inherit-evaluators.use-case.ts:25`): registrado en `evaluations.module.ts:246-248` y `:276`; sin llamadas en código de producción (solo su spec). Su comentario dice «4 evaluadores».
   - **Discrepancia de plazo** (ver Sección 8): 30 en BD y código; 15 días laborables en PET 4.1.4, SRS y UC-02.
+
+- **RF-14.10 (v1.7.1, asignación de filas duplicadas y clave única; TSK-015-N28-1)**: decisiones de la usuaria del 28/11/2026, aplicadas en la migración de PR-1:
+  1. **Ganadora por (protocolo, clave)**: primero la fila cuyo nombre existe en `catalogos.tipos_documento.nombre`; después la de estado más avanzado; después el `id` menor. Los 4 pares `PRESENTADO` sin documentos (protocolos 29, 30, 68 y 69) se conservan según esta regla y se listan en el informe de PR-1.
+  2. **Perdedoras**: se copian a `public.protocolo_requisitos_respaldo_n28` y después se eliminan con DELETE real. Si una perdedora tiene filas en `recepcion.documentos.requisito_id`, la migración aborta (guarda).
+  3. **Protocolos 152, 153, 154, 155, 162 y 164**: sin copias de la versión 2; solo se asigna `version_id` de la versión 1.
+  4. **Clave**: `codigo_requisito`; si está vacío, `nombre_requisito`. Se expresa como `COALESCE(NULLIF(btrim(codigo_requisito), ''), nombre_requisito)`.
+  5. **Tabla de respaldo** `public.protocolo_requisitos_respaldo_n28` (aditiva). **Retiro futuro**: se elimina en una tarea aparte cuando la migración quede validada en `ceish_db`.
+  6. **Restricción única** `(protocolo_id, numero_version)` en `versiones_protocolo`, con guarda de duplicados previa a la restricción.
+  7. **Documentos**: los que tienen `requisito_id` y no tienen `version_id` quedan ligados a la versión 1.
+  - **Índice único** de `protocolo_requisitos`: `(protocolo_id, version_id, COALESCE(NULLIF(btrim(codigo_requisito), ''), nombre_requisito))`. Sustituye a `(protocolo_id, version_id, codigo_requisito)` de N28-1 original, porque 106 filas tienen código vacío y el índice sobre la columna dejaría pasar sus duplicados.
+  - **Orden de entrega**: PR-1 (N28-1) → PR-2 (N28-2 y N28-3) → PR-3 (N28-4 a N28-6). N28-7 y N28-8 después.
+  - **Cifras de referencia (`ceish_db`, Paso 0, 28/11/2026)**: 1 583 filas → 1 454 (129 eliminadas); 129 filas en el respaldo; 106 filas con código vacío sin cambio; documentos 536 totales y 332 con requisito sin cambio; 57 filas en los 6 protocolos con versión 2 sin cambio.
+  - **Medición en `ceish_test_db` (solo lectura, 28/11/2026)**: 1 455 filas en 119 protocolos; 140 pares (protocolo, código) y 129 pares (protocolo, clave); 106 filas con código vacío; 464 documentos (260 con requisito, 176 con `version_id`); 140 versiones en 135 protocolos; versión 2 en los protocolos 152, 153, 154, 155 y 162. **Estas cifras no coinciden con `ceish_db`**: el resultado esperado en `ceish_test_db` se recalcula en la verificación de PR-1 y no se asume 1 454.
+  - **Hipótesis de `git show ec1234c` (código vacío): NO CONFIRMADA.** El commit sustituye el código fijo por `doc.codigoAnexo` en `requirements.service.ts`, y si está vacío asigna el respaldo `REQ_<id>`; esa ruta no escribe códigos vacíos. El origen de las 106 filas queda sin establecer.
+  - **Contradicción con la spec (resuelta en v1.7.1)**: el índice `(protocolo_id, version_id, codigo_requisito)` de N28-1 original se sustituye por la expresión `COALESCE` anterior.
+- **RF-14.11 (v1.7.1, `iniciarRecepcion`; TSK-015-N28-1)**: `iniciarRecepcion` escribe `version_id` en las filas del checklist. Es transaccional e idempotente: bloquea la versión con `SELECT … FOR UPDATE` (o captura el error 23505 y relee). Dos llamadas concurrentes producen una sola recepción y un solo lote de filas; el segundo llamador recibe la recepción existente, **sin error** (cambia el `ConflictException` actual de `reception.service.ts`, decisión de la usuaria). No cambia los lectores ni el reset: eso es N28-2 y N28-3.
+- **Tabla de respaldo y retiro**: `public.protocolo_requisitos_respaldo_n28` se crea en PR-1 y se retira en una tarea futura, cuando la migración esté validada en `ceish_db`.
 
 ### RF-15: Informes de Inicio, Avance (Anexo 18), Fin (Anexo 8), Agenda de Entregables y Seguimiento
 - **RF-15.1**: El sistema debe pre-llenar y controlar la agenda de entregables periódicos e informe final de protocolos aprobados a partir de los metadatos de `catalogos.tipos_estudio` (`requiere_informe_inicio`, `requiere_informe_final`, `periodicidad_informe_dias`), permitiendo la edición por Presidencia/Secretaría y la recepción del **Informe de Inicio de Actividades** (plazo: `plazo_informe_inicio_dias` días desde la notificación de aprobación), **Anexo 18 (Avance)** y **Anexo 8 (Cierre/Fin)**. Los informes de seguimiento son evaluados por los **mismos pares evaluadores** del protocolo; la Secretaría solo controla plazos y los lleva a la sesión. — CS-11, rediseño 27/10/2026
@@ -552,4 +570,4 @@ Especificar las reglas operativas, funcionales y de integridad para:
 | 20 | v2.0 con solo modificaciones menores (PET 4.2.2, expedita): ¿pasa por convocatoria? | RF-14 | PENDIENTE |
 | 21 | Plazo documental: ¿30 días (BD y Secretaría) o 15 días laborables (PET 4.1.4, SRS, UC-02)? | RF-14.6, RF-07.1 | PENDIENTE |
 | 22 | Plazo de la v2.0 (`plazo_condicion_dias`, [PROPUESTA] 30) y efecto del vencimiento según PET 4.2.4 (verificar el texto del PET) | RF-14.6 | PENDIENTE |
-| 23 | Asignación de los 140 pares (protocolo, código) duplicados a versiones, antes de N28-1 | RF-14.9, TSK-015-N28-1 | PENDIENTE (bloqueante de N28-1) |
+| 23 | Asignación de los 140 pares (protocolo, código) duplicados a versiones, antes de N28-1 | RF-14.9, TSK-015-N28-1 | DECIDIDA (v1.7.1, RF-14.10); se aplica en TSK-015-N28-1 (PR-1) |
