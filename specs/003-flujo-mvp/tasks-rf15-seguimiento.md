@@ -920,6 +920,9 @@
   - **N28-8 — e2e del ciclo completo**: condición → solicitudes → v2.0 → entrega → validación → convocatoria con los mismos evaluadores. Datos `ZZ_TEST_` y 0 residuos.
 - **Archivos afectados**: (lista de partida; confirmar en el Paso 0 de código)
   - `src/migrations/<timestamp>-ProtocoloRequisitosVersion.ts` — CREAR (N28-1; única migración nueva; la aplica la usuaria)
+  - `src/modules/reception/application/services/reception.service.ts` — MODIFICAR (N28-1: `iniciarRecepcion` transaccional, escribe `version_id`, RF-14.11; constructor recibe `DataSource`)
+  - `src/modules/protocols/infrastructure/database/protocol-requirement.entity.orm.ts` — MODIFICAR (N28-1: columna `versionId` nullable)
+  - `test/reception-iniciar-recepcion.e2e-spec.ts` — CREAR (N28-1, autorizado por la usuaria: concurrencia de `iniciarRecepcion` (b) y 409 de la llamada secuencial; datos `ZZ_TEST_N28_1_`, 0 residuos)
   - `src/modules/resolutions/application/services/version-subsanacion.service.ts` — MODIFICAR (N28-2, N28-5, N28-6)
   - `src/modules/resolutions/application/services/cartas-firmadas.service.ts` — MODIFICAR (N28-4, M2)
   - DTO de `POST …/cartas` (ruta por confirmar; `dtos/cartas-firmadas.dto.ts`) — MODIFICAR (N28-4: campo `solicitudes`)
