@@ -49,6 +49,7 @@ import { ResponseInterceptor } from '../src/shared/interceptors/response.interce
 import { IEmailServicePort } from '../src/modules/notifications/domain/ports/email.service.port';
 import { AuditService } from '../src/modules/audit/application/services/audit.service';
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
+import { BusinessDayCalculator } from '../src/shared/services/deadline-calculator.service';
 
 const PREFIX = 'ZZ_TEST_CAR_';
 const EMAIL_DOMAIN = '@e2e-car.test';
@@ -285,6 +286,7 @@ describe('Caracterización — POST /resolutions legacy, dictamen tipo 2 (ceish_
 
   it('POST /resolutions con dictamen tipo 2 deja el estado y la v2.0 del comportamiento actual', async () => {
     emailSpy.mockClear();
+    const inicio = new Date();
     const res = await api()
       .post('/api/resolutions')
       .set('Authorization', `Bearer ${secretariaToken}`)
@@ -316,8 +318,13 @@ describe('Caracterización — POST /resolutions legacy, dictamen tipo 2 (ceish_
     expect(v2.estado_id).toBe(ESTADO_EN_CONTROL);
     expect(v2.plazo_subsanacion_dias).toBe(30);
     expect(v2.dow).toBeLessThanOrEqual(5); // lunes a viernes
-    // 30 días hábiles son al menos 42 días naturales.
-    expect(v2.dias_naturales).toBeGreaterThanOrEqual(42);
+    // Plazo de 30 días hábiles desde hoy (Ecuador), calculado con BusinessDayCalculator.
+    const esperado = BusinessDayCalculator.calculateDetailedDeadline({
+      startDate: inicio,
+      businessDaysToAdd: 30,
+      holidays: [],
+    }).deadlineDateString;
+    expect(v2.limite).toBe(esperado);
 
     // Protocolo: apunta a la v2 y queda en 21.
     const [p] = await ds.query(
