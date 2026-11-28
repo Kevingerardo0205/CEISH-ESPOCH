@@ -95,7 +95,11 @@ export class ProtocolMapper {
       institutions: orm.institutions?.map((inst) =>
         InstitutionMapper.toResponse(inst),
       ),
-      checklist: orm.checklist?.map((req) => RequirementMapper.toResponse(req)),
+      checklist: orm.checklist
+        ? RequirementMapper.delaVersion(orm.checklist, orm.versionActualId).map(
+            (req) => RequirementMapper.toResponse(req),
+          )
+        : undefined,
 
       createdAt: orm.createdAt,
       updatedAt: orm.updatedAt,

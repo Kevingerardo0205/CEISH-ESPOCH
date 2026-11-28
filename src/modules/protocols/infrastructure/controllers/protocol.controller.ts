@@ -12,6 +12,7 @@ import {
 import { Request as ExpressRequest } from 'express';
 import { ProtocolsService } from '../../application/services/protocols.service';
 import { RequirementsService } from '../../application/services/requirements.service';
+import { RequirementMapper } from '../../application/mappers/requirement.mapper';
 import { CreateProtocolDto } from '../../application/dtos/create-protocol.dto';
 import { QueryProtocolDto } from '../../application/dtos/query-protocol.dto';
 import { ListProtocolsQueryDto } from '../../application/dtos/list-protocols-query.dto';
@@ -145,7 +146,11 @@ export class ProtocolController {
     }
 
     // RF-18.1 b (TSK-001.18): templateCode por fila, sin quitar ni renombrar campos.
-    const checklist = protocol.checklist || [];
+    // TSK-015-N28-3: solo el checklist de la versión vigente.
+    const checklist = RequirementMapper.delaVersion(
+      protocol.checklist,
+      protocol.versionActualId,
+    );
     const templateCodes = await this.requirementsService.resolveTemplateCodes(
       checklist.map((row) => row.requirementCode),
     );
