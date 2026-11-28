@@ -9,12 +9,12 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * - Guarda: una perdedora con filas en recepcion.documentos aborta con mensaje propio. La FK de documentos
  *   (sin ON DELETE) impediría el DELETE de todos modos; la guarda solo da el mensaje explícito.
  * - Perdedoras: se copian a public.protocolo_requisitos_respaldo_n28 y después se eliminan (DELETE real).
- * - Columna version_id nullable, FK a versiones_protocolo, backfill a la versión 1 (y documentos con requisito
- *   sin version_id a la versión de su requisito).
+ * - Columna version_id nullable, FK a versiones_protocolo, backfill de protocolo_requisitos a la versión 1.
+ *   No modifica recepcion.documentos (RF-14.10).
  * - Índice único (protocolo_id, version_id, clave) y restricción única (protocolo_id, numero_version).
  * No contiene BEGIN/COMMIT: TypeORM ejecuta cada migración en transacción.
  * down(): restaura las perdedoras desde el respaldo y quita restricción, índice, FK y columna.
- * Conserva la tabla de respaldo. No revierte version_id de documentos (ver RF-14.10).
+ * Conserva la tabla de respaldo. No modifica documentos, así que no hay nada que revertir en ellos.
  */
 export class ProtocoloRequisitosVersion2000000000005 implements MigrationInterface {
   public async up(queryRunner: QueryRunner): Promise<void> {
@@ -127,7 +127,7 @@ export class ProtocoloRequisitosVersion2000000000005 implements MigrationInterfa
       END $$;
     `);
 
-    // 7. Backfill a la versión 1 y vinculación de documentos con requisito sin version_id.
+    // 7. Backfill de protocolo_requisitos a la versión 1 (recepcion.documentos no se toca; RF-14.10).
     await queryRunner.query(`
       UPDATE public.protocolo_requisitos p
       SET version_id = v.id
@@ -135,14 +135,6 @@ export class ProtocoloRequisitosVersion2000000000005 implements MigrationInterfa
       WHERE v.protocolo_id = p.protocolo_id
         AND v.numero_version = 1
         AND p.version_id IS NULL
-    `);
-    await queryRunner.query(`
-      UPDATE recepcion.documentos d
-      SET version_id = p.version_id
-      FROM public.protocolo_requisitos p
-      WHERE d.requisito_id = p.id
-        AND d.version_id IS NULL
-        AND p.version_id IS NOT NULL
     `);
 
     // 8. Guarda: toda fila debe tener versión.
