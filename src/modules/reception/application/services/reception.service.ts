@@ -6,7 +6,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { Permission } from '../../../../shared/enums/permission.enum';
 import { IReceptionRepository } from '../../domain/ports/reception.repository.port';
 import { IProtocolRepository } from '../../../protocols/domain/ports/protocol.repository.port';
@@ -24,6 +24,8 @@ import {
 import { DocumentOrmEntity } from '../../../documents/infrastructure/database/document.entity.orm';
 import { ProtocolRequirementOrmEntity } from '../../../protocols/infrastructure/database/protocol-requirement.entity.orm';
 import { ProtocolVersionOrmEntity } from '../../../evaluations/infrastructure/database/protocol-version.entity.orm';
+import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
+import { ReceptionOrmEntity } from '../../infrastructure/database/reception.entity.orm';
 import { RequirementMapper } from '../../../protocols/application/mappers/requirement.mapper';
 import { ProtocolMapper } from '../../../protocols/application/mappers/protocol.mapper';
 
@@ -47,6 +49,8 @@ export class ReceptionService {
 
     @InjectRepository(ProtocolVersionOrmEntity)
     private readonly versionRepository: Repository<ProtocolVersionOrmEntity>,
+
+    private readonly dataSource: DataSource,
   ) {}
 
   /**
@@ -378,33 +382,6 @@ export class ReceptionService {
     if (!protocol)
       throw new NotFoundException(`Protocol ${protocolId} not found`);
 
-    // 1. Buscar o crear preventivamente la Versión 1 en versiones_protocolo
-    let version = await this.versionRepository.findOne({
-      where: { protocolId, versionNumber: 1 },
-    });
-    if (!version) {
-      version = await this.versionRepository.save({
-        protocolId,
-        versionNumber: 1,
-        submissionDate: new Date(),
-        statusId: 1, // Estado Inicial
-      });
-    }
-
-    // Actualizar la versión actual del protocolo
-    protocol.versionActualId = version.id;
-    await this.protocolRepository.save(protocol);
-
-    // 2. Comprobar si ya existe recepción para esta versión específica
-    const existingReception = await this.receptionRepository.findByVersionId(
-      version.id,
-    );
-    if (existingReception) {
-      throw new ConflictException(
-        `La recepción ya ha sido iniciada para la versión 1 del protocolo ${protocolId}`,
-      );
-    }
-
     const studyTypeCode =
       (protocol.studyType?.code as StudyTypeCode) || StudyTypeCode.IO;
     const calculatedRequirements =
@@ -417,31 +394,79 @@ export class ReceptionService {
         tesis: protocol.isThesis,
       });
 
-    // CRÍTICO 2: Evitar duplicar el checklist de requisitos si ya existen registros
-    const existingRequirements = await this.requirementRepository.find({
-      where: { protocolId },
-    });
+    const mensajeConflicto = `La recepción ya ha sido iniciada para la versión 1 del protocolo ${protocolId}`;
 
-    if (existingRequirements.length === 0) {
-      const checklist = calculatedRequirements.map((req) => ({
-        protocolId,
-        requirementCode: req.code,
-        requirementName: req.name,
-        status: RequirementStatus.NO_PRESENTADO,
-        pageCount: 0,
-      }));
-      await this.requirementRepository.save(checklist);
+    // Versión 1, recepción y checklist se escriben en una sola transacción (TSK-015-N28-1, RF-14.11).
+    // La versión 1 se bloquea con FOR UPDATE; si aún no existe, la restricción única
+    // (protocolo_id, numero_version) decide la carrera. El perdedor recibe el mismo 409 que una
+    // llamada secuencial y no crea filas.
+    let receptionId: number;
+    try {
+      receptionId = await this.dataSource.transaction(async (manager) => {
+        const versionRepo = manager.getRepository(ProtocolVersionOrmEntity);
+        let version = await versionRepo.findOne({
+          where: { protocolId, versionNumber: 1 },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!version) {
+          version = await versionRepo.save({
+            protocolId,
+            versionNumber: 1,
+            submissionDate: new Date(),
+            statusId: 1, // Estado Inicial
+          });
+        }
+
+        const existingReception = await manager
+          .getRepository(ReceptionOrmEntity)
+          .findOne({ where: { versionId: version.id } });
+        if (existingReception) throw new ConflictException(mensajeConflicto);
+
+        await manager
+          .getRepository(ProtocolOrmEntity)
+          .update(protocolId, { versionActualId: version.id });
+
+        const requirementRepo = manager.getRepository(
+          ProtocolRequirementOrmEntity,
+        );
+        const existingRequirements = await requirementRepo.count({
+          where: { protocolId, versionId: version.id },
+        });
+        if (existingRequirements === 0) {
+          const checklist = calculatedRequirements.map((req) => ({
+            protocolId,
+            versionId: version.id,
+            requirementCode: req.code,
+            requirementName: req.name,
+            status: RequirementStatus.NO_PRESENTADO,
+            pageCount: 0,
+          }));
+          await requirementRepo.save(checklist);
+        }
+
+        const reception = await manager.getRepository(ReceptionOrmEntity).save({
+          versionId: version.id,
+          createdByUserId,
+          receptionDate: new Date(),
+          statusId: 9,
+        });
+        return reception.id;
+      });
+    } catch (error) {
+      if (this.esViolacionUnica(error))
+        throw new ConflictException(mensajeConflicto);
+      throw error;
     }
 
-    const reception = await this.receptionRepository.save({
-      versionId: version.id, // Vinculación limpia con la versión actual
-      createdByUserId,
-      receptionDate: new Date(),
-      statusId: 9,
-    });
-
-    const fullReception = await this.receptionRepository.findById(reception.id);
+    const fullReception = await this.receptionRepository.findById(receptionId);
     return ReceptionMapper.toResponse(fullReception!);
+  }
+
+  private esViolacionUnica(error: unknown): boolean {
+    const codigo =
+      (error as { code?: string } | null)?.code ??
+      (error as { driverError?: { code?: string } } | null)?.driverError?.code;
+    return codigo === '23505';
   }
 
   async findOneByProtocolId(protocolId: number) {
