@@ -49,6 +49,7 @@ import { ResponseInterceptor } from '../src/shared/interceptors/response.interce
 import { IEmailServicePort } from '../src/modules/notifications/domain/ports/email.service.port';
 import { AuditService } from '../src/modules/audit/application/services/audit.service';
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
+import { BusinessDayCalculator } from '../src/shared/services/deadline-calculator.service';
 
 const PREFIX = 'ZZ_TEST_CAR_';
 const EMAIL_DOMAIN = '@e2e-car.test';
@@ -252,9 +253,9 @@ describe('Caracterización — POST /resolutions legacy, dictamen tipo 2 (ceish_
       ['CR_NO_PRESENTADO', 'NO_PRESENTADO'],
     ] as const) {
       await ds.query(
-        `INSERT INTO public.protocolo_requisitos (protocolo_id, codigo_requisito, nombre_requisito, estado)
-         VALUES ($1, $2, $3, $4)`,
-        [protocoloId, codigo, `${PREFIX}${codigo}`, estado],
+        `INSERT INTO public.protocolo_requisitos (protocolo_id, version_id, codigo_requisito, nombre_requisito, estado)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [protocoloId, versionId, codigo, `${PREFIX}${codigo}`, estado],
       );
     }
 
@@ -285,6 +286,7 @@ describe('Caracterización — POST /resolutions legacy, dictamen tipo 2 (ceish_
 
   it('POST /resolutions con dictamen tipo 2 deja el estado y la v2.0 del comportamiento actual', async () => {
     emailSpy.mockClear();
+    const inicio = new Date();
     const res = await api()
       .post('/api/resolutions')
       .set('Authorization', `Bearer ${secretariaToken}`)
@@ -316,8 +318,13 @@ describe('Caracterización — POST /resolutions legacy, dictamen tipo 2 (ceish_
     expect(v2.estado_id).toBe(ESTADO_EN_CONTROL);
     expect(v2.plazo_subsanacion_dias).toBe(30);
     expect(v2.dow).toBeLessThanOrEqual(5); // lunes a viernes
-    // 30 días hábiles son al menos 42 días naturales.
-    expect(v2.dias_naturales).toBeGreaterThanOrEqual(42);
+    // Plazo de 30 días hábiles desde hoy (Ecuador), calculado con BusinessDayCalculator.
+    const esperado = BusinessDayCalculator.calculateDetailedDeadline({
+      startDate: inicio,
+      businessDaysToAdd: 30,
+      holidays: [],
+    }).deadlineDateString;
+    expect(v2.limite).toBe(esperado);
 
     // Protocolo: apunta a la v2 y queda en 21.
     const [p] = await ds.query(
@@ -335,14 +342,28 @@ describe('Caracterización — POST /resolutions legacy, dictamen tipo 2 (ceish_
     expect(rec.estado_id).toBe(ESTADO_INICIADO);
     expect(rec.tiene_faltantes).toBe(false);
 
-    // Checklist: APROBADO y NO_APLICA intactos; el resto a NO_PRESENTADO.
-    const checklist: Array<{ codigo_requisito: string; estado: string }> =
+    // Checklist por versión (TSK-015-N28-2, RF-14.4 v1.7.2): la v1 conserva sus estados sin cambios.
+    const checklistV1: Array<{ codigo_requisito: string; estado: string }> =
       await ds.query(
         `SELECT codigo_requisito, estado FROM public.protocolo_requisitos
-        WHERE protocolo_id = $1 ORDER BY codigo_requisito`,
-        [protocoloId],
+        WHERE version_id = $1 ORDER BY codigo_requisito`,
+        [versionId],
       );
-    expect(checklist).toEqual([
+    expect(checklistV1).toEqual([
+      { codigo_requisito: 'CR_APROBADO', estado: 'APROBADO' },
+      { codigo_requisito: 'CR_NO_APLICA', estado: 'NO_APLICA' },
+      { codigo_requisito: 'CR_NO_PRESENTADO', estado: 'NO_PRESENTADO' },
+      { codigo_requisito: 'CR_PRESENTADO', estado: 'PRESENTADO' },
+    ]);
+
+    // La v2 tiene su propio conjunto: APROBADO y NO_APLICA conservados; el resto a NO_PRESENTADO.
+    const checklistV2: Array<{ codigo_requisito: string; estado: string }> =
+      await ds.query(
+        `SELECT codigo_requisito, estado FROM public.protocolo_requisitos
+        WHERE version_id = $1 ORDER BY codigo_requisito`,
+        [v2.id],
+      );
+    expect(checklistV2).toEqual([
       { codigo_requisito: 'CR_APROBADO', estado: 'APROBADO' },
       { codigo_requisito: 'CR_NO_APLICA', estado: 'NO_APLICA' },
       { codigo_requisito: 'CR_NO_PRESENTADO', estado: 'NO_PRESENTADO' },
