@@ -33,6 +33,6 @@ export class ProtocolRequirementOrmEntity extends BaseOrmEntity {
   @Column({ name: 'protocolo_id' })
   protocolId!: number;
 
-  @Column({ name: 'version_id', nullable: true })
+  @Column({ name: 'version_id', type: 'integer', nullable: true })
   versionId?: number | null;
 }
