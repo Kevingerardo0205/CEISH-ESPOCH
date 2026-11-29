@@ -60,6 +60,8 @@ function crearServicio(protocolo: ReturnType<typeof crearProtocolo>) {
   const protocolRepository = {
     findById: jest.fn().mockResolvedValue(protocolo),
     save: jest.fn(),
+    // TSK-015-N28-4 (RF-14.8): sin solicitudes pendientes por defecto.
+    findSolicitudesSinDocumento: jest.fn().mockResolvedValue([]),
   };
   const requirementsService = {
     calcularRequeridos: jest
@@ -173,6 +175,21 @@ describe('ReceptionService — checklist de la versión vigente (TSK-015-N28-3)'
       const resultado = await service.finalizarRevision(PROTOCOLO_ID);
 
       expect(resultado.status).toBe('COMPLETO');
+    });
+
+    // TSK-015-N28-4 (RF-14.8, v1.7.4): guarda de solicitudes sin documento de la versión vigente.
+    it('con una solicitud sin documento en la versión vigente responde 409 y no cambia la recepción', async () => {
+      const { service, protocolRepository, reception } = crearServicio(
+        crearProtocolo([...v1, ...v2], VERSION_V2),
+      );
+      protocolRepository.findSolicitudesSinDocumento.mockResolvedValueOnce([
+        'Consentimiento informado',
+      ]);
+
+      await expect(service.finalizarRevision(PROTOCOLO_ID)).rejects.toThrow(
+        'Hay requisitos solicitados por la Secretaría sin documento en la versión vigente: Consentimiento informado.',
+      );
+      expect(reception.statusId).toBe(9);
     });
   });
 

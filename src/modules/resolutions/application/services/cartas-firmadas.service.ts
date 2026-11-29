@@ -29,12 +29,18 @@ import {
   ResultadoResolucionService,
   TipoResolucion,
 } from './resultado-resolucion.service';
-import { VersionSubsanacionService } from './version-subsanacion.service';
 import {
+  SolicitudResuelta,
+  VersionSubsanacionService,
+} from './version-subsanacion.service';
+import {
+  ANEXOS_CARTA,
   AnexoCarta,
   CABECERA_PDF,
   TAMANO_MAXIMO_CARTA_BYTES,
   anexoParaResultado,
+  codigoRequisitoCatalogo,
+  errorCantidadSolicitudesM2,
   esEstudioExento,
   etiquetaDecision,
   numeroVersionSiguiente,
@@ -45,6 +51,7 @@ import {
 import {
   RegistrarCartaFirmadaDto,
   SolicitarSubidaCartaDto,
+  SolicitudRequisitoDto,
 } from '../dtos/cartas-firmadas.dto';
 import { CartaFirmada } from '../../domain/entities/carta-firmada.entity';
 
@@ -60,6 +67,35 @@ const MENSAJE_PENDIENTE =
 
 /** Fila cruda de una consulta SQL nativa. */
 type Fila = Record<string, unknown>;
+
+const MENSAJE_SOLICITUD_DUPLICADA =
+  'La lista de solicitudes contiene el mismo documento más de una vez.';
+
+/** TSK-015-N28-4: true solo para la restricción única de la carta (uq_cartas_firmadas_*). */
+function esViolacionUnicaDeCarta(error: unknown): boolean {
+  const e = error as { code?: string; constraint?: string };
+  return (
+    e.code === '23505' &&
+    typeof e.constraint === 'string' &&
+    e.constraint.startsWith('uq_cartas_firmadas_')
+  );
+}
+
+/** Opción del listbox de solicitudes (TSK-015-N28-4, RF-14.3). */
+export interface OpcionSolicitudM2 {
+  /** CORREGIR: id de la fila de la versión evaluada. AGREGAR: id de catalogos.tipos_documento. */
+  id: number;
+  codigo: string;
+  nombre: string;
+}
+
+/** Listbox de M2: CORREGIR desde la versión evaluada; AGREGAR desde el catálogo menos lo presente. */
+export interface OpcionesSolicitudM2 {
+  corregir: OpcionSolicitudM2[];
+  agregar: OpcionSolicitudM2[];
+  /** Lo que no se ofrece en AGREGAR y por qué (anexos de carta o clave ya presente en la versión). */
+  excluidos: Array<{ codigo: string; motivo: 'ANEXO_CARTA' | 'YA_PRESENTE' }>;
+}
 
 /** TSK-015-N25: carta vigente de una convocatoria, tal como la ve el contexto de resolución. */
 export interface CartaVigenteContexto {
@@ -246,6 +282,13 @@ export class CartasFirmadasService {
         ctxInicial,
         true,
       ));
+      // TSK-015-N28-4 (RF-14.3 v1.7.4): solicitudes de M2, validadas con el resultado ya congelado.
+      const solicitudesResueltas = await this.resolverSolicitudesM2(
+        qr,
+        ctxInicial,
+        resultado,
+        dto.solicitudes ?? [],
+      );
 
       const siguiente = numeroVersionSiguiente(
         await this.maximoVersion(qr, ctxInicial.convocatoriaProtocoloId),
@@ -316,6 +359,7 @@ export class CartasFirmadasService {
           protocolOrm,
           versionNumber: evaluada.numero_version as number,
           userId: usuarioId,
+          solicitudes: solicitudesResueltas,
         });
       }
       await this.puenteResoluciones(qr, {
@@ -328,7 +372,9 @@ export class CartasFirmadasService {
       await qr.commitTransaction();
     } catch (error) {
       await qr.rollbackTransaction();
-      if ((error as { code?: string }).code === '23505') {
+      // TSK-015-N28-4: solo la restricción única de la carta se traduce a «ya registrada»;
+      // cualquier otro 23505 (p. ej. un AGREGAR duplicado) se relanza sin cambiar el mensaje.
+      if (esViolacionUnicaDeCarta(error)) {
         throw new ConflictException(
           'La carta firmada ya fue registrada por otra operación concurrente.',
         );
@@ -344,6 +390,168 @@ export class CartasFirmadasService {
       resultado,
     );
     return this.vista(this.mapear(fila), true);
+  }
+
+  /**
+   * TSK-015-N28-4 (RF-14.3, v1.7.4): opciones del listbox de M2 para la versión evaluada.
+   * CORREGIR: filas de la versión evaluada. AGREGAR: catálogo activo menos los anexos de carta y las
+   * claves ya presentes en la versión. Solo lectura.
+   */
+  async opcionesSolicitud(
+    convocatoriaId: string,
+    convocatoriaProtocoloId: string,
+  ): Promise<OpcionesSolicitudM2> {
+    const ctx = await this.cargarContexto(
+      convocatoriaId,
+      convocatoriaProtocoloId,
+    );
+    const filas = await this.dataSource.query<Fila[]>(
+      `SELECT id, codigo_requisito AS codigo, nombre_requisito AS nombre,
+              COALESCE(NULLIF(btrim(codigo_requisito), ''), nombre_requisito) AS clave
+         FROM public.protocolo_requisitos
+        WHERE protocolo_id = $1 AND version_id = $2 AND eliminado_en IS NULL
+        ORDER BY id`,
+      [ctx.protocoloId, ctx.versionId],
+    );
+    const presentes = new Set(filas.map((f) => f.clave as string));
+
+    const catalogo = await this.dataSource.query<Fila[]>(
+      `SELECT id, nombre, codigo_anexo
+         FROM catalogos.tipos_documento
+        WHERE eliminado_en IS NULL
+        ORDER BY nombre, id`,
+    );
+
+    const agregar: OpcionSolicitudM2[] = [];
+    const excluidos: OpcionesSolicitudM2['excluidos'] = [];
+    for (const fila of catalogo) {
+      const id = fila.id as number;
+      const codigo = codigoRequisitoCatalogo(
+        id,
+        fila.codigo_anexo as string | null,
+      );
+      if (
+        (ANEXOS_CARTA as readonly string[]).includes(
+          fila.codigo_anexo as string,
+        )
+      ) {
+        excluidos.push({ codigo, motivo: 'ANEXO_CARTA' });
+      } else if (presentes.has(codigo)) {
+        excluidos.push({ codigo, motivo: 'YA_PRESENTE' });
+      } else {
+        agregar.push({ id, codigo, nombre: fila.nombre as string });
+      }
+    }
+
+    return {
+      corregir: filas.map((f) => ({
+        id: f.id as number,
+        codigo: (f.codigo as string | null) ?? '',
+        nombre: f.nombre as string,
+      })),
+      agregar,
+      excluidos,
+    };
+  }
+
+  /**
+   * TSK-015-N28-4 (RF-14.3, v1.7.4): valida las solicitudes de M2 dentro de la transacción de registrar.
+   * Reglas: cantidad según el resultado (409); CORREGIR con requisitoId de la versión evaluada (409 si
+   * no es suya) y AGREGAR con tipoDocumentoId del catálogo activo, sin anexos de carta (400), y sin clave
+   * ya presente en la versión (409). Sin duplicados (409). Devuelve las solicitudes ya resueltas.
+   */
+  private async resolverSolicitudesM2(
+    qr: QueryRunner,
+    ctx: ContextoCarta,
+    resultado: ResultadoPleno,
+    entrada: SolicitudRequisitoDto[],
+  ): Promise<SolicitudResuelta[]> {
+    const errorCantidad = errorCantidadSolicitudesM2(resultado, entrada.length);
+    if (errorCantidad) throw new ConflictException(errorCantidad);
+
+    const vistas = new Set<string>();
+    const resueltas: SolicitudResuelta[] = [];
+    for (const solicitud of entrada) {
+      if (solicitud.tipo === 'CORREGIR') {
+        if (
+          solicitud.requisitoId === undefined ||
+          solicitud.tipoDocumentoId !== undefined
+        ) {
+          throw new BadRequestException(
+            'Una solicitud CORREGIR lleva requisitoId y no tipoDocumentoId.',
+          );
+        }
+        const clave = `CORREGIR:${solicitud.requisitoId}`;
+        if (vistas.has(clave))
+          throw new ConflictException(MENSAJE_SOLICITUD_DUPLICADA);
+        vistas.add(clave);
+        const [fila] = (await qr.query(
+          `SELECT COALESCE(NULLIF(btrim(codigo_requisito), ''), nombre_requisito) AS clave
+             FROM public.protocolo_requisitos
+            WHERE id = $1 AND protocolo_id = $2 AND version_id = $3 AND eliminado_en IS NULL`,
+          [solicitud.requisitoId, ctx.protocoloId, ctx.versionId],
+        )) as Fila[];
+        if (!fila) {
+          throw new ConflictException(
+            'El requisito a corregir no pertenece a la versión evaluada de este protocolo.',
+          );
+        }
+        resueltas.push({ tipo: 'CORREGIR', clave: fila.clave as string });
+      } else {
+        if (
+          solicitud.tipoDocumentoId === undefined ||
+          solicitud.requisitoId !== undefined
+        ) {
+          throw new BadRequestException(
+            'Una solicitud AGREGAR lleva tipoDocumentoId y no requisitoId.',
+          );
+        }
+        const clave = `AGREGAR:${solicitud.tipoDocumentoId}`;
+        if (vistas.has(clave))
+          throw new ConflictException(MENSAJE_SOLICITUD_DUPLICADA);
+        vistas.add(clave);
+        const [doc] = (await qr.query(
+          `SELECT id, nombre, codigo_anexo FROM catalogos.tipos_documento
+            WHERE id = $1 AND eliminado_en IS NULL`,
+          [solicitud.tipoDocumentoId],
+        )) as Fila[];
+        if (!doc) {
+          throw new BadRequestException(
+            'El tipo de documento solicitado no existe en el catálogo.',
+          );
+        }
+        if (
+          (ANEXOS_CARTA as readonly string[]).includes(
+            doc.codigo_anexo as string,
+          )
+        ) {
+          throw new BadRequestException(
+            'Los anexos de la carta no son documentos del protocolo.',
+          );
+        }
+        const codigo = codigoRequisitoCatalogo(
+          doc.id as number,
+          doc.codigo_anexo as string | null,
+        );
+        const [presente] = (await qr.query(
+          `SELECT 1 FROM public.protocolo_requisitos
+            WHERE protocolo_id = $1 AND version_id = $2 AND eliminado_en IS NULL
+              AND COALESCE(NULLIF(btrim(codigo_requisito), ''), nombre_requisito) = $3`,
+          [ctx.protocoloId, ctx.versionId, codigo],
+        )) as Fila[];
+        if (presente) {
+          throw new ConflictException(
+            `El documento «${doc.nombre as string}» ya forma parte de la versión del protocolo; para cambiarlo, solicite corregirlo.`,
+          );
+        }
+        resueltas.push({
+          tipo: 'AGREGAR',
+          codigo,
+          nombre: doc.nombre as string,
+        });
+      }
+    }
+    return resueltas;
   }
 
   /** GET cartas/vigente: investigador principal o RESOLUCION_HISTORIAL; si no, 404. */

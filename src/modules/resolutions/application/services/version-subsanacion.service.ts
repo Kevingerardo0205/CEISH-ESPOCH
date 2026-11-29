@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { ProtocolDeadlineService } from '../../../protocols/application/services/protocol-deadline.service';
 import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
@@ -21,6 +21,15 @@ import { RequirementStatus } from '../../../protocols/domain/enums/requirement-s
  *    y páginas; el resto pasa a NO_PRESENTADO con observaciones NULL y 0 páginas. La versión anterior
  *    no recibe UPDATE ni DELETE. Sin filas en la versión anterior, no se copia nada.
  */
+/**
+ * TSK-015-N28-4 (RF-14.3, RF-14.4 v1.7.4): solicitud ya validada por CartasFirmadasService, lista para
+ * aplicarse sobre la v2.0. CORREGIR identifica la fila de la v2.0 por su clave (la misma que la de la
+ * fila de la versión anterior); AGREGAR trae el código y el nombre del catálogo.
+ */
+export type SolicitudResuelta =
+  | { tipo: 'CORREGIR'; clave: string }
+  | { tipo: 'AGREGAR'; codigo: string; nombre: string };
+
 @Injectable()
 export class VersionSubsanacionService {
   constructor(private readonly deadlineService: ProtocolDeadlineService) {}
@@ -32,9 +41,12 @@ export class VersionSubsanacionService {
       protocolOrm: ProtocolOrmEntity;
       versionNumber: number | null | undefined;
       userId: number;
+      /** TSK-015-N28-4: solicitudes de la carta M2; opcional (el llamador legacy no las pasa). */
+      solicitudes?: SolicitudResuelta[];
     },
   ): Promise<void> {
-    const { protocolId, protocolOrm, versionNumber, userId } = params;
+    const { protocolId, protocolOrm, versionNumber, userId, solicitudes } =
+      params;
     const nextVersionNumber = (versionNumber || 1) + 1;
     const deadlineDate = this.deadlineService.calculateSubsanacionDeadline(
       new Date(),
@@ -97,6 +109,81 @@ export class VersionSubsanacionService {
           versionAnteriorId,
         ],
       );
+    }
+
+    // 5. Solicitudes de la carta (TSK-015-N28-4): en la misma transacción que la v2.0 y tras el snapshot.
+    if (solicitudes && solicitudes.length > 0) {
+      await this.aplicarSolicitudes(manager, {
+        protocolId,
+        versionId: savedVersion.id,
+        userId,
+        solicitudes,
+      });
+    }
+  }
+
+  /**
+   * CORREGIR reabre la fila de la v2.0 (NO_PRESENTADO, sin observaciones ni páginas) y registra la
+   * solicitud. AGREGAR inserta la fila nueva del catálogo con la misma clave que usará el checklist.
+   * Una fila a corregir que no existe en la v2.0 responde 409.
+   */
+  private async aplicarSolicitudes(
+    manager: EntityManager,
+    params: {
+      protocolId: number;
+      versionId: number;
+      userId: number;
+      solicitudes: SolicitudResuelta[];
+    },
+  ): Promise<void> {
+    const { protocolId, versionId, userId, solicitudes } = params;
+    for (const solicitud of solicitudes) {
+      if (solicitud.tipo === 'CORREGIR') {
+        const [, afectadas] = await manager.query<[unknown, number]>(
+          `UPDATE public.protocolo_requisitos
+              SET estado = $4::public.protocolo_requisitos_estado_enum,
+                  observaciones = NULL,
+                  numero_paginas = 0,
+                  solicitud_tipo = 'CORREGIR',
+                  solicitud_origen = 'CARTA',
+                  solicitado_por = $5,
+                  solicitado_en = now(),
+                  actualizado_en = now()
+            WHERE protocolo_id = $1
+              AND version_id = $2
+              AND eliminado_en IS NULL
+              AND COALESCE(NULLIF(btrim(codigo_requisito), ''), nombre_requisito) = $3`,
+          [
+            protocolId,
+            versionId,
+            solicitud.clave,
+            RequirementStatus.NO_PRESENTADO,
+            userId,
+          ],
+        );
+        if (afectadas !== 1) {
+          throw new ConflictException(
+            'El requisito a corregir no existe en la nueva versión del protocolo.',
+          );
+        }
+      } else {
+        await manager.query(
+          `INSERT INTO public.protocolo_requisitos
+             (protocolo_id, version_id, codigo_requisito, nombre_requisito,
+              estado, numero_paginas, observaciones,
+              solicitud_tipo, solicitud_origen, solicitado_por, solicitado_en)
+           VALUES ($1, $2, $3, $4, $5::public.protocolo_requisitos_estado_enum, 0, NULL,
+                   'AGREGAR', 'CARTA', $6, now())`,
+          [
+            protocolId,
+            versionId,
+            solicitud.codigo,
+            solicitud.nombre,
+            RequirementStatus.NO_PRESENTADO,
+            userId,
+          ],
+        );
+      }
     }
   }
 }

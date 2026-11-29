@@ -12,7 +12,10 @@ import {
   FindAllProtocolsOptions,
   IProtocolRepository,
 } from '../../domain/ports/protocol.repository.port';
-import { canSubmitProtocol } from '../../domain/services/can-submit-protocol';
+import {
+  canSubmitProtocol,
+  mensajeSolicitudesSinDocumento,
+} from '../../domain/services/can-submit-protocol';
 import { ProtocolOrmEntity } from '../../infrastructure/database/protocol.entity.orm';
 import { StudyTypeOrmEntity } from '../../infrastructure/database/study-type.entity.orm';
 import { RiskLevelOrmEntity } from '../../infrastructure/database/risk-level.entity.orm';
@@ -159,10 +162,18 @@ export class ProtocolsService {
     // RF-02.3 c, e y e.1 (TSK-001.5): solo desde 9, 11 o 20; el UPDATE repite la condición
     // para que dos envíos simultáneos no pasen los dos.
     const receptionStatusId = protocol.activeVersion?.reception?.statusId;
-    if (
-      !canSubmitProtocol(receptionStatusId) ||
-      !(await this.protocolsRepository.submitActiveReception(id))
-    ) {
+    if (!canSubmitProtocol(receptionStatusId)) {
+      throw new ConflictException(
+        'El protocolo no se puede enviar en su estado actual: solo se envía un borrador o un protocolo con documentación incompleta o por subsanar.',
+      );
+    }
+    // TSK-015-N28-4 (RF-14.8): comprobación previa para dar el mensaje; el UPDATE repite la guarda.
+    const pendientes =
+      await this.protocolsRepository.findSolicitudesSinDocumento(id);
+    if (pendientes.length > 0) {
+      throw new ConflictException(mensajeSolicitudesSinDocumento(pendientes));
+    }
+    if (!(await this.protocolsRepository.submitActiveReception(id))) {
       throw new ConflictException(
         'El protocolo no se puede enviar en su estado actual: solo se envía un borrador o un protocolo con documentación incompleta o por subsanar.',
       );

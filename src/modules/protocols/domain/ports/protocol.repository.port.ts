@@ -17,6 +17,11 @@ export abstract class IProtocolRepository {
    * envío (9, 11 o 20), en una sola sentencia. Devuelve false si no actualizó ninguna fila.
    */
   abstract submitActiveReception(protocolId: number): Promise<boolean>;
+  /**
+   * TSK-015-N28-4 (RF-14.8, v1.7.4): nombres de los requisitos con solicitud de la versión vigente que no
+   * tienen documento de esa versión. Lista vacía si no hay ninguno.
+   */
+  abstract findSolicitudesSinDocumento(protocolId: number): Promise<string[]>;
   abstract findProtocolsForReception(
     status?: string,
   ): Promise<ProtocolOrmEntity[]>;

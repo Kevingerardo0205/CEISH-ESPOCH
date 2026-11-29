@@ -117,14 +117,15 @@ function almacenamiento(opts: {
 function servicio(handler: Handler, storage = almacenamiento({})) {
   const { ds, query, qr } = fakeDataSource(handler);
   const email = { sendResolutionEmail: jest.fn().mockResolvedValue(undefined) };
+  const vs = { crearSiguiente: jest.fn().mockResolvedValue(undefined) };
   const svc = new CartasFirmadasService(
     ds,
     storage as unknown as IStorageService,
     email as unknown as IEmailServicePort,
     { aplicar: jest.fn() },
-    { crearSiguiente: jest.fn() } as unknown as VersionSubsanacionService,
+    vs as unknown as VersionSubsanacionService,
   );
-  return { svc, storage, email, query, qr };
+  return { svc, storage, email, query, qr, vs };
 }
 
 interface Escenario {
@@ -220,6 +221,10 @@ function escenario(e: Escenario): Handler {
     }
     if (sql.includes('FOR UPDATE') && sql.includes('public.protocolos')) {
       return [{ id: 5 }];
+    }
+    // TSK-015-N28-4: catálogo para la solicitud AGREGAR de la prueba de M2.
+    if (sql.includes('FROM catalogos.tipos_documento') && sql.includes('WHERE id = $1')) {
+      return [{ id: params[0], nombre: 'Documento de prueba', codigo_anexo: 'DOC_PRUEBA' }];
     }
     return [];
   };
@@ -345,7 +350,11 @@ describe('CartasFirmadasService (TSK-015-N09, TSK-015-N27-6)', () => {
           ],
         }),
       );
-      const vista = await svc.registrar('conv', CP, CARTA_V1, 7);
+      // TSK-015-N28-4: con APROBADO_CON_CONDICION la carta exige al menos una solicitud.
+      const vista = await svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+      }, 7);
       expect(vista.resultado).toBe('APROBADO_CON_CONDICION');
       expect(vista.anexoCodigo).toBe('ANEXO_15');
       const sqls = qr.query.mock.calls.map(([sql]) => String(sql));
@@ -899,5 +908,285 @@ describe('CartasFirmadasService.contextoProtocolo (TSK-015-N25, TSK-015-N27-7)',
     );
     expect(item.puedeSubirCarta).toBe(false);
     expect(item).not.toHaveProperty('resumenDictamenes');
+  });
+});
+
+/** TSK-015-N28-4 (RF-14.3, RF-14.4 v1.7.4): solicitudes de M2, guardas y listbox. */
+const CONDICION_IO = {
+  tipo: 'IO',
+  asignaciones: [
+    { estado: COMPLETADA, resultado: 1 },
+    { estado: COMPLETADA, resultado: 2 },
+    { estado: COMPLETADA, resultado: 1 },
+  ],
+};
+const DEFINITIVO_IO = { tipo: 'IO' };
+const NO_APROBADO_IO = {
+  tipo: 'IO',
+  asignaciones: [
+    { estado: COMPLETADA, resultado: 3 },
+    { estado: COMPLETADA, resultado: 3 },
+    { estado: COMPLETADA, resultado: 3 },
+  ],
+};
+
+interface OpcionesFalsas {
+  catalogo?: Fila | null;
+  requisitoClave?: string | null;
+  presente?: boolean;
+  /** Si se indica, la inserción de la carta lanza este error. */
+  errorCarta?: Error;
+}
+
+/** Enruta las consultas de solicitudes sobre el escenario base (catálogo, fila a corregir, clave presente). */
+function conSolicitudes(base: Handler, opts: OpcionesFalsas): Handler {
+  return (sql, params) => {
+    if (opts.errorCarta && sql.includes('INSERT INTO resolucion.cartas_firmadas')) {
+      throw opts.errorCarta;
+    }
+    if (sql.includes('FROM catalogos.tipos_documento') && sql.includes('WHERE id = $1')) {
+      if (opts.catalogo === null) return [];
+      return [
+        opts.catalogo ?? {
+          id: params[0],
+          nombre: 'Documento de prueba',
+          codigo_anexo: 'DOC_PRUEBA',
+        },
+      ];
+    }
+    if (sql.includes('AS clave') && sql.includes('WHERE id = $1')) {
+      return opts.requisitoClave === null
+        ? []
+        : [{ clave: opts.requisitoClave ?? 'REQ_A' }];
+    }
+    if (sql.includes('SELECT 1 FROM public.protocolo_requisitos')) {
+      return opts.presente ? [{ '?column?': 1 }] : [];
+    }
+    return base(sql, params);
+  };
+}
+
+describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
+  it('resultado distinto de APROBADO_CON_CONDICION con solicitudes → 409; no inserta la carta ni crea la v2.0', async () => {
+    const { svc, qr, vs } = servicio(conSolicitudes(escenario(DEFINITIVO_IO), {}));
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+      }, 7),
+    ).rejects.toThrow('solo se aceptan cuando la carta tiene resultado');
+    const sqls = qr.query.mock.calls.map(([sql]) => String(sql));
+    expect(sqls.some((s) => s.includes('INSERT INTO resolucion.cartas_firmadas'))).toBe(false);
+    expect(vs.crearSiguiente).not.toHaveBeenCalled();
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+  });
+
+  it('NO_APROBADO con solicitudes → 409 y no crea la v2.0', async () => {
+    const { svc, vs } = servicio(conSolicitudes(escenario(NO_APROBADO_IO), {}));
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'CORREGIR', requisitoId: 3 }],
+      }, 7),
+    ).rejects.toThrow(ConflictException);
+    expect(vs.crearSiguiente).not.toHaveBeenCalled();
+  });
+
+  it('APROBADO_CON_CONDICION sin solicitudes → 409 y no inserta la carta', async () => {
+    const { svc, qr, vs } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    await expect(svc.registrar('conv', CP, CARTA_V1, 7)).rejects.toThrow(
+      'al menos 1 solicitud',
+    );
+    const sqls = qr.query.mock.calls.map(([sql]) => String(sql));
+    expect(sqls.some((s) => s.includes('INSERT INTO resolucion.cartas_firmadas'))).toBe(false);
+    expect(vs.crearSiguiente).not.toHaveBeenCalled();
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+  });
+
+  it('CORREGIR válido: pasa a la v2.0 la clave de la fila de la versión evaluada', async () => {
+    const { svc, vs } = servicio(
+      conSolicitudes(escenario(CONDICION_IO), { requisitoClave: 'REQ_A' }),
+    );
+    await svc.registrar('conv', CP, {
+      ...CARTA_V1,
+      solicitudes: [{ tipo: 'CORREGIR', requisitoId: 3 }],
+    }, 7);
+    expect(vs.crearSiguiente).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        solicitudes: [{ tipo: 'CORREGIR', clave: 'REQ_A' }],
+      }),
+    );
+  });
+
+  it('AGREGAR válido: pasa a la v2.0 el código de catálogo y el nombre', async () => {
+    const { svc, vs } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    await svc.registrar('conv', CP, {
+      ...CARTA_V1,
+      solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+    }, 7);
+    expect(vs.crearSiguiente).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        solicitudes: [
+          { tipo: 'AGREGAR', codigo: 'DOC_PRUEBA', nombre: 'Documento de prueba' },
+        ],
+      }),
+    );
+  });
+
+  it('AGREGAR de un documento que ya está en la versión → 409 explícito', async () => {
+    const { svc, vs } = servicio(
+      conSolicitudes(escenario(CONDICION_IO), { presente: true }),
+    );
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+      }, 7),
+    ).rejects.toThrow('ya forma parte de la versión');
+    expect(vs.crearSiguiente).not.toHaveBeenCalled();
+  });
+
+  it('AGREGAR de un anexo de la carta → 400', async () => {
+    const { svc } = servicio(
+      conSolicitudes(escenario(CONDICION_IO), {
+        catalogo: { id: 102, nombre: 'Anexo 15', codigo_anexo: 'ANEXO_15' },
+      }),
+    );
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 102 }],
+      }, 7),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('AGREGAR de un tipo de documento inexistente o eliminado → 400', async () => {
+    const { svc } = servicio(conSolicitudes(escenario(CONDICION_IO), { catalogo: null }));
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 999 }],
+      }, 7),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('CORREGIR de una fila que no pertenece a la versión evaluada → 409', async () => {
+    const { svc, vs } = servicio(
+      conSolicitudes(escenario(CONDICION_IO), { requisitoClave: null }),
+    );
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'CORREGIR', requisitoId: 999 }],
+      }, 7),
+    ).rejects.toThrow('no pertenece a la versión evaluada');
+    expect(vs.crearSiguiente).not.toHaveBeenCalled();
+  });
+
+  it('la misma solicitud dos veces → 409', async () => {
+    const { svc } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [
+          { tipo: 'AGREGAR', tipoDocumentoId: 7 },
+          { tipo: 'AGREGAR', tipoDocumentoId: 7 },
+        ],
+      }, 7),
+    ).rejects.toThrow('más de una vez');
+  });
+
+  it('CORREGIR con tipoDocumentoId o AGREGAR con requisitoId → 400', async () => {
+    const { svc } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'CORREGIR', requisitoId: 3, tipoDocumentoId: 7 }],
+      }, 7),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7, requisitoId: 3 }],
+      }, 7),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('un error en la v2.0 revierte la transacción: sin commit y con el error original', async () => {
+    const { svc, qr, vs } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    vs.crearSiguiente.mockRejectedValueOnce(new Error('fallo de la v2.0'));
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+      }, 7),
+    ).rejects.toThrow('fallo de la v2.0');
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+  });
+
+  it('un 23505 de otra restricción (no de la carta) se relanza sin el mensaje de carta registrada', async () => {
+    const { svc, vs } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    const error = Object.assign(new Error('duplicate key'), {
+      code: '23505',
+      constraint: 'uq_protocolo_requisitos_version_clave',
+    });
+    vs.crearSiguiente.mockRejectedValueOnce(error);
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+      }, 7),
+    ).rejects.toBe(error);
+  });
+
+  it('un 23505 de la restricción única de la carta sí responde «ya fue registrada» (409)', async () => {
+    const error = Object.assign(new Error('duplicate key'), {
+      code: '23505',
+      constraint: 'uq_cartas_firmadas_version',
+    });
+    const { svc } = servicio(
+      conSolicitudes(escenario(CONDICION_IO), { errorCarta: error }),
+    );
+    await expect(
+      svc.registrar('conv', CP, {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+      }, 7),
+    ).rejects.toThrow('ya fue registrada por otra operación concurrente');
+  });
+
+  it('listbox: CORREGIR desde la versión evaluada; AGREGAR excluye anexos de carta y claves presentes', async () => {
+    const catalogoFilas = [
+      { id: 1, nombre: 'Documento A', codigo_anexo: 'DOC_A' },
+      { id: 100, nombre: 'Anexo 13', codigo_anexo: 'ANEXO_13' },
+      { id: 2, nombre: 'Documento B', codigo_anexo: null },
+    ];
+    const base = escenario(CONDICION_IO);
+    const handler: Handler = (sql, params) => {
+      if (sql.includes('FROM public.protocolo_requisitos') && sql.includes('AS clave')) {
+        return [{ id: 9, codigo: 'DOC_A', nombre: 'Documento A', clave: 'DOC_A' }];
+      }
+      if (sql.includes('FROM catalogos.tipos_documento') && sql.includes('ORDER BY nombre')) {
+        return catalogoFilas;
+      }
+      return base(sql, params);
+    };
+    const { svc } = servicio(handler);
+    const opciones = await svc.opcionesSolicitud('conv', CP);
+    expect(opciones.corregir).toEqual([
+      { id: 9, codigo: 'DOC_A', nombre: 'Documento A' },
+    ]);
+    expect(opciones.agregar).toEqual([
+      { id: 2, codigo: 'REQ_2', nombre: 'Documento B' },
+    ]);
+    // Orden del catálogo (nombre): «Documento A» antes que «Anexo 13».
+    expect(opciones.excluidos).toEqual([
+      { codigo: 'DOC_A', motivo: 'YA_PRESENTE' },
+      { codigo: 'ANEXO_13', motivo: 'ANEXO_CARTA' },
+    ]);
   });
 });

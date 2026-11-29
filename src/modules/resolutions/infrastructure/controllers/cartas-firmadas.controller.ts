@@ -66,6 +66,20 @@ export class CartasFirmadasController {
     );
   }
 
+  /** TSK-015-N28-4 (RF-14.3 v1.7.4): listbox de solicitudes de M2; mismo permiso que POST cartas. */
+  @Get('solicitudes-opciones')
+  @Permissions(Permission.RESOLUCION_CREAR)
+  async opcionesSolicitud(
+    @Param('convocatoriaId', UUID_PARAM_PIPE) convocatoriaId: string,
+    @Param('convocatoriaProtocoloId', UUID_PARAM_PIPE)
+    convocatoriaProtocoloId: string,
+  ) {
+    return this.cartas.opcionesSolicitud(
+      convocatoriaId,
+      convocatoriaProtocoloId,
+    );
+  }
+
   @Get('vigente')
   async vigente(
     @Param('convocatoriaId', UUID_PARAM_PIPE) convocatoriaId: string,
