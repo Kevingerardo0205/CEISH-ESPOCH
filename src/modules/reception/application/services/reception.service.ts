@@ -29,6 +29,9 @@ import { ReceptionOrmEntity } from '../../infrastructure/database/reception.enti
 import { RequirementMapper } from '../../../protocols/application/mappers/requirement.mapper';
 import { ProtocolMapper } from '../../../protocols/application/mappers/protocol.mapper';
 
+const MENSAJE_REQUISITO_OTRA_VERSION =
+  'El requisito no pertenece a la versión vigente del protocolo.';
+
 import { DocumentValidationStatus } from '../../domain/enums/document-validation-status.enum';
 
 import { PdfGeneratorService } from '../../../../shared/utils/pdf-generator.service';
@@ -98,60 +101,60 @@ export class ReceptionService {
     // Mapeo robusto de requerimientos con sus documentos adjuntos
     const unmappedDocs = [...documents];
 
-    const checklistWithDocs =
-      protocol.checklist?.map((req) => {
-        // 1. Intentar match por ID directo (3FN)
-        let docIndex = unmappedDocs.findIndex(
-          (d) => d.requirementId === req.id,
+    const checklistWithDocs = RequirementMapper.delaVersion(
+      protocol.checklist,
+      protocol.versionActualId,
+    ).map((req) => {
+      // 1. Intentar match por ID directo (3FN)
+      let docIndex = unmappedDocs.findIndex((d) => d.requirementId === req.id);
+
+      // 2. Si falla, intentar match por código o nombre
+      if (docIndex === -1) {
+        docIndex = unmappedDocs.findIndex(
+          (d) =>
+            (d.fileName &&
+              d.fileName
+                .toLowerCase()
+                .includes(req.requirementName.toLowerCase())) ||
+            (d.fileName &&
+              d.fileName
+                .toLowerCase()
+                .includes(req.requirementCode.toLowerCase())),
         );
+      }
 
-        // 2. Si falla, intentar match por código o nombre
-        if (docIndex === -1) {
-          docIndex = unmappedDocs.findIndex(
-            (d) =>
-              (d.fileName &&
-                d.fileName
-                  .toLowerCase()
-                  .includes(req.requirementName.toLowerCase())) ||
-              (d.fileName &&
-                d.fileName
-                  .toLowerCase()
-                  .includes(req.requirementCode.toLowerCase())),
-          );
-        }
+      // 3. Fallback final (Secuencial): Tomar el primer documento disponible si el requerimiento está marcado como PRESENTADO
+      // Esto es útil para los datos antiguos o uploads de prueba masivos
+      if (
+        docIndex === -1 &&
+        (req.status === RequirementStatus.PRESENTADO ||
+          req.status === RequirementStatus.APROBADO) &&
+        unmappedDocs.length > 0
+      ) {
+        docIndex = 0;
+      }
 
-        // 3. Fallback final (Secuencial): Tomar el primer documento disponible si el requerimiento está marcado como PRESENTADO
-        // Esto es útil para los datos antiguos o uploads de prueba masivos
-        if (
-          docIndex === -1 &&
-          (req.status === RequirementStatus.PRESENTADO ||
-            req.status === RequirementStatus.APROBADO) &&
-          unmappedDocs.length > 0
-        ) {
-          docIndex = 0;
-        }
+      let doc: DocumentOrmEntity | null = null;
+      if (docIndex !== -1) {
+        doc = unmappedDocs[docIndex];
+        // Remover el documento asignado para no asignarlo a otro requerimiento
+        unmappedDocs.splice(docIndex, 1);
+      }
 
-        let doc: DocumentOrmEntity | null = null;
-        if (docIndex !== -1) {
-          doc = unmappedDocs[docIndex];
-          // Remover el documento asignado para no asignarlo a otro requerimiento
-          unmappedDocs.splice(docIndex, 1);
-        }
-
-        return {
-          ...RequirementMapper.toResponse(req),
-          attachedDocument: doc
-            ? {
-                id: doc.id,
-                fileName: doc.fileName,
-                path: doc.path,
-                isValidated: doc.isValidatedBySecretary,
-                uploadedAt: doc.createdAt,
-                pageCount: doc.pageCount,
-              }
-            : null,
-        };
-      }) || [];
+      return {
+        ...RequirementMapper.toResponse(req),
+        attachedDocument: doc
+          ? {
+              id: doc.id,
+              fileName: doc.fileName,
+              path: doc.path,
+              isValidated: doc.isValidatedBySecretary,
+              uploadedAt: doc.createdAt,
+              pageCount: doc.pageCount,
+            }
+          : null,
+      };
+    });
 
     return {
       header: {
@@ -212,6 +215,11 @@ export class ReceptionService {
     if (!protocol) throw new NotFoundException('Protocolo no encontrado');
 
     const investigator = protocol.principalInvestigator;
+    // Checklist de la versión vigente (TSK-015-N28-3): no mezclar filas de otras versiones.
+    const checklistVigente = RequirementMapper.delaVersion(
+      protocol.checklist,
+      protocol.versionActualId,
+    );
 
     // ── NUEVO: Validar que no queden documentos sin calificar por secretaría ──
     const uploadedDocs =
@@ -245,7 +253,7 @@ export class ReceptionService {
       if (!req.isRequired) continue;
 
       // 1. Intentar buscar el estado del requisito en la lista de verificación (checklist) real de la DB
-      const checklistItem = protocol.checklist?.find(
+      const checklistItem = checklistVigente.find(
         (c) => c.requirementCode === req.code,
       );
 
@@ -311,12 +319,11 @@ export class ReceptionService {
         date: now,
         studyType: protocol.studyType?.name || 'Observacional',
         version: 1,
-        checklist:
-          protocol.checklist?.map((c) => ({
-            requirementName: c.requirementName,
-            status: c.status,
-            pageCount: c.pageCount || 0,
-          })) || [],
+        checklist: checklistVigente.map((c) => ({
+          requirementName: c.requirementName,
+          status: c.status,
+          pageCount: c.pageCount || 0,
+        })),
       });
 
       await this.emailService
@@ -511,11 +518,17 @@ export class ReceptionService {
       requirement = await this.requirementRepository.findOne({
         where: { id: dto.requirementId },
       });
-    } else if (dto.requirementCode) {
+      // TSK-015-N28-3: el requisito debe pertenecer a la versión vigente.
+      if (!requirement || requirement.versionId !== protocol.versionActualId) {
+        throw new ConflictException(MENSAJE_REQUISITO_OTRA_VERSION);
+      }
+    } else if (dto.requirementCode && protocol.versionActualId != null) {
+      // Sin versión vigente no se busca: TypeORM ignoraría un versionId undefined.
       requirement = await this.requirementRepository.findOne({
         where: {
           protocolId: dto.protocolId,
           requirementCode: dto.requirementCode,
+          versionId: protocol.versionActualId,
         },
       });
     }
@@ -562,12 +575,16 @@ export class ReceptionService {
       });
     } else if (dto.requirementCode) {
       // Fallback por código para compatibilidad
-      const req = await this.requirementRepository.findOne({
-        where: {
-          protocolId: dto.protocolId,
-          requirementCode: dto.requirementCode,
-        },
-      });
+      const req =
+        protocol.versionActualId != null
+          ? await this.requirementRepository.findOne({
+              where: {
+                protocolId: dto.protocolId,
+                requirementCode: dto.requirementCode,
+                versionId: protocol.versionActualId,
+              },
+            })
+          : null;
       if (req) {
         await this.requirementRepository.update(req.id, {
           status: RequirementStatus.PRESENTADO,
@@ -657,11 +674,15 @@ export class ReceptionService {
       );
 
       const missing: string[] = [];
+      const checklistVigente = RequirementMapper.delaVersion(
+        protocol.checklist,
+        protocol.versionActualId,
+      );
 
       for (const req of requiredDocs) {
         if (!req.isRequired) continue;
 
-        const checklistItem = protocol.checklist?.find(
+        const checklistItem = checklistVigente.find(
           (c) => c.requirementCode === req.code,
         );
 
@@ -731,6 +752,16 @@ export class ReceptionService {
       where: { id: requirementId, protocolId },
     });
     if (!requirement) throw new NotFoundException('Requisito no encontrado');
+
+    // TSK-015-N28-3: solo se actualizan requisitos de la versión vigente.
+    const protocol = await this.protocolRepository.findById(protocolId);
+    if (
+      !protocol ||
+      protocol.versionActualId == null ||
+      requirement.versionId !== protocol.versionActualId
+    ) {
+      throw new ConflictException(MENSAJE_REQUISITO_OTRA_VERSION);
+    }
 
     requirement.status = status;
     return this.requirementRepository.save(requirement);
@@ -840,12 +871,14 @@ export class ReceptionService {
       date: now,
       studyType: protocol.studyType?.name || 'Observacional',
       version: versionNum,
-      checklist:
-        protocol.checklist?.map((c) => ({
-          requirementName: c.requirementName,
-          status: c.status,
-          pageCount: c.pageCount || 0,
-        })) || [],
+      checklist: RequirementMapper.delaVersion(
+        protocol.checklist,
+        protocol.versionActualId,
+      ).map((c) => ({
+        requirementName: c.requirementName,
+        status: c.status,
+        pageCount: c.pageCount || 0,
+      })),
     });
 
     await this.emailService.sendReceptionComplete(

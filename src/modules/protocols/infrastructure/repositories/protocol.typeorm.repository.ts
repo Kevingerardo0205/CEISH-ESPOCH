@@ -57,7 +57,11 @@ export class ProtocolTypeOrmRepository
   async findByIdForReader(id: number): Promise<ProtocolOrmEntity | null> {
     const qb = this.repo
       .createQueryBuilder('p')
-      .leftJoinAndSelect('p.checklist', 'checklist')
+      .leftJoinAndSelect(
+        'p.checklist',
+        'checklist',
+        'checklist.versionId = p.versionActualId',
+      )
       .leftJoinAndSelect('p.versions', 'versions')
       .leftJoinAndSelect('p.studyType', 'studyType')
       .leftJoinAndSelect('p.riskLevel', 'riskLevel')
@@ -131,7 +135,11 @@ export class ProtocolTypeOrmRepository
         .leftJoinAndSelect('p.principalInvestigator', 'pi')
         .leftJoinAndSelect('p.investigators', 'investigators')
         .leftJoinAndSelect('p.institutions', 'institutions')
-        .leftJoinAndSelect('p.checklist', 'checklist'),
+        .leftJoinAndSelect(
+          'p.checklist',
+          'checklist',
+          'checklist.versionId = p.versionActualId',
+        ),
     ).leftJoinAndSelect('p.versions', 'versions');
 
     if (options.excludeDrafts) {

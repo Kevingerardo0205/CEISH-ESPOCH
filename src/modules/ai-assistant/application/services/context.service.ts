@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { IProtocolRepository } from '../../../protocols/domain/ports/protocol.repository.port';
+import { RequirementMapper } from '../../../protocols/application/mappers/requirement.mapper';
 
 @Injectable()
 export class ContextService {
@@ -43,8 +44,13 @@ export class ContextService {
 
       // Requisitos del Checklist (Recepción)
       contextStr += `--- CHECKLIST DE REQUISITOS (RECEPCIÓN DIGITAL) ---\n`;
-      if (protocol.checklist && protocol.checklist.length > 0) {
-        protocol.checklist.forEach((req) => {
+      // Solo el checklist de la versión vigente (TSK-015-N28-3).
+      const checklistVigente = RequirementMapper.delaVersion(
+        protocol.checklist,
+        protocol.versionActualId,
+      );
+      if (checklistVigente.length > 0) {
+        checklistVigente.forEach((req) => {
           contextStr += `- [${req.status}] Código: ${req.requirementCode} | Nombre: ${req.requirementName} | Páginas: ${req.pageCount} | Obs: ${req.observations || 'Ninguna'}\n`;
         });
       } else {
