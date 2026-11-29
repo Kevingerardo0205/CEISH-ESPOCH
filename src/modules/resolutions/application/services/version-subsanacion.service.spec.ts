@@ -35,7 +35,9 @@ function crearProtocolo(
 }
 
 function crearManager() {
-  const query = jest.fn().mockResolvedValue(undefined);
+  const query = jest
+    .fn<Promise<unknown>, [string, unknown[]?]>()
+    .mockResolvedValue(undefined);
   const update = jest.fn();
   const remove = jest.fn();
   const del = jest.fn();
@@ -216,8 +218,10 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
 
   it('CORREGIR reabre la fila de la v2.0 identificada por su clave, con origen CARTA y el usuario de la carta', async () => {
     const { manager, query } = crearManager();
-    query.mockImplementation(async (sql: string) =>
-      sql.includes('UPDATE public.protocolo_requisitos') ? [[], 1] : undefined,
+    query.mockImplementation((sql: string) =>
+      Promise.resolve(
+        sql.includes('UPDATE public.protocolo_requisitos') ? [[], 1] : undefined,
+      ),
     );
     await service.crearSiguiente(manager, {
       protocolId: PROTOCOLO_ID,
@@ -243,8 +247,10 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
 
   it('CORREGIR sin fila en la v2.0 responde 409 en español', async () => {
     const { manager, query } = crearManager();
-    query.mockImplementation(async (sql: string) =>
-      sql.includes('UPDATE public.protocolo_requisitos') ? [[], 0] : undefined,
+    query.mockImplementation((sql: string) =>
+      Promise.resolve(
+        sql.includes('UPDATE public.protocolo_requisitos') ? [[], 0] : undefined,
+      ),
     );
     await expect(
       service.crearSiguiente(manager, {
@@ -285,8 +291,10 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
 
   it('las solicitudes van después del snapshot, dentro de la misma transacción', async () => {
     const { manager, query } = crearManager();
-    query.mockImplementation(async (sql: string) =>
-      sql.includes('UPDATE public.protocolo_requisitos') ? [[], 1] : undefined,
+    query.mockImplementation((sql: string) =>
+      Promise.resolve(
+        sql.includes('UPDATE public.protocolo_requisitos') ? [[], 1] : undefined,
+      ),
     );
     await service.crearSiguiente(manager, {
       protocolId: PROTOCOLO_ID,
