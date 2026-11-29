@@ -35,4 +35,27 @@ export class ProtocolRequirementOrmEntity extends BaseOrmEntity {
 
   @Column({ name: 'version_id', type: 'integer', nullable: true })
   versionId?: number | null;
+
+  /** TSK-015-N28-4 (RF-14.4, v1.7.4): solicitud de la Secretaría sobre esta fila; NULL si no hay. */
+  @Column({
+    name: 'solicitud_tipo',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  solicitudTipo?: 'CORREGIR' | 'AGREGAR' | null;
+
+  @Column({
+    name: 'solicitud_origen',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  solicitudOrigen?: 'RECEPCION' | 'CARTA' | null;
+
+  @Column({ name: 'solicitado_por', type: 'integer', nullable: true })
+  solicitadoPor?: number | null;
+
+  @Column({ name: 'solicitado_en', type: 'timestamptz', nullable: true })
+  solicitadoEn?: Date | null;
 }
