@@ -191,3 +191,114 @@ describe('VersionSubsanacionService.crearSiguiente — snapshot por versión (TS
     );
   });
 });
+
+/** TSK-015-N28-4 (RF-14.3, RF-14.4 v1.7.4): solicitudes aplicadas sobre la v2.0 tras el snapshot. */
+describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (TSK-015-N28-4)', () => {
+  let service: VersionSubsanacionService;
+
+  beforeEach(() => {
+    service = new VersionSubsanacionService(crearDeadlineService());
+  });
+
+  /** Sin solicitudes no se escribe nada en protocolo_requisitos más allá del snapshot. */
+  it('sin solicitudes no hace UPDATE ni INSERT de solicitudes', async () => {
+    const { manager, query } = crearManager();
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+      solicitudes: [],
+    });
+    const sqls = query.mock.calls.map(([sql]) => String(sql));
+    expect(sqls.some((s) => s.includes('solicitud_tipo'))).toBe(false);
+  });
+
+  it('CORREGIR reabre la fila de la v2.0 identificada por su clave, con origen CARTA y el usuario de la carta', async () => {
+    const { manager, query } = crearManager();
+    query.mockImplementation(async (sql: string) =>
+      sql.includes('UPDATE public.protocolo_requisitos') ? [[], 1] : undefined,
+    );
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+      solicitudes: [{ tipo: 'CORREGIR', clave: 'REQ_A' }],
+    });
+    const update = query.mock.calls.find(([sql]) =>
+      String(sql).includes('UPDATE public.protocolo_requisitos'),
+    );
+    expect(update).toBeDefined();
+    expect(String(update?.[0])).toContain("solicitud_tipo = 'CORREGIR'");
+    expect(String(update?.[0])).toContain("solicitud_origen = 'CARTA'");
+    expect(update?.[1]).toEqual([
+      PROTOCOLO_ID,
+      VERSION_NUEVA_ID,
+      'REQ_A',
+      RequirementStatus.NO_PRESENTADO,
+      3,
+    ]);
+  });
+
+  it('CORREGIR sin fila en la v2.0 responde 409 en español', async () => {
+    const { manager, query } = crearManager();
+    query.mockImplementation(async (sql: string) =>
+      sql.includes('UPDATE public.protocolo_requisitos') ? [[], 0] : undefined,
+    );
+    await expect(
+      service.crearSiguiente(manager, {
+        protocolId: PROTOCOLO_ID,
+        protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+        versionNumber: 2,
+        userId: 3,
+        solicitudes: [{ tipo: 'CORREGIR', clave: 'REQ_Z' }],
+      }),
+    ).rejects.toThrow('no existe en la nueva versión del protocolo');
+  });
+
+  it('AGREGAR inserta la fila nueva en la v2.0 con código, nombre, estado NO_PRESENTADO y origen CARTA', async () => {
+    const { manager, query } = crearManager();
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+      solicitudes: [
+        { tipo: 'AGREGAR', codigo: 'DOC_NUEVO', nombre: 'Documento nuevo' },
+      ],
+    });
+    const insert = query.mock.calls.find(([sql]) =>
+      String(sql).includes("'AGREGAR', 'CARTA'"),
+    );
+    expect(insert).toBeDefined();
+    expect(String(insert?.[0])).toContain("'AGREGAR', 'CARTA'");
+    expect(insert?.[1]).toEqual([
+      PROTOCOLO_ID,
+      VERSION_NUEVA_ID,
+      'DOC_NUEVO',
+      'Documento nuevo',
+      RequirementStatus.NO_PRESENTADO,
+      3,
+    ]);
+  });
+
+  it('las solicitudes van después del snapshot, dentro de la misma transacción', async () => {
+    const { manager, query } = crearManager();
+    query.mockImplementation(async (sql: string) =>
+      sql.includes('UPDATE public.protocolo_requisitos') ? [[], 1] : undefined,
+    );
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+      solicitudes: [{ tipo: 'CORREGIR', clave: 'REQ_A' }],
+    });
+    const sqls = query.mock.calls.map(([sql]) => String(sql));
+    const indiceSnapshot = sqls.findIndex((s) => s.includes('INSERT INTO public.protocolo_requisitos'));
+    const indiceSolicitud = sqls.findIndex((s) => s.includes('UPDATE public.protocolo_requisitos'));
+    expect(indiceSnapshot).toBeGreaterThanOrEqual(0);
+    expect(indiceSolicitud).toBeGreaterThan(indiceSnapshot);
+  });
+});

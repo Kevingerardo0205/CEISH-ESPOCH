@@ -127,6 +127,11 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
     await ds.query(
       `UPDATE public.protocolos SET version_actual_id = NULL WHERE titulo LIKE '${PREFIX}%'`,
     );
+    // Filas de checklist creadas por las solicitudes de M2 (TSK-015-N28-4) antes de borrar las versiones.
+    await ds.query(
+      `DELETE FROM public.protocolo_requisitos WHERE protocolo_id IN
+         (SELECT id FROM public.protocolos WHERE titulo LIKE '${PREFIX}%')`,
+    );
     await ds.query(
       `DELETE FROM public.versiones_protocolo WHERE protocolo_id IN
          (SELECT id FROM public.protocolos WHERE titulo LIKE '${PREFIX}%')`,
@@ -615,10 +620,20 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
       const clave = up.body.data.claveArchivo as string;
       subirAlBucket(clave, PDF);
 
+      // TSK-015-N28-4: M2 (APROBADO_CON_CONDICION) exige al menos una solicitud: AGREGAR de un documento del catálogo.
+      const [docSolicitud] = await ds.query(
+        `SELECT id FROM catalogos.tipos_documento
+          WHERE eliminado_en IS NULL
+            AND codigo_anexo NOT IN ('ANEXO_13', 'ANEXO_14', 'ANEXO_15', 'ANEXO_16')
+          ORDER BY id LIMIT 1`,
+      );
       const res = await api()
         .post(url(cpCond))
         .set('Authorization', `Bearer ${secretariaToken}`)
-        .send({ claveArchivo: clave });
+        .send({
+          claveArchivo: clave,
+          solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: docSolicitud.id }],
+        });
       expect(res.status).toBe(201);
       expect(res.body.data.numeroVersion).toBe(1);
 
