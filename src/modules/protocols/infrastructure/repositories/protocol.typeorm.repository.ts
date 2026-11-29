@@ -12,6 +12,23 @@ import { ListProtocolsQueryDto } from '../../application/dtos/list-protocols-que
 import { BaseTypeOrmRepository } from '../../../../shared/db/base.repository';
 import { getPaginationParams } from '../../../../shared/db/pagination.helper';
 import { ReceptionStatus } from '../../domain/enums/reception-status.enum';
+
+/**
+ * TSK-015-N28-4 (RF-14.8, v1.7.4): condición de la guarda de envío, en SQL. Alias `p` = protocolo
+ * (FROM public.protocolos p del UPDATE). Hay una solicitud pendiente si la versión vigente tiene una fila
+ * con solicitud sin documento de esa versión.
+ */
+const SIN_SOLICITUD_PENDIENTE_DE_DOCUMENTO = `NOT EXISTS (
+  SELECT 1 FROM public.protocolo_requisitos sr
+   WHERE sr.protocolo_id = p.id
+     AND sr.version_id = p.version_actual_id
+     AND sr.eliminado_en IS NULL
+     AND sr.solicitud_tipo IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM recepcion.documentos d
+        WHERE d.requisito_id = sr.id AND d.version_id = sr.version_id
+     )
+)`;
 import { protocolStageSql } from '../../domain/services/protocol-stage.sql';
 import {
   escapeLikePattern,
@@ -248,7 +265,8 @@ export class ProtocolTypeOrmRepository
          FROM public.protocolos p
         WHERE p.id = $1
           AND r.version_id = p.version_actual_id
-          AND r.estado_id = ANY($3::int[])`,
+          AND r.estado_id = ANY($3::int[])
+          AND ${SIN_SOLICITUD_PENDIENTE_DE_DOCUMENTO}`,
       [
         protocolId,
         ProtocolStatus.EN_REVISION_SECRETARIA,
@@ -256,6 +274,26 @@ export class ProtocolTypeOrmRepository
       ],
     );
     return affected > 0;
+  }
+
+  /** TSK-015-N28-4 (RF-14.8, v1.7.4): requisitos solicitados de la versión vigente sin documento de esa versión. */
+  async findSolicitudesSinDocumento(protocolId: number): Promise<string[]> {
+    const filas: Array<{ nombre: string }> = await this.repo.manager.query(
+      `SELECT r.nombre_requisito AS nombre
+         FROM public.protocolo_requisitos r
+         JOIN public.protocolos p
+           ON p.id = r.protocolo_id AND r.version_id = p.version_actual_id
+        WHERE p.id = $1
+          AND r.eliminado_en IS NULL
+          AND r.solicitud_tipo IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM recepcion.documentos d
+             WHERE d.requisito_id = r.id AND d.version_id = r.version_id
+          )
+        ORDER BY r.id`,
+      [protocolId],
+    );
+    return filas.map((f) => f.nombre);
   }
 
   async countByYear(year: number): Promise<number> {

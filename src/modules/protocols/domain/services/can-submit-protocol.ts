@@ -11,6 +11,14 @@ export const SUBMITTABLE_RECEPTION_STATUS_IDS: readonly number[] = [
   ProtocolStatus.REQUIERE_SUBSANACION_DOC,
 ];
 
+/**
+ * TSK-015-N28-4 (RF-14.8, v1.7.4): mensaje del 409 de submit y de finalizar cuando hay requisitos
+ * solicitados por la Secretaría sin documento en la versión vigente.
+ */
+export function mensajeSolicitudesSinDocumento(nombres: string[]): string {
+  return `Hay requisitos solicitados por la Secretaría sin documento en la versión vigente: ${nombres.join(', ')}.`;
+}
+
 /** RF-02.3 e.1: en cualquier otro estado (o sin recepción) el envío se rechaza. */
 export function canSubmitProtocol(
   receptionStatusId: number | null | undefined,

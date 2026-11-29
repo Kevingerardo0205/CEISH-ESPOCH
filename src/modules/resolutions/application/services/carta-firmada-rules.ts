@@ -81,6 +81,46 @@ export function prefijoClaveCarta(
   return `protocols/${protocoloId}/resolutions/${convocatoriaProtocoloId}/v${numeroVersion}/`;
 }
 
+/**
+ * TSK-015-N28-4 (spec-003 RF-14.3, v1.7.4): solicitudes de documentos en M2 (carta APROBADO_CON_CONDICION).
+ * [PENDIENTE-CONFIRMAR con la Secretaría; provisional]: mínimo de solicitudes cuando el resultado es
+ * APROBADO_CON_CONDICION. Única constante de esta regla.
+ */
+export const MINIMO_SOLICITUDES_M2 = 1;
+
+/** Tipos de solicitud (columna solicitud_tipo). */
+export const TIPOS_SOLICITUD = ['CORREGIR', 'AGREGAR'] as const;
+export type TipoSolicitud = (typeof TIPOS_SOLICITUD)[number];
+
+/**
+ * Código del requisito en el checklist: `codigo_anexo` o, si está vacío, `REQ_<id>` del catálogo.
+ * Misma regla que `RequirementsService.calcularRequeridos` (requirements.service.ts).
+ */
+export function codigoRequisitoCatalogo(
+  id: number,
+  codigoAnexo: string | null | undefined,
+): string {
+  return codigoAnexo != null && codigoAnexo.trim() !== ''
+    ? codigoAnexo
+    : `REQ_${id}`;
+}
+
+/** Mensaje de error de la regla «al menos una solicitud» y de «solicitudes sin resultado M2». */
+export const MENSAJE_SOLICITUDES_SIN_CONDICION =
+  'Las solicitudes de documentos solo se aceptan cuando la carta tiene resultado «aprobado con condición».';
+export const MENSAJE_SOLICITUDES_MINIMAS = `La carta «aprobado con condición» exige al menos ${MINIMO_SOLICITUDES_M2} solicitud de documento (corregir o agregar).`;
+
+/** Error de la regla de cantidad de solicitudes en M2 según el resultado, o null si es válida. */
+export function errorCantidadSolicitudesM2(
+  resultado: ResultadoPleno,
+  cantidad: number,
+): string | null {
+  if (resultado !== 'APROBADO_CON_CONDICION') {
+    return cantidad > 0 ? MENSAJE_SOLICITUDES_SIN_CONDICION : null;
+  }
+  return cantidad < MINIMO_SOLICITUDES_M2 ? MENSAJE_SOLICITUDES_MINIMAS : null;
+}
+
 /** Etiqueta de la decisión para el asunto y el cuerpo del correo (igual que el legacy). */
 export function etiquetaDecision(resultado: ResultadoPleno): string {
   switch (resultado) {

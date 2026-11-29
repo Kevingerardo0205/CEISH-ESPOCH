@@ -10,6 +10,7 @@ import { DataSource, Repository } from 'typeorm';
 import { Permission } from '../../../../shared/enums/permission.enum';
 import { IReceptionRepository } from '../../domain/ports/reception.repository.port';
 import { IProtocolRepository } from '../../../protocols/domain/ports/protocol.repository.port';
+import { mensajeSolicitudesSinDocumento } from '../../../protocols/domain/services/can-submit-protocol';
 import { ProtocolDeadlineService } from '../../../protocols/application/services/protocol-deadline.service';
 import { RequirementsService } from '../../../protocols/application/services/requirements.service';
 import { ReceptionMapper } from '../mappers/reception.mapper';
@@ -220,6 +221,13 @@ export class ReceptionService {
       protocol.checklist,
       protocol.versionActualId,
     );
+
+    // TSK-015-N28-4 (RF-14.8, v1.7.4): no finalizar con solicitudes sin documento en la versión vigente.
+    const pendientes =
+      await this.protocolRepository.findSolicitudesSinDocumento(protocolId);
+    if (pendientes.length > 0) {
+      throw new ConflictException(mensajeSolicitudesSinDocumento(pendientes));
+    }
 
     // ── NUEVO: Validar que no queden documentos sin calificar por secretaría ──
     const uploadedDocs =
