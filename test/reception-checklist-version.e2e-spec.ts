@@ -416,11 +416,13 @@ describe('TSK-015-N28-3 — lecturas del checklist por versión vigente (ceish_t
       v2RequisitoId = (await filas(v2Id))[0].id;
       // TSK-015-N28-5: las filas APROBADO sin solicitud de la v2 son espejos (no admiten subida).
       // Para probar la subida aceptada se marca la fila como solicitada (CORREGIR, origen CARTA).
+      // Las cuatro columnas de solicitud van juntas (ck_protocolo_requisitos_solicitud_coherencia).
       await ds.query(
         `UPDATE public.protocolo_requisitos
-            SET estado = 'NO_PRESENTADO', solicitud_tipo = 'CORREGIR', solicitud_origen = 'CARTA'
+            SET estado = 'NO_PRESENTADO', solicitud_tipo = 'CORREGIR', solicitud_origen = 'CARTA',
+                solicitado_por = $2, solicitado_en = now()
           WHERE id = $1`,
-        [v2RequisitoId],
+        [v2RequisitoId, investigadorId],
       );
     });
 

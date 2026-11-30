@@ -634,6 +634,66 @@ describe('TSK-015-N28-5 — requisitos heredados como fila espejo en la v2.0 (ce
       );
     });
 
+    it('uploadDocument por código sobre el espejo responde 409 y no guarda (TSK-015-N28-5)', async () => {
+      await expect(
+        recepcion.uploadDocument(
+          {
+            protocolId: protocoloId,
+            requirementCode: requeridos[0].code,
+            fileName: `${PREFIX}por-codigo.pdf`,
+            path: `protocols/${protocoloId}/v2/requirements/por-codigo.pdf`,
+            pageCount: 1,
+            sizeBytes: 10,
+          } as never,
+          investigadorId,
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      const [n] = await consulta<Array<{ c: number }>>(
+        `SELECT count(*)::int AS c FROM recepcion.documentos
+          WHERE protocolo_id = $1 AND nombre_archivo = $2`,
+        [protocoloId, `${PREFIX}por-codigo.pdf`],
+      );
+      expect(n.c).toBe(0);
+    });
+
+    it('una fila solicitada que llega a APROBADO no admite nueva subida en la v2 (409, TSK-015-N28-5)', async () => {
+      const requisito = v2RequisitoIds[requeridos[3].code];
+      const [doc] = await consulta<Array<{ id: number }>>(
+        `SELECT id FROM recepcion.documentos
+          WHERE requisito_id = $1 AND version_id = $2 ORDER BY id DESC LIMIT 1`,
+        [requisito, v2Id],
+      );
+      // Validación real del documento (APROBADO = 1): la fila pasa a APROBADO.
+      await recepcion.validateDocument(doc.id, investigadorId, 1);
+      const [fila] = await consulta<Array<{ estado: string }>>(
+        `SELECT estado FROM public.protocolo_requisitos WHERE id = $1`,
+        [requisito],
+      );
+      expect(fila.estado).toBe('APROBADO');
+
+      await expect(
+        recepcion.uploadDocument(
+          {
+            protocolId: protocoloId,
+            requirementId: requisito,
+            fileName: `${PREFIX}tras-aprobar.pdf`,
+            path: `protocols/${protocoloId}/v2/requirements/tras-aprobar.pdf`,
+            pageCount: 1,
+            sizeBytes: 10,
+          } as never,
+          investigadorId,
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      const [n] = await consulta<Array<{ c: number }>>(
+        `SELECT count(*)::int AS c FROM recepcion.documentos
+          WHERE protocolo_id = $1 AND nombre_archivo = $2`,
+        [protocoloId, `${PREFIX}tras-aprobar.pdf`],
+      );
+      expect(n.c).toBe(0);
+    });
+
     it('la v1.0 sigue sin cambios tras las subidas de la v2.0', async () => {
       expect(await filas(v1Id)).toEqual(v1FilasAntes);
     });
