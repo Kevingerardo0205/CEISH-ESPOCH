@@ -1,248 +1,455 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/require-await, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
-import 'reflect-metadata';
+import type { EntityManager } from 'typeorm';
+import { In } from 'typeorm';
+import { Logger } from '@nestjs/common';
 import { InheritEvaluatorsUseCase } from './inherit-evaluators.use-case';
-import { EvaluationAssignmentEntity } from '../../domain/entities/evaluation-assignment.entity';
-import { EvaluatorProfile } from '../../../../shared/enums/evaluator-enums';
+import type { EvaluatorCandidateRow } from '../../domain/ports/evaluation.repository.port';
+import type { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
+import type { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
 
-describe('InheritEvaluatorsUseCase (TSK-002-11)', () => {
-  let repositoryMock: any;
-  let useCase: InheritEvaluatorsUseCase;
+/**
+ * TSK-015-N28-6a (spec-003 RF-14.5 v1.7.7): herencia de evaluadores. La copia real contra la base la
+ * prueba `test/resolutions-herencia-evaluadores-v2.e2e-spec.ts`.
+ */
 
-  // Domain entities: used for saveAssignments path (evaluatorProfile present, no profileId).
-  const previousAssignments: EvaluationAssignmentEntity[] = [
-    new EvaluationAssignmentEntity({
-      id: 1,
-      protocolId: 10,
-      evaluatorId: 101,
-      evaluatorProfile: EvaluatorProfile.JURIDICO,
-      isAssignedForAnnex10: true,
-      deadlineDate: new Date(),
-      status: AssignmentStatus.COMPLETED,
-    }),
-    new EvaluationAssignmentEntity({
-      id: 2,
-      protocolId: 10,
-      evaluatorId: 102,
-      evaluatorProfile: EvaluatorProfile.SOCIEDAD_CIVIL,
-      isAssignedForAnnex10: false,
-      deadlineDate: new Date(),
-      status: AssignmentStatus.COMPLETED,
-    }),
-    new EvaluationAssignmentEntity({
-      id: 3,
-      protocolId: 10,
-      evaluatorId: 103,
-      evaluatorProfile: EvaluatorProfile.METODOLOGICO,
-      isAssignedForAnnex10: true,
-      deadlineDate: new Date(),
-      status: AssignmentStatus.COMPLETED,
-    }),
-    new EvaluationAssignmentEntity({
-      id: 4,
-      protocolId: 10,
-      evaluatorId: 104,
-      evaluatorProfile: EvaluatorProfile.SALUD,
-      isAssignedForAnnex10: false,
-      deadlineDate: new Date(),
-      status: AssignmentStatus.COMPLETED,
-    }),
-  ];
+const ANTERIOR = 99;
+const NUEVA = 100;
+const PARAMS = { previousVersionId: ANTERIOR, newVersionId: NUEVA };
 
-  // ORM-like plain objects: used for saveAssignmentsTransaction path.
-  // Uses non-dev profileIds (8=JURIDICO, 10=SOCIEDAD_CIVIL, 6=METODOLOGICO, 9=SALUD).
-  const ormAssignmentsMock = [
-    {
-      id: 1,
-      versionId: 99,
-      evaluatorId: 201,
-      profileId: 8,
-      profile: { id: 8, name: 'JURIDICO' },
-      isAssignedForAnnex10: true,
-      deadline: '2026-12-01',
-      statusId: AssignmentStatus.COMPLETED,
-    },
-    {
-      id: 2,
-      versionId: 99,
-      evaluatorId: 202,
-      profileId: 10,
-      profile: { id: 10, name: 'SOCIEDAD_CIVIL' },
-      isAssignedForAnnex10: false,
-      deadline: '2026-12-01',
-      statusId: AssignmentStatus.COMPLETED,
-    },
-    {
-      id: 3,
-      versionId: 99,
-      evaluatorId: 203,
-      profileId: 6,
-      profile: { id: 6, name: 'METODOLOGICO' },
-      isAssignedForAnnex10: true,
-      deadline: '2026-12-01',
-      statusId: AssignmentStatus.COMPLETED,
-    },
-    {
-      id: 4,
-      versionId: 99,
-      evaluatorId: 204,
-      profileId: 9,
-      profile: { id: 9, name: 'SALUD' },
-      isAssignedForAnnex10: false,
-      deadline: '2026-12-01',
-      statusId: AssignmentStatus.COMPLETED,
-    },
+type Fila = Partial<EvaluationAssignmentOrmEntity> & {
+  id: number;
+  versionId: number;
+  evaluatorId: number;
+  statusId: number;
+};
+
+function fila(
+  id: number,
+  evaluatorId: number,
+  extra: Partial<Fila> = {},
+): Fila {
+  return {
+    id,
+    versionId: ANTERIOR,
+    evaluatorId,
+    profileId: 8,
+    modalityId: 2,
+    statusId: AssignmentStatus.COMPLETED,
+    isAssignedForAnnex10: true,
+    deadline: '2026-12-01',
+    deadlineTimestamp: new Date('2026-12-01T23:00:00Z'),
+    reviewDeadline: new Date('2026-12-02T04:59:59Z'),
+    confirmedAt: new Date('2026-11-01T10:00:00Z'),
+    actualSubmissionDate: new Date('2026-11-20T10:00:00Z'),
+    evaluationReport: 'informe',
+    recommendation: 1,
+    reportPath: 'informes/a.pdf',
+    assignedByUserId: 3,
+    ...extra,
+  };
+}
+
+function elegible(
+  userId: number,
+  extra: Partial<EvaluatorCandidateRow> = {},
+): EvaluatorCandidateRow {
+  return {
+    userId,
+    isActive: true,
+    hasEvaluatorRole: true,
+    profiles: [{ profileId: 8, profileName: 'JURIDICO' }],
+    ...extra,
+  };
+}
+
+/** Manager que aplica el filtro de versión y estados, como haría la base. */
+function crearManager(filas: Fila[]) {
+  const find = jest.fn(
+    (
+      _entity: unknown,
+      options: {
+        where: { versionId: number; statusId: { value: number[] } };
+      },
+    ) =>
+      Promise.resolve(
+        filas
+          .filter(
+            (f) =>
+              f.versionId === options.where.versionId &&
+              options.where.statusId.value.includes(f.statusId),
+          )
+          .sort((a, b) => b.id - a.id),
+      ),
+  );
+  const create = jest.fn((_entity: unknown, data: object) => ({ ...data }));
+  const save = jest.fn((_entity: unknown, rows: object[]) =>
+    Promise.resolve(rows.map((r, i) => ({ id: 500 + i, ...r }))),
+  );
+  // Escritura fuera de la transacción: no debe usarse nunca.
+  const fueraDeTransaccion = jest.fn();
+  const manager = {
+    find,
+    create,
+    save,
+    connection: { manager: { save: fueraDeTransaccion } },
+  } as unknown as EntityManager;
+  const guardadas = (): Array<Record<string, unknown>> =>
+    (save.mock.calls[0]?.[1] ?? []) as Array<Record<string, unknown>>;
+  return { manager, find, save, fueraDeTransaccion, guardadas };
+}
+
+function crear(candidatos: EvaluatorCandidateRow[] = []) {
+  const repo = {
+    findEvaluatorCandidates: jest.fn().mockResolvedValue(candidatos),
+  };
+  const users = {
+    find: jest.fn<Promise<UserOrmEntity[]>, [unknown]>(),
+  };
+  const mailer = {
+    sendHtml: jest
+      .fn<Promise<void>, [string, string, string]>()
+      .mockResolvedValue(undefined),
+  };
+  const useCase = new InheritEvaluatorsUseCase(repo, users, mailer);
+  return { useCase, repo, users, mailer };
+}
+
+describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)', () => {
+  const cuatro = [
+    fila(1, 201, { statusId: AssignmentStatus.ASSIGNED }),
+    fila(2, 202),
+    fila(3, 203),
+    fila(4, 204),
   ];
+  const todos = [201, 202, 203, 204].map((id) => elegible(id));
+
+  it('copia los 4 elegibles a la versión nueva en estado 5, sin plazo y sin Anexo 10', async () => {
+    const { manager, guardadas } = crearManager(cuatro);
+    const { useCase } = crear(todos);
+
+    const res = await useCase.execute(manager, PARAMS);
+
+    expect(res.omitted).toEqual([]);
+    expect(res.inherited).toHaveLength(4);
+    expect(guardadas().map((r) => r.evaluatorId)).toEqual([201, 202, 203, 204]);
+    for (const copia of guardadas()) {
+      expect(copia).toStrictEqual({
+        versionId: NUEVA,
+        evaluatorId: copia.evaluatorId,
+        profileId: 8,
+        modalityId: 2,
+        statusId: AssignmentStatus.SUGGESTED,
+        isAssignedForAnnex10: false,
+        deadline: null,
+        deadlineTimestamp: null,
+        reviewDeadline: null,
+      });
+    }
+  });
+
+  it('sin número mínimo: copia 3 cuando el origen tiene 3', async () => {
+    const { manager, guardadas } = crearManager(cuatro.slice(0, 3));
+    const { useCase } = crear(todos);
+
+    const res = await useCase.execute(manager, PARAMS);
+
+    expect(res.inherited).toHaveLength(3);
+    expect(guardadas()).toHaveLength(3);
+  });
+
+  it('con 3 elegibles de 4 copia 3 y devuelve el omitido', async () => {
+    const { manager, guardadas } = crearManager(cuatro);
+    const { useCase } = crear([
+      ...todos.slice(0, 3),
+      elegible(204, { isActive: false }),
+    ]);
+
+    const res = await useCase.execute(manager, PARAMS);
+
+    expect(guardadas().map((r) => r.evaluatorId)).toEqual([201, 202, 203]);
+    expect(res.omitted).toEqual([
+      { evaluatorId: 204, reason: 'USUARIO_INACTIVO' },
+    ]);
+  });
+
+  it('con 0 elegibles no guarda nada y devuelve los 4 omitidos', async () => {
+    const { manager, save } = crearManager(cuatro);
+    const { useCase } = crear(
+      todos.map((c) => ({ ...c, hasEvaluatorRole: false })),
+    );
+
+    const res = await useCase.execute(manager, PARAMS);
+
+    expect(res.inherited).toEqual([]);
+    expect(res.omitted).toHaveLength(4);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('sin asignaciones de origen no consulta candidatos ni guarda, y no es error', async () => {
+    const { manager, save } = crearManager([]);
+    const { useCase, repo } = crear();
+
+    await expect(useCase.execute(manager, PARAMS)).resolves.toEqual({
+      inherited: [],
+      omitted: [],
+    });
+    expect(repo.findEvaluatorCandidates).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('el origen son los estados 6 y 7 de la versión anterior; excluye 5, 8, 26 y 27', async () => {
+    const filas = [
+      fila(1, 201, { statusId: AssignmentStatus.SUGGESTED }),
+      fila(2, 202, { statusId: AssignmentStatus.ASSIGNED }),
+      fila(3, 203, { statusId: AssignmentStatus.COMPLETED }),
+      fila(4, 204, { statusId: AssignmentStatus.ARCHIVED }),
+      fila(5, 205, { statusId: AssignmentStatus.REASIGNED_VENCIMIENTO }),
+      fila(6, 206, { statusId: AssignmentStatus.REASIGNED_COI }),
+      fila(7, 207, { versionId: 98 }),
+    ];
+    const { manager, guardadas } = crearManager(filas);
+    const { useCase, repo } = crear(
+      [201, 202, 203, 204, 205, 206, 207].map((id) => elegible(id)),
+    );
+
+    await useCase.execute(manager, PARAMS);
+
+    expect(guardadas().map((r) => r.evaluatorId)).toEqual([202, 203]);
+    expect(repo.findEvaluatorCandidates).toHaveBeenCalledWith([202, 203]);
+  });
+
+  it('sin duplicados: de un evaluador con dos asignaciones copia la de id mayor', async () => {
+    const filas = [
+      fila(10, 201, { statusId: AssignmentStatus.ASSIGNED, profileId: 6 }),
+      fila(12, 201, { profileId: 8, modalityId: 3 }),
+    ];
+    const { manager, guardadas } = crearManager(filas);
+    const { useCase } = crear([
+      elegible(201, {
+        profiles: [
+          { profileId: 6, profileName: 'METODOLOGICO' },
+          { profileId: 8, profileName: 'JURIDICO' },
+        ],
+      }),
+    ]);
+
+    await useCase.execute(manager, PARAMS);
+
+    expect(guardadas()).toHaveLength(1);
+    expect(guardadas()[0]).toMatchObject({ profileId: 8, modalityId: 3 });
+  });
+
+  it.each([
+    ['usuario inactivo o eliminado', { isActive: false }, 'USUARIO_INACTIVO'],
+    ['sin rol de evaluador', { hasEvaluatorRole: false }, 'SIN_ROL_EVALUADOR'],
+    ['perfil del origen inactivo', { profiles: [] }, 'PERFIL_INACTIVO'],
+    [
+      'solo tiene activo otro perfil',
+      { profiles: [{ profileId: 9, profileName: 'SALUD' }] },
+      'PERFIL_INACTIVO',
+    ],
+  ])('omite al evaluador: %s', async (_caso, cambios, motivo) => {
+    const { manager, save } = crearManager([fila(1, 201)]);
+    const { useCase } = crear([elegible(201, cambios)]);
+
+    const res = await useCase.execute(manager, PARAMS);
+
+    expect(res.omitted).toEqual([{ evaluatorId: 201, reason: motivo }]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('omite al evaluador que la consulta de candidatos no devuelve', async () => {
+    const { manager } = crearManager([fila(1, 201)]);
+    const { useCase } = crear([]);
+
+    const res = await useCase.execute(manager, PARAMS);
+
+    expect(res.omitted).toEqual([
+      { evaluatorId: 201, reason: 'USUARIO_INACTIVO' },
+    ]);
+  });
+
+  it('un perfil Bioético (id 7) se hereda como cualquier otro (TSK-002-N50)', async () => {
+    const { manager, guardadas } = crearManager([
+      fila(1, 205, { profileId: 7 }),
+    ]);
+    const { useCase } = crear([
+      elegible(205, {
+        profiles: [{ profileId: 7, profileName: 'Bioético' }],
+      }),
+    ]);
+
+    await useCase.execute(manager, PARAMS);
+
+    expect(guardadas()[0]).toMatchObject({ profileId: 7, evaluatorId: 205 });
+  });
+
+  it('origen sin perfil_id y persona elegible: se copia con perfil_id NULL', async () => {
+    const { manager, guardadas } = crearManager([
+      fila(1, 201, { profileId: null as unknown as undefined }),
+    ]);
+    // Sin ningún perfil activo: la elegibilidad se decide solo por la persona.
+    const { useCase } = crear([elegible(201, { profiles: [] })]);
+
+    const res = await useCase.execute(manager, PARAMS);
+
+    expect(res.omitted).toEqual([]);
+    expect(guardadas()).toHaveLength(1);
+    expect(guardadas()[0].profileId).toBeNull();
+  });
+
+  it.each([
+    ['inactiva', { isActive: false }, 'USUARIO_INACTIVO'],
+    ['sin rol', { hasEvaluatorRole: false }, 'SIN_ROL_EVALUADOR'],
+  ])(
+    'origen sin perfil_id y persona %s: se omite',
+    async (_caso, cambios, motivo) => {
+      const { manager, save } = crearManager([
+        fila(1, 201, { profileId: null as unknown as undefined }),
+      ]);
+      const { useCase } = crear([elegible(201, cambios)]);
+
+      const res = await useCase.execute(manager, PARAMS);
+
+      expect(res.omitted).toEqual([{ evaluatorId: 201, reason: motivo }]);
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
+
+  it('lee y escribe con el manager de la transacción, nunca por fuera', async () => {
+    const { manager, find, save, fueraDeTransaccion } = crearManager(cuatro);
+    const { useCase } = crear(todos);
+
+    await useCase.execute(manager, PARAMS);
+
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(fueraDeTransaccion).not.toHaveBeenCalled();
+  });
+
+  it('copiar no envía correos ni consulta destinatarios', async () => {
+    const { manager } = crearManager(cuatro);
+    const { useCase, users, mailer } = crear([
+      ...todos.slice(0, 3),
+      elegible(204, { isActive: false }),
+    ]);
+
+    await useCase.execute(manager, PARAMS);
+
+    expect(users.find).not.toHaveBeenCalled();
+    expect(mailer.sendHtml).not.toHaveBeenCalled();
+  });
+});
+
+describe('InheritEvaluatorsUseCase.notifyOmitted — aviso a la Secretaría (TSK-015-N28-6a)', () => {
+  const protocolo = { protocolId: 7, protocolCode: 'CEISH-ZZ-001' };
+  const omitidos = [
+    { evaluatorId: 201, reason: 'USUARIO_INACTIVO' as const },
+    { evaluatorId: 202, reason: 'PERFIL_INACTIVO' as const },
+  ];
+  const secretarias = [
+    { id: 1, institutionalEmail: 'sec1@zz.test' },
+    { id: 2, institutionalEmail: 'sec2@zz.test' },
+  ] as UserOrmEntity[];
+  const personas = [
+    { id: 201, fullName: 'ZZ <Uno>' },
+    { id: 202, fullName: 'ZZ Dos' },
+  ] as UserOrmEntity[];
+  let warn: jest.SpyInstance;
 
   beforeEach(() => {
-    repositoryMock = {
-      findActiveAssignmentsByVersionId: jest
-        .fn()
-        .mockResolvedValue([...previousAssignments]),
-      findActiveAssignmentsByProtocolId: jest
-        .fn()
-        .mockResolvedValue([...previousAssignments]),
-      saveAssignments: jest
-        .fn()
-        .mockImplementation(async (entities) => entities),
-    };
-    useCase = new InheritEvaluatorsUseCase(repositoryMock);
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
   });
 
-  it('should inherit the 4 active evaluators from v1.0 to v2.0 preserving profiles and Annex 10 flags, resetting status to ASSIGNED (numeric IDs)', async () => {
-    const inheritedEntities = await useCase.execute(10, 20, 15, []);
-
-    expect(
-      repositoryMock.findActiveAssignmentsByVersionId,
-    ).toHaveBeenCalledWith(10);
-    expect(repositoryMock.saveAssignments).toHaveBeenCalledTimes(1);
-
-    expect(inheritedEntities).toHaveLength(4);
-
-    expect(inheritedEntities[0].evaluatorId).toBe(101);
-    expect(inheritedEntities[0].evaluatorProfile).toBe(
-      EvaluatorProfile.JURIDICO,
-    );
-    expect(inheritedEntities[0].isAssignedForAnnex10).toBe(true);
-    expect(inheritedEntities[0].status).toBe(AssignmentStatus.ASSIGNED);
-
-    expect(inheritedEntities[1].evaluatorId).toBe(102);
-    expect(inheritedEntities[1].evaluatorProfile).toBe(
-      EvaluatorProfile.SOCIEDAD_CIVIL,
-    );
-    expect(inheritedEntities[1].isAssignedForAnnex10).toBe(false);
-    expect(inheritedEntities[1].status).toBe(AssignmentStatus.ASSIGNED);
+  afterEach(() => {
+    warn.mockRestore();
   });
 
-  it('should support saveAssignmentsTransaction using original ORM profileIds (non-dev: 8,10,6,9)', async () => {
-    const transactionRepo = {
-      findActiveAssignmentsByVersionId: jest
-        .fn()
-        .mockResolvedValue([...ormAssignmentsMock]),
-      saveAssignmentsTransaction: jest
-        .fn()
-        .mockImplementation(async (payloads) =>
-          payloads.map((p: any, idx: number) => ({
-            id: idx + 50,
-            versionId: p.versionId,
-            evaluatorId: p.evaluatorId,
-            isAssignedForAnnex10: p.isAssignedForAnnex10,
-            deadline: p.deadline,
-            statusId: p.statusId,
-          })),
-        ),
-    };
+  function preparado() {
+    const piezas = crear();
+    piezas.users.find
+      .mockResolvedValueOnce(secretarias)
+      .mockResolvedValueOnce(personas);
+    return piezas;
+  }
 
-    const transactionalUseCase = new InheritEvaluatorsUseCase(transactionRepo);
-    const inherited = await transactionalUseCase.execute(99, 100, 15, []);
+  it('envía un correo a cada usuario de Secretaría con los omitidos, el motivo y la consulta a la Presidencia', async () => {
+    const { useCase, users, mailer } = preparado();
 
-    expect(transactionRepo.saveAssignmentsTransaction).toHaveBeenCalledTimes(1);
+    await useCase.notifyOmitted(protocolo, omitidos);
 
-    const payloads =
-      transactionRepo.saveAssignmentsTransaction.mock.calls[0][0];
-    // profileIds must come from original ORM entities, not from a hardcoded enum map
-    expect(payloads[0].profileId).toBe(8);
-    expect(payloads[1].profileId).toBe(10);
-    expect(payloads[2].profileId).toBe(6);
-    expect(payloads[3].profileId).toBe(9);
-
-    expect(inherited).toHaveLength(4);
-    expect(inherited[0].id).toBe(50);
-    expect(inherited[0].status).toBe(AssignmentStatus.ASSIGNED);
-    expect(inherited[0].evaluatorProfile).toBe(EvaluatorProfile.JURIDICO);
-    expect(inherited[1].evaluatorProfile).toBe(EvaluatorProfile.SOCIEDAD_CIVIL);
-    expect(inherited[2].evaluatorProfile).toBe(EvaluatorProfile.METODOLOGICO);
-    expect(inherited[3].evaluatorProfile).toBe(EvaluatorProfile.SALUD);
+    expect(users.find.mock.calls[0][0]).toEqual({
+      where: { isActive: true, roles: { code: 'SECRETARIA' } },
+      relations: ['roles'],
+      select: { id: true, institutionalEmail: true },
+    });
+    expect(users.find.mock.calls[1][0]).toEqual({
+      where: { id: In([201, 202]) },
+      select: { id: true, fullName: true },
+      withDeleted: true,
+    });
+    expect(mailer.sendHtml.mock.calls.map(([email]) => email)).toEqual([
+      'sec1@zz.test',
+      'sec2@zz.test',
+    ]);
+    const [, asunto, html] = mailer.sendHtml.mock.calls[0];
+    expect(asunto).toContain('CEISH-ZZ-001');
+    expect(html).toContain('ZZ &lt;Uno&gt; (usuario 201)');
+    expect(html).toContain('usuario inactivo o eliminado');
+    expect(html).toContain('ZZ Dos (usuario 202)');
+    expect(html).toContain('perfil de evaluación inactivo');
+    expect(html).toContain('Consulte a la Presidencia el reemplazo');
   });
 
-  it('should throw an error when previous version does not have exactly 4 active evaluators', async () => {
-    repositoryMock.findActiveAssignmentsByVersionId.mockResolvedValue(
-      previousAssignments.slice(0, 3),
-    );
+  it('deja constancia en el log con los usuarios omitidos', async () => {
+    const { useCase } = preparado();
 
-    await expect(useCase.execute(10, 20)).rejects.toThrow(
-      'El protocolo de origen debe contar exactamente con 4 evaluadores pares activos para continuar.',
+    await useCase.notifyOmitted(protocolo, omitidos);
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'usuario 201 (USUARIO_INACTIVO), usuario 202 (PERFIL_INACTIVO)',
+      ),
     );
   });
 
-  const withFourth = (name: string) => [
-    ...ormAssignmentsMock.slice(0, 3),
-    {
-      id: 5,
-      versionId: 99,
-      evaluatorId: 205,
-      profileId: 7,
-      profile: { id: 7, name },
-      isAssignedForAnnex10: false,
-      deadline: '2026-12-01',
-      statusId: AssignmentStatus.COMPLETED,
-    },
-  ];
+  it('sin omitidos no consulta ni envía', async () => {
+    const { useCase, users, mailer } = crear();
 
-  it('TSK-002-N50: un evaluador con perfil Bioético (id=7) se hereda como cualquier otro perfil', async () => {
-    const transactionRepo = {
-      findActiveAssignmentsByVersionId: jest
-        .fn()
-        .mockResolvedValue(withFourth('Bioético')),
-      saveAssignmentsTransaction: jest
-        .fn()
-        .mockImplementation(async (payloads) =>
-          payloads.map((p: any, idx: number) => ({
-            id: idx + 50,
-            versionId: p.versionId,
-            evaluatorId: p.evaluatorId,
-            isAssignedForAnnex10: p.isAssignedForAnnex10,
-            deadline: p.deadline,
-            statusId: p.statusId,
-          })),
-        ),
-    };
+    await useCase.notifyOmitted(protocolo, []);
 
-    const transactionalUseCase = new InheritEvaluatorsUseCase(transactionRepo);
-    const inherited = await transactionalUseCase.execute(99, 100, 15, []);
-
-    expect(transactionRepo.saveAssignmentsTransaction).toHaveBeenCalledTimes(1);
-    const payloads =
-      transactionRepo.saveAssignmentsTransaction.mock.calls[0][0];
-    expect(payloads[3].profileId).toBe(7);
-    expect(payloads[3].evaluatorId).toBe(205);
-    expect(inherited).toHaveLength(4);
-    expect(inherited[3].evaluatorProfile).toBe(EvaluatorProfile.BIOETICO);
+    expect(users.find).not.toHaveBeenCalled();
+    expect(mailer.sendHtml).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it('TSK-002-N50: un nombre de perfil desconocido da el error genérico y no guarda nada', async () => {
-    const transactionRepo = {
-      findActiveAssignmentsByVersionId: jest
-        .fn()
-        .mockResolvedValue(withFourth('Ético')),
-      saveAssignmentsTransaction: jest.fn(),
-    };
+  it('sin usuarios de Secretaría no envía y no falla', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockResolvedValue([]);
 
-    const transactionalUseCase = new InheritEvaluatorsUseCase(transactionRepo);
+    await expect(
+      useCase.notifyOmitted(protocolo, omitidos),
+    ).resolves.toBeUndefined();
+    expect(mailer.sendHtml).not.toHaveBeenCalled();
+  });
 
-    await expect(transactionalUseCase.execute(99, 100)).rejects.toThrow(
-      "No se pudo determinar el perfil del evaluador 4 (profileId=7, nombre='Ético'). Verifique la asignación.",
-    );
-    expect(transactionRepo.saveAssignmentsTransaction).not.toHaveBeenCalled();
+  it('un fallo de correo no se propaga y no impide avisar a los demás', async () => {
+    const { useCase, mailer } = preparado();
+    mailer.sendHtml.mockRejectedValueOnce(new Error('SMTP caído'));
+
+    await expect(
+      useCase.notifyOmitted(protocolo, omitidos),
+    ).resolves.toBeUndefined();
+    expect(mailer.sendHtml).toHaveBeenCalledTimes(2);
+  });
+
+  it('un fallo al consultar destinatarios no se propaga', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockRejectedValue(new Error('sin conexión'));
+
+    await expect(
+      useCase.notifyOmitted(protocolo, omitidos),
+    ).resolves.toBeUndefined();
+    expect(mailer.sendHtml).not.toHaveBeenCalled();
   });
 });

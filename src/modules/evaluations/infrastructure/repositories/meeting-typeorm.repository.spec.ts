@@ -533,3 +533,25 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
     });
   });
 });
+
+describe('MeetingTypeOrmRepository.findAssignedVersionsWithoutScheduledMeeting (TSK-015-N28-6a)', () => {
+  it('entrega la fecha de recepción solo con recepción en 10, sin filtrar versiones por la recepción', async () => {
+    const query = jest
+      .fn<Promise<unknown[]>, [string, unknown[]]>()
+      .mockResolvedValue([]);
+    const repo = new MeetingTypeOrmRepository({
+      query,
+    } as unknown as DataSource);
+
+    await repo.findAssignedVersionsWithoutScheduledMeeting();
+
+    const [sql, params] = query.mock.calls[0];
+    expect(sql).toContain(
+      'CASE WHEN r.estado_id = $2 THEN r.fecha_recepcion END AS "receptionDate"',
+    );
+    expect(params).toEqual(['CANCELADA', 10]);
+    expect(sql.slice(sql.lastIndexOf('WHERE rd.has_active'))).not.toContain(
+      'r.estado_id',
+    );
+  });
+});

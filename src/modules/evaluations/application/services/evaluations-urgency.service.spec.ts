@@ -1,5 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument */
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 /**
  * Pruebas unitarias TSK-002-N06: isUrgent solo cuando existe fecha_limite (RF-09.1).
  */
@@ -488,6 +492,57 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
       expect(
         mockEvalRepo.filterVersionIdsInActiveConvocatoria,
       ).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        AssignmentStatus.SUGGESTED,
+        'La asignación todavía no está activa: la versión del protocolo no ha ingresado a evaluación.',
+      ],
+      [AssignmentStatus.ARCHIVED, 'La asignación no está vigente.'],
+      [
+        AssignmentStatus.REASIGNED_VENCIMIENTO,
+        'La asignación no está vigente.',
+      ],
+      [AssignmentStatus.REASIGNED_COI, 'La asignación no está vigente.'],
+    ])(
+      'TSK-015-N28-6a: el estado %s responde 409 en borrador y en envío',
+      async (statusId, mensaje) => {
+        mockEvalRepo.findAssignmentById.mockResolvedValue({
+          ...sampleAssignment,
+          statusId,
+        });
+
+        for (const isDraft of [true, false]) {
+          await expect(
+            service.submitEvaluation({ ...validDto, isDraft }, 901),
+          ).rejects.toThrow(new ConflictException(mensaje));
+        }
+      },
+    );
+
+    it('TSK-015-N28-6a: el estado 6 pasa la guarda y falla después, en la validación del anexo', async () => {
+      mockEvalRepo.findAssignmentById.mockResolvedValue({
+        ...sampleAssignment,
+      });
+
+      const error: unknown = await service
+        .submitEvaluation(validDto, 901)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).message).toMatch(/Anexo/);
+    });
+
+    it('TSK-015-N28-6a: la comprobación de propiedad precede a la de estado', async () => {
+      mockEvalRepo.findAssignmentById.mockResolvedValue({
+        ...sampleAssignment,
+        statusId: AssignmentStatus.SUGGESTED,
+      });
+
+      await expect(service.submitEvaluation(validDto, 999)).rejects.toThrow(
+        'No tiene permisos para evaluar esta asignación.',
+      );
     });
 
     it('N43-U-03: no-dueño -> lanza BadRequestException de propiedad', async () => {

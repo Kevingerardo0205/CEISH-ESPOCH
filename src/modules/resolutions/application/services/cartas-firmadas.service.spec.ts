@@ -117,7 +117,10 @@ function almacenamiento(opts: {
 function servicio(handler: Handler, storage = almacenamiento({})) {
   const { ds, query, qr } = fakeDataSource(handler);
   const email = { sendResolutionEmail: jest.fn().mockResolvedValue(undefined) };
-  const vs = { crearSiguiente: jest.fn().mockResolvedValue(undefined) };
+  const vs = {
+    crearSiguiente: jest.fn().mockResolvedValue([]),
+    notifyOmitted: jest.fn().mockResolvedValue(undefined),
+  };
   const svc = new CartasFirmadasService(
     ds,
     storage as unknown as IStorageService,
@@ -223,8 +226,17 @@ function escenario(e: Escenario): Handler {
       return [{ id: 5 }];
     }
     // TSK-015-N28-4: catálogo para la solicitud AGREGAR de la prueba de M2.
-    if (sql.includes('FROM catalogos.tipos_documento') && sql.includes('WHERE id = $1')) {
-      return [{ id: params[0], nombre: 'Documento de prueba', codigo_anexo: 'DOC_PRUEBA' }];
+    if (
+      sql.includes('FROM catalogos.tipos_documento') &&
+      sql.includes('WHERE id = $1')
+    ) {
+      return [
+        {
+          id: params[0],
+          nombre: 'Documento de prueba',
+          codigo_anexo: 'DOC_PRUEBA',
+        },
+      ];
     }
     return [];
   };
@@ -351,10 +363,15 @@ describe('CartasFirmadasService (TSK-015-N09, TSK-015-N27-6)', () => {
         }),
       );
       // TSK-015-N28-4: con APROBADO_CON_CONDICION la carta exige al menos una solicitud.
-      const vista = await svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
-      }, 7);
+      const vista = await svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+        },
+        7,
+      );
       expect(vista.resultado).toBe('APROBADO_CON_CONDICION');
       expect(vista.anexoCodigo).toBe('ANEXO_15');
       const sqls = qr.query.mock.calls.map(([sql]) => String(sql));
@@ -941,10 +958,16 @@ interface OpcionesFalsas {
 /** Enruta las consultas de solicitudes sobre el escenario base (catálogo, fila a corregir, clave presente). */
 function conSolicitudes(base: Handler, opts: OpcionesFalsas): Handler {
   return (sql, params) => {
-    if (opts.errorCarta && sql.includes('INSERT INTO resolucion.cartas_firmadas')) {
+    if (
+      opts.errorCarta &&
+      sql.includes('INSERT INTO resolucion.cartas_firmadas')
+    ) {
       throw opts.errorCarta;
     }
-    if (sql.includes('FROM catalogos.tipos_documento') && sql.includes('WHERE id = $1')) {
+    if (
+      sql.includes('FROM catalogos.tipos_documento') &&
+      sql.includes('WHERE id = $1')
+    ) {
       if (opts.catalogo === null) return [];
       return [
         opts.catalogo ?? {
@@ -968,15 +991,24 @@ function conSolicitudes(base: Handler, opts: OpcionesFalsas): Handler {
 
 describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
   it('resultado distinto de APROBADO_CON_CONDICION con solicitudes → 409; no inserta la carta ni crea la v2.0', async () => {
-    const { svc, qr, vs } = servicio(conSolicitudes(escenario(DEFINITIVO_IO), {}));
+    const { svc, qr, vs } = servicio(
+      conSolicitudes(escenario(DEFINITIVO_IO), {}),
+    );
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+        },
+        7,
+      ),
     ).rejects.toThrow('solo se aceptan cuando la carta tiene resultado');
     const sqls = qr.query.mock.calls.map(([sql]) => String(sql));
-    expect(sqls.some((s) => s.includes('INSERT INTO resolucion.cartas_firmadas'))).toBe(false);
+    expect(
+      sqls.some((s) => s.includes('INSERT INTO resolucion.cartas_firmadas')),
+    ).toBe(false);
     expect(vs.crearSiguiente).not.toHaveBeenCalled();
     expect(qr.rollbackTransaction).toHaveBeenCalled();
     expect(qr.commitTransaction).not.toHaveBeenCalled();
@@ -985,21 +1017,30 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
   it('NO_APROBADO con solicitudes → 409 y no crea la v2.0', async () => {
     const { svc, vs } = servicio(conSolicitudes(escenario(NO_APROBADO_IO), {}));
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'CORREGIR', requisitoId: 3 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'CORREGIR', requisitoId: 3 }],
+        },
+        7,
+      ),
     ).rejects.toThrow(ConflictException);
     expect(vs.crearSiguiente).not.toHaveBeenCalled();
   });
 
   it('APROBADO_CON_CONDICION sin solicitudes → 409 y no inserta la carta', async () => {
-    const { svc, qr, vs } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    const { svc, qr, vs } = servicio(
+      conSolicitudes(escenario(CONDICION_IO), {}),
+    );
     await expect(svc.registrar('conv', CP, CARTA_V1, 7)).rejects.toThrow(
       'al menos 1 solicitud',
     );
     const sqls = qr.query.mock.calls.map(([sql]) => String(sql));
-    expect(sqls.some((s) => s.includes('INSERT INTO resolucion.cartas_firmadas'))).toBe(false);
+    expect(
+      sqls.some((s) => s.includes('INSERT INTO resolucion.cartas_firmadas')),
+    ).toBe(false);
     expect(vs.crearSiguiente).not.toHaveBeenCalled();
     expect(qr.commitTransaction).not.toHaveBeenCalled();
   });
@@ -1008,10 +1049,15 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
     const { svc, vs } = servicio(
       conSolicitudes(escenario(CONDICION_IO), { requisitoClave: 'REQ_A' }),
     );
-    await svc.registrar('conv', CP, {
-      ...CARTA_V1,
-      solicitudes: [{ tipo: 'CORREGIR', requisitoId: 3 }],
-    }, 7);
+    await svc.registrar(
+      'conv',
+      CP,
+      {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'CORREGIR', requisitoId: 3 }],
+      },
+      7,
+    );
     expect(vs.crearSiguiente).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
@@ -1022,15 +1068,24 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
 
   it('AGREGAR válido: pasa a la v2.0 el código de catálogo y el nombre', async () => {
     const { svc, vs } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
-    await svc.registrar('conv', CP, {
-      ...CARTA_V1,
-      solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
-    }, 7);
+    await svc.registrar(
+      'conv',
+      CP,
+      {
+        ...CARTA_V1,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+      },
+      7,
+    );
     expect(vs.crearSiguiente).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         solicitudes: [
-          { tipo: 'AGREGAR', codigo: 'DOC_PRUEBA', nombre: 'Documento de prueba' },
+          {
+            tipo: 'AGREGAR',
+            codigo: 'DOC_PRUEBA',
+            nombre: 'Documento de prueba',
+          },
         ],
       }),
     );
@@ -1041,10 +1096,15 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
       conSolicitudes(escenario(CONDICION_IO), { presente: true }),
     );
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+        },
+        7,
+      ),
     ).rejects.toThrow('ya forma parte de la versión');
     expect(vs.crearSiguiente).not.toHaveBeenCalled();
   });
@@ -1056,20 +1116,32 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
       }),
     );
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 102 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 102 }],
+        },
+        7,
+      ),
     ).rejects.toThrow(BadRequestException);
   });
 
   it('AGREGAR de un tipo de documento inexistente o eliminado → 400', async () => {
-    const { svc } = servicio(conSolicitudes(escenario(CONDICION_IO), { catalogo: null }));
+    const { svc } = servicio(
+      conSolicitudes(escenario(CONDICION_IO), { catalogo: null }),
+    );
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 999 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 999 }],
+        },
+        7,
+      ),
     ).rejects.toThrow(BadRequestException);
   });
 
@@ -1078,10 +1150,15 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
       conSolicitudes(escenario(CONDICION_IO), { requisitoClave: null }),
     );
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'CORREGIR', requisitoId: 999 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'CORREGIR', requisitoId: 999 }],
+        },
+        7,
+      ),
     ).rejects.toThrow('no pertenece a la versión evaluada');
     expect(vs.crearSiguiente).not.toHaveBeenCalled();
   });
@@ -1089,40 +1166,66 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
   it('la misma solicitud dos veces → 409', async () => {
     const { svc } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [
-          { tipo: 'AGREGAR', tipoDocumentoId: 7 },
-          { tipo: 'AGREGAR', tipoDocumentoId: 7 },
-        ],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [
+            { tipo: 'AGREGAR', tipoDocumentoId: 7 },
+            { tipo: 'AGREGAR', tipoDocumentoId: 7 },
+          ],
+        },
+        7,
+      ),
     ).rejects.toThrow('más de una vez');
   });
 
   it('CORREGIR con tipoDocumentoId o AGREGAR con requisitoId → 400', async () => {
     const { svc } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'CORREGIR', requisitoId: 3, tipoDocumentoId: 7 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [
+            { tipo: 'CORREGIR', requisitoId: 3, tipoDocumentoId: 7 },
+          ],
+        },
+        7,
+      ),
     ).rejects.toThrow(BadRequestException);
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7, requisitoId: 3 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [
+            { tipo: 'AGREGAR', tipoDocumentoId: 7, requisitoId: 3 },
+          ],
+        },
+        7,
+      ),
     ).rejects.toThrow(BadRequestException);
   });
 
   it('un error en la v2.0 revierte la transacción: sin commit y con el error original', async () => {
-    const { svc, qr, vs } = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    const { svc, qr, vs } = servicio(
+      conSolicitudes(escenario(CONDICION_IO), {}),
+    );
     vs.crearSiguiente.mockRejectedValueOnce(new Error('fallo de la v2.0'));
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+        },
+        7,
+      ),
     ).rejects.toThrow('fallo de la v2.0');
     expect(qr.rollbackTransaction).toHaveBeenCalled();
     expect(qr.commitTransaction).not.toHaveBeenCalled();
@@ -1136,10 +1239,15 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
     });
     vs.crearSiguiente.mockRejectedValueOnce(error);
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+        },
+        7,
+      ),
     ).rejects.toBe(error);
   });
 
@@ -1152,10 +1260,15 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
       conSolicitudes(escenario(CONDICION_IO), { errorCarta: error }),
     );
     await expect(
-      svc.registrar('conv', CP, {
-        ...CARTA_V1,
-        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
-      }, 7),
+      svc.registrar(
+        'conv',
+        CP,
+        {
+          ...CARTA_V1,
+          solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+        },
+        7,
+      ),
     ).rejects.toThrow('ya fue registrada por otra operación concurrente');
   });
 
@@ -1167,10 +1280,18 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
     ];
     const base = escenario(CONDICION_IO);
     const handler: Handler = (sql, params) => {
-      if (sql.includes('FROM public.protocolo_requisitos') && sql.includes('AS clave')) {
-        return [{ id: 9, codigo: 'DOC_A', nombre: 'Documento A', clave: 'DOC_A' }];
+      if (
+        sql.includes('FROM public.protocolo_requisitos') &&
+        sql.includes('AS clave')
+      ) {
+        return [
+          { id: 9, codigo: 'DOC_A', nombre: 'Documento A', clave: 'DOC_A' },
+        ];
       }
-      if (sql.includes('FROM catalogos.tipos_documento') && sql.includes('ORDER BY nombre')) {
+      if (
+        sql.includes('FROM catalogos.tipos_documento') &&
+        sql.includes('ORDER BY nombre')
+      ) {
         return catalogoFilas;
       }
       return base(sql, params);
@@ -1188,5 +1309,58 @@ describe('CartasFirmadasService — solicitudes de M2 (TSK-015-N28-4)', () => {
       { codigo: 'DOC_A', motivo: 'YA_PRESENTE' },
       { codigo: 'ANEXO_13', motivo: 'ANEXO_CARTA' },
     ]);
+  });
+});
+
+describe('CartasFirmadasService — aviso de evaluadores omitidos (TSK-015-N28-6a)', () => {
+  const omitidos = [{ evaluatorId: 9, reason: 'USUARIO_INACTIVO' }];
+  const carta = {
+    ...CARTA_V1,
+    solicitudes: [{ tipo: 'AGREGAR' as const, tipoDocumentoId: 7 }],
+  };
+
+  function preparado() {
+    const piezas = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    piezas.qr.manager.findOneByOrFail.mockResolvedValue({
+      version: 1,
+      ceishCode: 'CEISH-ZZ-001',
+    });
+    piezas.vs.crearSiguiente.mockResolvedValue(omitidos);
+    return piezas;
+  }
+
+  it('avisa después del commit, con el protocolo y los omitidos', async () => {
+    const { svc, qr, vs } = preparado();
+
+    await svc.registrar('conv', CP, carta, 7);
+
+    expect(vs.notifyOmitted).toHaveBeenCalledWith(
+      { protocolId: 5, protocolCode: 'CEISH-ZZ-001' },
+      omitidos,
+    );
+    expect(vs.notifyOmitted.mock.invocationCallOrder[0]).toBeGreaterThan(
+      qr.commitTransaction.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('si el commit falla no avisa', async () => {
+    const { svc, qr, vs } = preparado();
+    qr.commitTransaction.mockRejectedValueOnce(new Error('fallo del commit'));
+
+    await expect(svc.registrar('conv', CP, carta, 7)).rejects.toThrow(
+      'fallo del commit',
+    );
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+    expect(vs.notifyOmitted).not.toHaveBeenCalled();
+  });
+
+  it('si la creación de la v2.0 revierte no avisa', async () => {
+    const { svc, vs } = preparado();
+    vs.crearSiguiente.mockRejectedValueOnce(new Error('fallo de la v2.0'));
+
+    await expect(svc.registrar('conv', CP, carta, 7)).rejects.toThrow(
+      'fallo de la v2.0',
+    );
+    expect(vs.notifyOmitted).not.toHaveBeenCalled();
   });
 });

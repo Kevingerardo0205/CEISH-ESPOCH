@@ -1,4 +1,5 @@
 import type { EntityManager } from 'typeorm';
+import type { InheritEvaluatorsUseCase } from '../../../evaluations/application/use-cases/inherit-evaluators.use-case';
 import { VersionSubsanacionService } from './version-subsanacion.service';
 import type { ProtocolDeadlineService } from '../../../protocols/application/services/protocol-deadline.service';
 import type { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
@@ -22,6 +23,22 @@ function crearDeadlineService(): ProtocolDeadlineService {
     calculateSubsanacionDeadline: jest.fn(() => new Date('2026-12-31')),
     getCondicionDias: jest.fn(() => 30),
   } as unknown as ProtocolDeadlineService;
+}
+
+function crearHerencia() {
+  return {
+    execute: jest
+      .fn<Promise<unknown>, [unknown, unknown]>()
+      .mockResolvedValue({ inherited: [], omitted: [] }),
+    notifyOmitted: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
+function crearServicio(herencia = crearHerencia()): VersionSubsanacionService {
+  return new VersionSubsanacionService(
+    crearDeadlineService(),
+    herencia as unknown as InheritEvaluatorsUseCase,
+  );
 }
 
 function crearProtocolo(
@@ -64,7 +81,7 @@ describe('VersionSubsanacionService.crearSiguiente — snapshot por versión (TS
   let service: VersionSubsanacionService;
 
   beforeEach(() => {
-    service = new VersionSubsanacionService(crearDeadlineService());
+    service = crearServicio();
   });
 
   it('copia solo las filas de la versión anterior a la nueva, sin eliminadas', async () => {
@@ -144,7 +161,7 @@ describe('VersionSubsanacionService.crearSiguiente — snapshot por versión (TS
         versionNumber: 1,
         userId: 3,
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual([]);
 
     expect(query).not.toHaveBeenCalled();
   });
@@ -200,7 +217,7 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
   let service: VersionSubsanacionService;
 
   beforeEach(() => {
-    service = new VersionSubsanacionService(crearDeadlineService());
+    service = crearServicio();
   });
 
   /** Sin solicitudes no se escribe nada en protocolo_requisitos más allá del snapshot. */
@@ -225,7 +242,9 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
     const { manager, query } = crearManager();
     query.mockImplementation((sql: string) =>
       Promise.resolve(
-        sql.includes('UPDATE public.protocolo_requisitos') ? [[], 1] : undefined,
+        sql.includes('UPDATE public.protocolo_requisitos')
+          ? [[], 1]
+          : undefined,
       ),
     );
     await service.crearSiguiente(manager, {
@@ -254,7 +273,9 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
     const { manager, query } = crearManager();
     query.mockImplementation((sql: string) =>
       Promise.resolve(
-        sql.includes('UPDATE public.protocolo_requisitos') ? [[], 0] : undefined,
+        sql.includes('UPDATE public.protocolo_requisitos')
+          ? [[], 0]
+          : undefined,
       ),
     );
     await expect(
@@ -298,7 +319,9 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
     const { manager, query } = crearManager();
     query.mockImplementation((sql: string) =>
       Promise.resolve(
-        sql.includes('UPDATE public.protocolo_requisitos') ? [[], 1] : undefined,
+        sql.includes('UPDATE public.protocolo_requisitos')
+          ? [[], 1]
+          : undefined,
       ),
     );
     await service.crearSiguiente(manager, {
@@ -309,8 +332,12 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
       solicitudes: [{ tipo: 'CORREGIR', clave: 'REQ_A' }],
     });
     const sqls = query.mock.calls.map(([sql]) => String(sql));
-    const indiceSnapshot = sqls.findIndex((s) => s.includes('INSERT INTO public.protocolo_requisitos'));
-    const indiceSolicitud = sqls.findIndex((s) => s.includes('UPDATE public.protocolo_requisitos'));
+    const indiceSnapshot = sqls.findIndex((s) =>
+      s.includes('INSERT INTO public.protocolo_requisitos'),
+    );
+    const indiceSolicitud = sqls.findIndex((s) =>
+      s.includes('UPDATE public.protocolo_requisitos'),
+    );
     expect(indiceSnapshot).toBeGreaterThanOrEqual(0);
     expect(indiceSolicitud).toBeGreaterThan(indiceSnapshot);
   });
@@ -321,7 +348,7 @@ describe('VersionSubsanacionService.crearSiguiente — filas espejo (TSK-015-N28
   let service: VersionSubsanacionService;
 
   beforeEach(() => {
-    service = new VersionSubsanacionService(crearDeadlineService());
+    service = crearServicio();
   });
 
   function llamadaEspejo(query: jest.Mock): [string, unknown[]] | undefined {
@@ -469,5 +496,84 @@ describe('VersionSubsanacionService.crearSiguiente — filas espejo (TSK-015-N28
     });
 
     expect(llamadaEspejo(query)).toBeUndefined();
+  });
+});
+
+describe('VersionSubsanacionService.crearSiguiente — evaluadores heredados (TSK-015-N28-6a)', () => {
+  const params = (versionAnterior: number | undefined) => ({
+    protocolId: PROTOCOLO_ID,
+    protocolOrm: crearProtocolo(versionAnterior),
+    versionNumber: 1,
+    userId: 5,
+  });
+
+  it('hereda con el mismo manager, de la versión anterior a la nueva, y devuelve los omitidos', async () => {
+    const herencia = crearHerencia();
+    const omitidos = [{ evaluatorId: 9, reason: 'USUARIO_INACTIVO' }];
+    herencia.execute.mockResolvedValue({ inherited: [], omitted: omitidos });
+    const { manager } = crearManager();
+
+    const res = await crearServicio(herencia).crearSiguiente(
+      manager,
+      params(VERSION_ANTERIOR_ID),
+    );
+
+    expect(herencia.execute).toHaveBeenCalledTimes(1);
+    expect(herencia.execute.mock.calls[0][0]).toBe(manager);
+    expect(herencia.execute.mock.calls[0][1]).toEqual({
+      previousVersionId: VERSION_ANTERIOR_ID,
+      newVersionId: VERSION_NUEVA_ID,
+    });
+    expect(res).toEqual(omitidos);
+    expect(herencia.notifyOmitted).not.toHaveBeenCalled();
+  });
+
+  it('la herencia es el último paso: después del checklist, las solicitudes y las filas espejo', async () => {
+    const herencia = crearHerencia();
+    const { manager, query, save } = crearManager();
+    query.mockImplementation((sql) =>
+      Promise.resolve(sql.includes('UPDATE') ? [[], 1] : undefined),
+    );
+
+    await crearServicio(herencia).crearSiguiente(manager, {
+      ...params(VERSION_ANTERIOR_ID),
+      solicitudes: [{ tipo: 'CORREGIR', clave: 'REQ_A' }],
+    });
+
+    const [orden] = herencia.execute.mock.invocationCallOrder;
+    expect(orden).toBeGreaterThan(Math.max(...query.mock.invocationCallOrder));
+    expect(orden).toBeGreaterThan(Math.max(...save.mock.invocationCallOrder));
+  });
+
+  it('sin versión anterior no hereda y devuelve una lista vacía', async () => {
+    const herencia = crearHerencia();
+    const { manager } = crearManager();
+
+    await expect(
+      crearServicio(herencia).crearSiguiente(manager, params(undefined)),
+    ).resolves.toEqual([]);
+    expect(herencia.execute).not.toHaveBeenCalled();
+  });
+
+  it('un fallo de la herencia se propaga para que el llamador revierta', async () => {
+    const herencia = crearHerencia();
+    herencia.execute.mockRejectedValue(new Error('fallo de herencia'));
+    const { manager } = crearManager();
+
+    await expect(
+      crearServicio(herencia).crearSiguiente(
+        manager,
+        params(VERSION_ANTERIOR_ID),
+      ),
+    ).rejects.toThrow('fallo de herencia');
+  });
+
+  it('notifyOmitted delega en el caso de uso de herencia', async () => {
+    const herencia = crearHerencia();
+    const protocolo = { protocolId: PROTOCOLO_ID, protocolCode: 'ZZ' };
+
+    await crearServicio(herencia).notifyOmitted(protocolo, []);
+
+    expect(herencia.notifyOmitted).toHaveBeenCalledWith(protocolo, []);
   });
 });
