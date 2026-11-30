@@ -688,7 +688,9 @@ describe('TSK-015-N28-5 — requisitos heredados como fila espejo en la v2.0 (ce
           } as never,
           investigadorId,
         ),
-      ).rejects.toThrow(ConflictException);
+      ).rejects.toThrow(
+        'ya fue aprobado en esta versión del protocolo y no admite una nueva subida.',
+      );
 
       const [n] = await consulta<Array<{ c: number }>>(
         `SELECT count(*)::int AS c FROM recepcion.documentos
