@@ -21,6 +21,7 @@ import { ProtocolVersionOrmEntity } from '../../infrastructure/database/protocol
 import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
 import { ProtocolRequirementOrmEntity } from '../../../protocols/infrastructure/database/protocol-requirement.entity.orm';
 import { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
+import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
 import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
 import { RequirementStatus } from '../../../protocols/domain/enums/requirement-status.enum';
@@ -293,10 +294,14 @@ export class CallsService {
           await queryRunner.manager.save(ConvocatoriaProtocoloOrmEntity, cp);
 
           // Actualizar plazos en las asignaciones de evaluación de esa versión
+          // TSK-015-N28-6a (RF-14.13): solo en estado 6, como la ruta canónica.
           const assignments = await queryRunner.manager.find(
             EvaluationAssignmentOrmEntity,
             {
-              where: { versionId: version.id },
+              where: {
+                versionId: version.id,
+                statusId: AssignmentStatus.ASSIGNED,
+              },
             },
           );
 

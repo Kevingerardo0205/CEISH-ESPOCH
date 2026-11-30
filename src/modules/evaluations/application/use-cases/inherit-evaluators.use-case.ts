@@ -1,159 +1,204 @@
-import { EvaluationAssignmentEntity } from '../../domain/entities/evaluation-assignment.entity';
+import { Logger } from '@nestjs/common';
+import { EntityManager, FindManyOptions, In } from 'typeorm';
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
-import {
-  EvaluatorProfile,
-  toEvaluatorProfile,
-} from '../../../../shared/enums/evaluator-enums';
-import { BusinessDayCalculator } from '../../../../shared/services/deadline-calculator.service';
+import { IEvaluationRepository } from '../../domain/ports/evaluation.repository.port';
+import type { EvaluatorCandidateRow } from '../../domain/ports/evaluation.repository.port';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
+import { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
+import { RoleCode } from '../../../auth/domain/enums/role.enum';
 
-export interface IInheritEvaluatorsRepository {
-  findActiveAssignmentsByProtocolId?(
-    protocolId: number | string,
-  ): Promise<EvaluationAssignmentEntity[]>;
-  findActiveAssignmentsByVersionId?(
-    versionId: number,
-  ): Promise<EvaluationAssignmentOrmEntity[]>;
-  saveAssignments?(
-    assignments: EvaluationAssignmentEntity[],
-  ): Promise<EvaluationAssignmentEntity[]>;
-  saveAssignmentsTransaction?(
-    assignments: Partial<EvaluationAssignmentOrmEntity>[],
-  ): Promise<EvaluationAssignmentOrmEntity[]>;
+export type IInheritEvaluatorsRepository = Pick<
+  IEvaluationRepository,
+  'findEvaluatorCandidates'
+>;
+
+/** Lectura de usuarios para el aviso a la Secretaría. */
+export interface ISecretaryNoticeUsers {
+  find(options: FindManyOptions<UserOrmEntity>): Promise<UserOrmEntity[]>;
 }
 
+export interface ISecretaryNoticeMailer {
+  sendHtml(email: string, subject: string, html: string): Promise<void>;
+}
+
+export type OmittedEvaluatorReason =
+  'USUARIO_INACTIVO' | 'SIN_ROL_EVALUADOR' | 'PERFIL_INACTIVO';
+
+/** Evaluador de la versión anterior que no pasa a la versión nueva (RF-14.5). */
+export interface OmittedEvaluator {
+  evaluatorId: number;
+  reason: OmittedEvaluatorReason;
+}
+
+export interface InheritEvaluatorsResult {
+  inherited: EvaluationAssignmentOrmEntity[];
+  omitted: OmittedEvaluator[];
+}
+
+const OMISSION_REASON_TEXT: Record<OmittedEvaluatorReason, string> = {
+  USUARIO_INACTIVO: 'usuario inactivo o eliminado',
+  SIN_ROL_EVALUADOR: 'sin el rol de evaluador vigente',
+  PERFIL_INACTIVO: 'perfil de evaluación inactivo',
+};
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * TSK-015-N28-6a (spec-003 RF-14.5 v1.7.7): copia a la versión nueva las asignaciones de la versión
+ * anterior, en estado 5 («heredada, pendiente de activación»), sin plazo ni aviso al evaluador.
+ */
 export class InheritEvaluatorsUseCase {
+  private readonly logger = new Logger(InheritEvaluatorsUseCase.name);
+
   constructor(
     private readonly evaluationRepository: IInheritEvaluatorsRepository,
+    private readonly users: ISecretaryNoticeUsers,
+    private readonly mailer: ISecretaryNoticeMailer,
   ) {}
 
   /**
-   * Hereda automáticamente los 4 evaluadores pares de v1.0 a v2.0/v3.0 [RF-12.5]
+   * Se ejecuta dentro de la transacción que crea la versión: lee y escribe con ese `manager`.
+   * Origen: estados 6 y 7, una fila por evaluador (la de `id` mayor). No hay número mínimo.
    */
   public async execute(
-    previousVersionOrProtocolId: number | string,
-    newVersionOrProtocolId: number | string,
-    standardFullDays: number = 15,
-    holidays: string[] = [],
-  ): Promise<EvaluationAssignmentEntity[]> {
-    let activeAssignments: (
-      EvaluationAssignmentEntity | EvaluationAssignmentOrmEntity
-    )[] = [];
-
-    if (
-      typeof previousVersionOrProtocolId === 'number' &&
-      this.evaluationRepository.findActiveAssignmentsByVersionId
-    ) {
-      activeAssignments =
-        await this.evaluationRepository.findActiveAssignmentsByVersionId(
-          previousVersionOrProtocolId,
-        );
-    } else if (this.evaluationRepository.findActiveAssignmentsByProtocolId) {
-      activeAssignments =
-        await this.evaluationRepository.findActiveAssignmentsByProtocolId(
-          previousVersionOrProtocolId,
-        );
-    }
-
-    if (activeAssignments.length !== 4) {
-      throw new Error(
-        'El protocolo de origen debe contar exactamente con 4 evaluadores pares activos para continuar.',
-      );
-    }
-
-    const newDeadline = BusinessDayCalculator.calculateDeadlineDateString({
-      startDate: new Date(),
-      businessDaysToAdd: standardFullDays,
-      holidays,
+    manager: EntityManager,
+    params: { previousVersionId: number; newVersionId: number },
+  ): Promise<InheritEvaluatorsResult> {
+    const sources = await manager.find(EvaluationAssignmentOrmEntity, {
+      where: {
+        versionId: params.previousVersionId,
+        statusId: In([AssignmentStatus.ASSIGNED, AssignmentStatus.COMPLETED]),
+      },
+      order: { id: 'DESC' },
     });
 
-    // Enrich: resolve profile from catalog name (relation always loaded for ORM entities)
-    // and preserve originalProfileId for ORM persistence.
-    // Bioético (id 7) se hereda como cualquier otro perfil (TSK-002-N50).
-    const enriched = activeAssignments.map((old, index) => {
-      const ormEntity = old as EvaluationAssignmentOrmEntity;
-      const profileFromDomain = (old as Partial<EvaluationAssignmentEntity>)
-        .evaluatorProfile;
-      const profileFromName =
-        toEvaluatorProfile(ormEntity.profile?.name) ?? undefined;
-      const profileMaybe: EvaluatorProfile | undefined =
-        profileFromDomain ?? profileFromName;
-
-      if (!profileMaybe) {
-        throw new Error(
-          `No se pudo determinar el perfil del evaluador ${index + 1} (profileId=${ormEntity.profileId ?? 'desconocido'}, nombre='${ormEntity.profile?.name ?? 'sin nombre'}'). Verifique la asignación.`,
-        );
+    const latestByEvaluator = new Map<number, EvaluationAssignmentOrmEntity>();
+    for (const source of sources) {
+      if (!latestByEvaluator.has(source.evaluatorId)) {
+        latestByEvaluator.set(source.evaluatorId, source);
       }
+    }
+    const unique = [...latestByEvaluator.values()].sort((a, b) => a.id - b.id);
+    if (unique.length === 0) return { inherited: [], omitted: [] };
 
-      const profile: EvaluatorProfile = profileMaybe;
+    const candidates = await this.evaluationRepository.findEvaluatorCandidates(
+      unique.map((source) => source.evaluatorId),
+    );
+    const candidateById = new Map(candidates.map((c) => [c.userId, c]));
 
-      const generatedId =
-        typeof newVersionOrProtocolId === 'number'
-          ? undefined
-          : `asg-${String(newVersionOrProtocolId).substring(0, 8)}-v2-${index + 1}`;
-
-      return {
-        assignment: new EvaluationAssignmentEntity({
-          id: generatedId,
-          protocolId: newVersionOrProtocolId,
-          evaluatorId: old.evaluatorId,
-          evaluatorProfile: profile,
-          isAssignedForAnnex10: old.isAssignedForAnnex10 ?? false,
-          deadlineDate: newDeadline,
-          status: AssignmentStatus.ASSIGNED,
+    const rows: EvaluationAssignmentOrmEntity[] = [];
+    const omitted: OmittedEvaluator[] = [];
+    for (const source of unique) {
+      const reason = this.omissionReason(
+        candidateById.get(source.evaluatorId),
+        source.profileId,
+      );
+      if (reason) {
+        omitted.push({ evaluatorId: source.evaluatorId, reason });
+        continue;
+      }
+      rows.push(
+        manager.create(EvaluationAssignmentOrmEntity, {
+          versionId: params.newVersionId,
+          evaluatorId: source.evaluatorId,
+          profileId: source.profileId,
+          modalityId: source.modalityId,
+          statusId: AssignmentStatus.SUGGESTED,
+          isAssignedForAnnex10: false,
+          deadline: null,
+          deadlineTimestamp: null,
+          reviewDeadline: null,
         }),
-        originalProfileId: ormEntity.profileId,
-      };
-    });
-
-    const inheritedAssignments = enriched.map((e) => e.assignment);
-
-    if (this.evaluationRepository.saveAssignments) {
-      return await this.evaluationRepository.saveAssignments(
-        inheritedAssignments,
-      );
-    } else if (this.evaluationRepository.saveAssignmentsTransaction) {
-      const ormPayloads = enriched.map(
-        ({ assignment, originalProfileId }, idx) => {
-          if (!originalProfileId) {
-            throw new Error(
-              `No se pudo determinar profileId para el evaluador ${idx + 1} en herencia. Verifique la asignación original.`,
-            );
-          }
-          return {
-            versionId:
-              typeof newVersionOrProtocolId === 'number'
-                ? newVersionOrProtocolId
-                : 1,
-            evaluatorId:
-              typeof assignment.evaluatorId === 'number'
-                ? assignment.evaluatorId
-                : parseInt(`${assignment.evaluatorId}`, 10) || 1,
-            profileId: originalProfileId,
-            statusId: AssignmentStatus.ASSIGNED,
-            isAssignedForAnnex10: assignment.isAssignedForAnnex10,
-            deadline: assignment.deadlineDate,
-          };
-        },
-      );
-
-      const savedOrm =
-        await this.evaluationRepository.saveAssignmentsTransaction(ormPayloads);
-
-      return savedOrm.map(
-        (orm, idx) =>
-          new EvaluationAssignmentEntity({
-            id: orm.id,
-            protocolId: newVersionOrProtocolId,
-            evaluatorId: orm.evaluatorId,
-            evaluatorProfile: inheritedAssignments[idx].evaluatorProfile,
-            isAssignedForAnnex10: orm.isAssignedForAnnex10 ?? false,
-            deadlineDate: orm.deadline ?? newDeadline,
-            status: orm.statusId,
-          }),
       );
     }
 
-    return inheritedAssignments;
+    const inherited =
+      rows.length > 0
+        ? await manager.save(EvaluationAssignmentOrmEntity, rows)
+        : [];
+    return { inherited, omitted };
+  }
+
+  /**
+   * Aviso de omitidos, solo a la Secretaría. Se llama después del commit: es best-effort y nunca
+   * lanza, así que un fallo de correo no revierte nada ni cambia la respuesta.
+   */
+  public async notifyOmitted(
+    protocol: { protocolId: number; protocolCode?: string | null },
+    omitted: OmittedEvaluator[],
+  ): Promise<void> {
+    if (omitted.length === 0) return;
+    const code = protocol.protocolCode || 'S/C';
+    this.logger.warn(
+      `[N28-6] Protocolo ${protocol.protocolId} (${code}): evaluadores omitidos en la herencia: ${omitted
+        .map((o) => `usuario ${o.evaluatorId} (${o.reason})`)
+        .join(', ')}`,
+    );
+    try {
+      const secretaries = await this.users.find({
+        where: { isActive: true, roles: { code: RoleCode.SECRETARIA } },
+        relations: ['roles'],
+        select: { id: true, institutionalEmail: true },
+      });
+      if (secretaries.length === 0) {
+        this.logger.warn(
+          '[N28-6] Sin usuarios con rol SECRETARIA para avisar de los evaluadores omitidos.',
+        );
+        return;
+      }
+      // withDeleted: un omitido puede estar eliminado y aun así hay que nombrarlo.
+      const people = await this.users.find({
+        where: { id: In(omitted.map((o) => o.evaluatorId)) },
+        select: { id: true, fullName: true },
+        withDeleted: true,
+      });
+      const nameById = new Map(people.map((p) => [p.id, p.fullName]));
+      const items = omitted
+        .map((o) => {
+          const name = nameById.get(o.evaluatorId) ?? 'Sin nombre';
+          return `<li>${escapeHtml(name)} (usuario ${o.evaluatorId}): ${OMISSION_REASON_TEXT[o.reason]}</li>`;
+        })
+        .join('');
+      const subject = `CEISH: evaluadores omitidos en la nueva versión del protocolo ${code}`;
+      const html =
+        `<p>En la herencia de evaluadores de la nueva versión del protocolo <b>${escapeHtml(code)}</b> no se asignó a:</p>` +
+        `<ul>${items}</ul>` +
+        '<p>Consulte a la Presidencia el reemplazo: la Presidencia designa y la Secretaría registra.</p>';
+      for (const secretary of secretaries) {
+        await this.mailer
+          .sendHtml(secretary.institutionalEmail, subject, html)
+          .catch((err: unknown) =>
+            this.logger.warn(
+              `[N28-6] Error al avisar a la Secretaría (usuario ${secretary.id}): ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `[N28-6] Error al preparar el aviso de evaluadores omitidos: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /** Sin `profileId` en el origen, la elegibilidad se decide solo por la persona. */
+  private omissionReason(
+    candidate: EvaluatorCandidateRow | undefined,
+    profileId: number | null | undefined,
+  ): OmittedEvaluatorReason | null {
+    if (!candidate?.isActive) return 'USUARIO_INACTIVO';
+    if (!candidate.hasEvaluatorRole) return 'SIN_ROL_EVALUADOR';
+    if (
+      profileId != null &&
+      !candidate.profiles.some((p) => p.profileId === profileId)
+    ) {
+      return 'PERFIL_INACTIVO';
+    }
+    return null;
   }
 }

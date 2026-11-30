@@ -78,7 +78,10 @@ import {
 import { ReviewType } from '../../../protocols/domain/enums/review-type.enum';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
 import { EvaluationOrmEntity } from '../../infrastructure/database/evaluation.entity.orm';
-import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
+import {
+  AssignmentStatus,
+  assignmentStatusRejection,
+} from '../../domain/enums/assignment-status.enum';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import { ConflictOfInterestService } from './conflict-of-interest.service';
 import { ReceptionStatus } from '../../../protocols/domain/enums/reception-status.enum';
@@ -344,6 +347,11 @@ export class EvaluationsService {
         'Esta evaluación ya ha sido enviada anteriormente.',
       );
     }
+    // TSK-015-N28-6a (RF-14.13): borrador y envío solo con la asignación en estado 6.
+    const submitRejection = assignmentStatusRejection(assignment.statusId, [
+      AssignmentStatus.ASSIGNED,
+    ]);
+    if (submitRejection) throw new ConflictException(submitRejection);
 
     const reviewType =
       assignment.version?.protocol?.reviewType || ReviewType.PLENO;
@@ -1101,7 +1109,8 @@ export class EvaluationsService {
       where: {
         evaluatorId,
         isAssignedForAnnex10: true,
-        statusId: In([AssignmentStatus.ASSIGNED, AssignmentStatus.SUGGESTED]),
+        // TSK-015-N28-6a (RF-14.13): el estado 5 (heredada sin activar) no se lista.
+        statusId: In([AssignmentStatus.ASSIGNED]),
       },
       relations: [
         'version',
@@ -1207,6 +1216,12 @@ export class EvaluationsService {
             'Esta asignación ha sido reasignada y ya no está vigente.',
           );
         }
+        // TSK-015-N28-6a (RF-14.13): el 7 se acepta porque el dictamen puede enviarse antes.
+        const riskRejection = assignmentStatusRejection(
+          canonicalAssignment.statusId,
+          [AssignmentStatus.ASSIGNED, AssignmentStatus.COMPLETED],
+        );
+        if (riskRejection) throw new ConflictException(riskRejection);
         if (!canonicalAssignment.isAssignedForAnnex10) {
           throw new BadRequestException(
             'Esta asignación no corresponde al Anexo 10 (evaluación de riesgo).',

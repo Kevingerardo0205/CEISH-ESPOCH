@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { TypeOrmModule, getRepositoryToken } from '@nestjs/typeorm';
+import type { Repository } from 'typeorm';
 import { EvaluationAssignmentOrmEntity } from './infrastructure/database/evaluation-assignment.entity.orm';
 import { EvaluatorProfileOrmEntity } from './infrastructure/database/evaluator-profile.entity.orm';
 import { EvaluatorProfileUserOrmEntity } from './infrastructure/database/evaluator-profile-user.entity.orm';
@@ -244,9 +245,17 @@ function buildEvaluatorAssignedBridge(
     },
     {
       provide: InheritEvaluatorsUseCase,
-      useFactory: (repo: IEvaluationRepository): InheritEvaluatorsUseCase =>
-        new InheritEvaluatorsUseCase(repo),
-      inject: [IEvaluationRepository],
+      useFactory: (
+        repo: IEvaluationRepository,
+        users: Repository<UserOrmEntity>,
+        emailService: IEmailServicePort,
+      ): InheritEvaluatorsUseCase =>
+        new InheritEvaluatorsUseCase(repo, users, emailService),
+      inject: [
+        IEvaluationRepository,
+        getRepositoryToken(UserOrmEntity),
+        IEmailServicePort,
+      ],
     },
     {
       provide: GetReassignmentHistoryUseCase,

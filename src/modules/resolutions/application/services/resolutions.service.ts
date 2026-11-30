@@ -21,6 +21,7 @@ import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/pr
 import { DocumentTemplateOrmEntity } from '../../../documents/infrastructure/database/document-template.entity.orm';
 import { Permission } from '../../../../shared/enums/permission.enum';
 import { VersionSubsanacionService } from './version-subsanacion.service';
+import type { OmittedEvaluator } from '../../../evaluations/application/use-cases/inherit-evaluators.use-case';
 import {
   ResultadoResolucionService,
   TipoResolucion,
@@ -172,6 +173,8 @@ export class ResolutionsService {
     await queryRunner.startTransaction();
 
     let saved: unknown;
+    // TSK-015-N28-6a: evaluadores que no se heredan a la v2.0; se avisa tras el commit.
+    let omitted: OmittedEvaluator[] = [];
 
     try {
       const protocolOrm = await queryRunner.manager.findOne(ProtocolOrmEntity, {
@@ -210,12 +213,15 @@ export class ResolutionsService {
         tipo: resolutionTypeId as TipoResolucion,
       });
       if (resolutionTypeId === 2) {
-        await this.versionSubsanacion.crearSiguiente(queryRunner.manager, {
-          protocolId: dto.protocolId,
-          protocolOrm,
-          versionNumber: version.versionNumber,
-          userId,
-        });
+        omitted = await this.versionSubsanacion.crearSiguiente(
+          queryRunner.manager,
+          {
+            protocolId: dto.protocolId,
+            protocolOrm,
+            versionNumber: version.versionNumber,
+            userId,
+          },
+        );
       }
 
       await queryRunner.commitTransaction();
@@ -233,6 +239,11 @@ export class ResolutionsService {
     } finally {
       await queryRunner.release();
     }
+
+    await this.versionSubsanacion.notifyOmitted(
+      { protocolId: protocol.id, protocolCode: protocol.ceishCode },
+      omitted,
+    );
 
     // Resolver el pdfBuffer si se subió a través del path de almacenamiento
     let resolutionPdfBuffer = pdfBuffer;

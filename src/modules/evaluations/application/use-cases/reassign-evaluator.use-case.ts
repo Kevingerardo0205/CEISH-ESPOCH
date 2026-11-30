@@ -16,7 +16,10 @@ import {
   EvaluatorProfile,
   ReassignmentReason,
 } from '../../../../shared/enums/evaluator-enums';
-import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
+import {
+  AssignmentStatus,
+  assignmentStatusRejection,
+} from '../../domain/enums/assignment-status.enum';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
 import { AssignmentHistoryOrmEntity } from '../../infrastructure/database/entities/assignment-history.orm-entity';
 import { EvaluatorEnrichmentInfo } from '../../domain/ports/evaluation.repository.port';
@@ -136,6 +139,11 @@ export class ReassignEvaluatorUseCase {
         'No se puede reasignar una evaluación que ya fue enviada.',
       );
     }
+    // TSK-015-N28-6a (RF-14.13): solo se reasigna una asignación en estado 6.
+    const rechazo = assignmentStatusRejection(estadoActual, [
+      AssignmentStatus.ASSIGNED,
+    ]);
+    if (rechazo) throw new ConflictException(rechazo);
 
     // Adaptar entidad cruda/ORM a entidad de dominio si es necesario.
     // rawOrmProfileId solo existe en la ruta ORM; es undefined en la ruta de entidad de dominio.
