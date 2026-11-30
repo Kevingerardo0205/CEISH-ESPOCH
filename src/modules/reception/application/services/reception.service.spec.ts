@@ -414,7 +414,9 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
 
       await expect(
         service.uploadDocument(dtoPorId as never, 3),
-      ).rejects.toThrow(ConflictException);
+      ).rejects.toThrow(
+        'no admite subida ni cambios en esta versión del protocolo',
+      );
       expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
       expect(requirementRepository.update).not.toHaveBeenCalled();
     });
@@ -544,7 +546,9 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
           } as never,
           3,
         ),
-      ).rejects.toThrow(ConflictException);
+      ).rejects.toThrow(
+        'no admite subida ni cambios en esta versión del protocolo',
+      );
       expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
     });
 

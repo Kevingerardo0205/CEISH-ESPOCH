@@ -565,7 +565,9 @@ describe('TSK-015-N28-5 — requisitos heredados como fila espejo en la v2.0 (ce
           } as never,
           investigadorId,
         ),
-      ).rejects.toThrow(ConflictException);
+      ).rejects.toThrow(
+        'no admite subida ni cambios en esta versión del protocolo',
+      );
     });
 
     it('RF-14.8: finalizar sigue bloqueado mientras haya solicitudes sin documento', async () => {
@@ -647,7 +649,9 @@ describe('TSK-015-N28-5 — requisitos heredados como fila espejo en la v2.0 (ce
           } as never,
           investigadorId,
         ),
-      ).rejects.toThrow(ConflictException);
+      ).rejects.toThrow(
+        'no admite subida ni cambios en esta versión del protocolo',
+      );
 
       const [n] = await consulta<Array<{ c: number }>>(
         `SELECT count(*)::int AS c FROM recepcion.documentos
