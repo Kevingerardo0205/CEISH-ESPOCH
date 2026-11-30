@@ -56,6 +56,9 @@ function crearServicio(protocolo: ReturnType<typeof crearProtocolo>) {
     save: jest.fn().mockResolvedValue(reception),
     saveDocument: jest.fn().mockResolvedValue({ id: 99 }),
     generateCeishCode: jest.fn().mockResolvedValue('CEISH-1'),
+    // TSK-015-N28-5: validateDocument busca el documento y registra la validación.
+    findDocumentById: jest.fn().mockResolvedValue(null),
+    saveValidation: jest.fn().mockResolvedValue({ id: 1 }),
   };
   const protocolRepository = {
     findById: jest.fn().mockResolvedValue(protocolo),
@@ -265,6 +268,277 @@ describe('ReceptionService — checklist de la versión vigente (TSK-015-N28-3)'
         ),
       ).rejects.toThrow(ConflictException);
       expect(requirementRepository.save).not.toHaveBeenCalled();
+    });
+  });
+});
+
+/**
+ * TSK-015-N28-5 (RF-14.7 v1.7.5): fila espejo de la v2.0. Un requisito heredado APROBADO sin solicitud
+ * no admite subida, cambio de estado ni validación; el resto de filas de la versión vigente sí.
+ */
+describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
+  function filaV2(
+    id: number,
+    estado: RequirementStatus,
+    solicitudTipo: 'CORREGIR' | 'AGREGAR' | null = null,
+  ): ProtocolRequirementOrmEntity {
+    return {
+      id,
+      versionId: VERSION_V2,
+      requirementCode: CODIGO,
+      requirementName: NOMBRE,
+      status: estado,
+      pageCount: 0,
+      observations: null,
+      solicitudTipo,
+    } as unknown as ProtocolRequirementOrmEntity;
+  }
+
+  function protocoloV2(checklist: ProtocolRequirementOrmEntity[]) {
+    return {
+      ...crearProtocolo(checklist, VERSION_V2),
+      activeVersion: { versionNumber: 2 },
+    };
+  }
+
+  function documentoEnlazado(id: number, requisitoId: number | undefined) {
+    return {
+      id,
+      protocolId: PROTOCOLO_ID,
+      versionId: VERSION_V2,
+      requirementId: requisitoId,
+      fileName: 'doc.pdf',
+      path: 'protocols/7/doc.pdf',
+      pageCount: 1,
+      isValidatedBySecretary: true,
+      createdAt: new Date('2026-11-01T00:00:00Z'),
+    };
+  }
+
+  const dtoPorId = {
+    protocolId: PROTOCOLO_ID,
+    requirementId: 2,
+    fileName: 'doc.pdf',
+    path: 'protocols/7/v2/requirements/doc.pdf',
+    pageCount: 1,
+    sizeBytes: 10,
+  };
+
+  describe('getValidationDetail: esReferencia', () => {
+    it('marca esReferencia true en el espejo APROBADO sin solicitud con su documento enlazado', async () => {
+      const { service, receptionRepository } = crearServicio(
+        protocoloV2([filaV2(2, RequirementStatus.APROBADO)]),
+      );
+      receptionRepository.findDocumentsByProtocolId.mockResolvedValueOnce([
+        documentoEnlazado(50, 2),
+      ]);
+
+      const detalle = await service.getValidationDetail(PROTOCOLO_ID, 3, [
+        Permission.RECEPTION_VIEW,
+      ]);
+
+      expect(detalle.checklist[0].esReferencia).toBe(true);
+      expect(detalle.checklist[0].attachedDocument?.id).toBe(50);
+    });
+
+    it('esReferencia false sin documento enlazado (espejo sin documento)', async () => {
+      const { service } = crearServicio(
+        protocoloV2([filaV2(2, RequirementStatus.APROBADO)]),
+      );
+
+      const detalle = await service.getValidationDetail(PROTOCOLO_ID, 3, [
+        Permission.RECEPTION_VIEW,
+      ]);
+
+      expect(detalle.checklist[0].esReferencia).toBe(false);
+      expect(detalle.checklist[0].attachedDocument).toBeNull();
+    });
+
+    it('esReferencia false cuando el documento solo llega por el cruce posicional, sin enlace a la fila', async () => {
+      const { service, receptionRepository } = crearServicio(
+        protocoloV2([filaV2(2, RequirementStatus.APROBADO)]),
+      );
+      receptionRepository.findDocumentsByProtocolId.mockResolvedValueOnce([
+        documentoEnlazado(51, undefined),
+      ]);
+
+      const detalle = await service.getValidationDetail(PROTOCOLO_ID, 3, [
+        Permission.RECEPTION_VIEW,
+      ]);
+
+      expect(detalle.checklist[0].attachedDocument?.id).toBe(51);
+      expect(detalle.checklist[0].esReferencia).toBe(false);
+    });
+
+    it('esReferencia false en un requisito solicitado, aunque tenga documento', async () => {
+      const { service, receptionRepository } = crearServicio(
+        protocoloV2([filaV2(2, RequirementStatus.NO_PRESENTADO, 'CORREGIR')]),
+      );
+      receptionRepository.findDocumentsByProtocolId.mockResolvedValueOnce([
+        documentoEnlazado(52, 2),
+      ]);
+
+      const detalle = await service.getValidationDetail(PROTOCOLO_ID, 3, [
+        Permission.RECEPTION_VIEW,
+      ]);
+
+      expect(detalle.checklist[0].esReferencia).toBe(false);
+    });
+
+    it('en la v1 no hay espejos: esReferencia false aunque el APROBADO tenga documento', async () => {
+      const { service, receptionRepository } = crearServicio(
+        crearProtocolo(
+          [fila(2, VERSION_V1, RequirementStatus.APROBADO)],
+          VERSION_V1,
+        ),
+      );
+      receptionRepository.findDocumentsByProtocolId.mockResolvedValueOnce([
+        { ...documentoEnlazado(53, 2), versionId: VERSION_V1 },
+      ]);
+
+      const detalle = await service.getValidationDetail(PROTOCOLO_ID, 3, [
+        Permission.RECEPTION_VIEW,
+      ]);
+
+      expect(detalle.checklist[0].esReferencia).toBe(false);
+    });
+  });
+
+  describe('uploadDocument', () => {
+    it('sobre un espejo (APROBADO sin solicitud) responde 409 y no guarda nada', async () => {
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio(protocoloV2([filaV2(2, RequirementStatus.APROBADO)]));
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.APROBADO),
+      );
+
+      await expect(
+        service.uploadDocument(dtoPorId as never, 3),
+      ).rejects.toThrow(ConflictException);
+      expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+      expect(requirementRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('sobre un requisito solicitado (CORREGIR, NO_PRESENTADO) se acepta y pasa a PRESENTADO', async () => {
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio(
+          protocoloV2([filaV2(2, RequirementStatus.NO_PRESENTADO, 'CORREGIR')]),
+        );
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.NO_PRESENTADO, 'CORREGIR'),
+      );
+
+      await service.uploadDocument(dtoPorId as never, 3);
+
+      expect(receptionRepository.saveDocument).toHaveBeenCalledWith(
+        expect.objectContaining({ versionId: VERSION_V2, requirementId: 2 }),
+      );
+      expect(requirementRepository.update).toHaveBeenCalledWith(2, {
+        status: RequirementStatus.PRESENTADO,
+        pageCount: 1,
+      });
+    });
+
+    it('sobre un NO_PRESENTADO sin solicitud también se acepta', async () => {
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio(
+          protocoloV2([filaV2(2, RequirementStatus.NO_PRESENTADO)]),
+        );
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.NO_PRESENTADO),
+      );
+
+      await service.uploadDocument(dtoPorId as never, 3);
+
+      expect(receptionRepository.saveDocument).toHaveBeenCalledTimes(1);
+    });
+
+    it('un APROBADO solicitado no se degrada a PRESENTADO al subir', async () => {
+      const { service, requirementRepository } = crearServicio(
+        protocoloV2([filaV2(2, RequirementStatus.APROBADO, 'CORREGIR')]),
+      );
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.APROBADO, 'CORREGIR'),
+      );
+
+      await service.uploadDocument(dtoPorId as never, 3);
+
+      expect(requirementRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('en la v1 un APROBADO sigue siendo inmutable (400, sin guardar)', async () => {
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio(
+          crearProtocolo(
+            [fila(1, VERSION_V1, RequirementStatus.APROBADO)],
+            VERSION_V1,
+          ),
+        );
+      requirementRepository.findOne.mockResolvedValue(
+        fila(1, VERSION_V1, RequirementStatus.APROBADO),
+      );
+
+      await expect(
+        service.uploadDocument({ ...dtoPorId, requirementId: 1 } as never, 3),
+      ).rejects.toThrow(BadRequestException);
+      expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('updateRequirementStatus', () => {
+    it('sobre un espejo responde 409 y no guarda', async () => {
+      const { service, requirementRepository } = crearServicio(
+        protocoloV2([filaV2(2, RequirementStatus.APROBADO)]),
+      );
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.APROBADO),
+      );
+
+      await expect(
+        service.updateRequirementStatus(
+          PROTOCOLO_ID,
+          2,
+          RequirementStatus.RECHAZADO,
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(requirementRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('sobre un requisito solicitado sí cambia el estado', async () => {
+      const { service, requirementRepository } = crearServicio(
+        protocoloV2([filaV2(2, RequirementStatus.NO_PRESENTADO, 'CORREGIR')]),
+      );
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.NO_PRESENTADO, 'CORREGIR'),
+      );
+
+      await service.updateRequirementStatus(
+        PROTOCOLO_ID,
+        2,
+        RequirementStatus.PRESENTADO,
+      );
+
+      expect(requirementRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: RequirementStatus.PRESENTADO }),
+      );
+    });
+  });
+
+  describe('validateDocument', () => {
+    it('validar un documento enlazado a un espejo responde 409 y no registra validación', async () => {
+      const { service, receptionRepository, requirementRepository } =
+        crearServicio(protocoloV2([filaV2(2, RequirementStatus.APROBADO)]));
+      receptionRepository.findDocumentById.mockResolvedValue(
+        documentoEnlazado(50, 2),
+      );
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.APROBADO),
+      );
+
+      await expect(service.validateDocument(50, 3, 1)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(receptionRepository.saveValidation).not.toHaveBeenCalled();
     });
   });
 });

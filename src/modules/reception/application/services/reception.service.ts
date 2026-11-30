@@ -33,6 +33,37 @@ import { ProtocolMapper } from '../../../protocols/application/mappers/protocol.
 const MENSAJE_REQUISITO_OTRA_VERSION =
   'El requisito no pertenece a la versión vigente del protocolo.';
 
+/** TSK-015-N28-5 (RF-14.7 v1.7.5): fila espejo de la v2.0, que no admite subida ni cambios. */
+const MENSAJE_FILA_ESPEJO =
+  'El requisito se conserva de la versión anterior y no admite subida ni cambios en esta versión del protocolo.';
+
+/** TSK-015-N28-5: la versión vigente es una subsanación (v>1). */
+function esVersionSubsanacion(protocolo: {
+  currentVersion: number;
+  activeVersion?: { versionNumber?: number } | null;
+}): boolean {
+  return (
+    protocolo.currentVersion > 1 ||
+    (protocolo.activeVersion?.versionNumber ?? 0) > 1
+  );
+}
+
+/**
+ * TSK-015-N28-5: fila espejo = requisito heredado de una v>1, sin solicitud de la Secretaría y en
+ * estado APROBADO o NO_APLICA. En v1 no existe.
+ */
+function esFilaEspejo(
+  requisito: { status: RequirementStatus; solicitudTipo?: string | null },
+  versionSubsanacion: boolean,
+): boolean {
+  return (
+    versionSubsanacion &&
+    !requisito.solicitudTipo &&
+    (requisito.status === RequirementStatus.APROBADO ||
+      requisito.status === RequirementStatus.NO_APLICA)
+  );
+}
+
 import { DocumentValidationStatus } from '../../domain/enums/document-validation-status.enum';
 
 import { PdfGeneratorService } from '../../../../shared/utils/pdf-generator.service';
@@ -71,6 +102,8 @@ export class ReceptionService {
         'principalInvestigator',
         'checklist',
         'investigators',
+        // TSK-015-N28-5: necesario para saber si la versión vigente es una subsanación (v>1).
+        'activeVersion',
       ],
     });
     if (!protocol) throw new NotFoundException('Protocolo no encontrado');
@@ -102,6 +135,7 @@ export class ReceptionService {
     // Mapeo robusto de requerimientos con sus documentos adjuntos
     const unmappedDocs = [...documents];
 
+    const versionSubsanacion = esVersionSubsanacion(protocol);
     const checklistWithDocs = RequirementMapper.delaVersion(
       protocol.checklist,
       protocol.versionActualId,
@@ -144,6 +178,12 @@ export class ReceptionService {
 
       return {
         ...RequirementMapper.toResponse(req),
+        // TSK-015-N28-5 (RF-14.7): solo el espejo con documento enlazado a esta fila (no el cruce posicional).
+        esReferencia:
+          doc !== null &&
+          doc.requirementId === req.id &&
+          req.status === RequirementStatus.APROBADO &&
+          esFilaEspejo(req, versionSubsanacion),
         attachedDocument: doc
           ? {
               id: doc.id,
@@ -541,6 +581,14 @@ export class ReceptionService {
       });
     }
 
+    // TSK-015-N28-5 (RF-14.7 v1.7.5): en v>1 la fila espejo (heredada, sin solicitud) no admite subida.
+    if (
+      requirement &&
+      esFilaEspejo(requirement, esVersionSubsanacion(protocol))
+    ) {
+      throw new ConflictException(MENSAJE_FILA_ESPEJO);
+    }
+
     // Para la Versión 1, los requisitos aprobados o no aplicables son inmutables.
     // Para la Versión 2 o superior (subsanación de versión), el investigador puede reemplazar los archivos del checklist para armar el nuevo expediente V2.
     const isMultiversion =
@@ -575,12 +623,14 @@ export class ReceptionService {
       isValidatedBySecretary: false,
     });
 
-    // Actualizar estado en checklist
+    // Actualizar estado en checklist. TSK-015-N28-5: subir no degrada un APROBADO a PRESENTADO.
     if (dto.requirementId) {
-      await this.requirementRepository.update(dto.requirementId, {
-        status: RequirementStatus.PRESENTADO,
-        pageCount: dto.pageCount || 0,
-      });
+      if (requirement?.status !== RequirementStatus.APROBADO) {
+        await this.requirementRepository.update(dto.requirementId, {
+          status: RequirementStatus.PRESENTADO,
+          pageCount: dto.pageCount || 0,
+        });
+      }
     } else if (dto.requirementCode) {
       // Fallback por código para compatibilidad
       const req =
@@ -593,7 +643,7 @@ export class ReceptionService {
               },
             })
           : null;
-      if (req) {
+      if (req && req.status !== RequirementStatus.APROBADO) {
         await this.requirementRepository.update(req.id, {
           status: RequirementStatus.PRESENTADO,
           pageCount: dto.pageCount || 0,
@@ -771,6 +821,11 @@ export class ReceptionService {
       throw new ConflictException(MENSAJE_REQUISITO_OTRA_VERSION);
     }
 
+    // TSK-015-N28-5 (RF-14.7 v1.7.5): la fila espejo de una v>1 no cambia de estado.
+    if (esFilaEspejo(requirement, esVersionSubsanacion(protocol))) {
+      throw new ConflictException(MENSAJE_FILA_ESPEJO);
+    }
+
     requirement.status = status;
     return this.requirementRepository.save(requirement);
   }
@@ -786,6 +841,23 @@ export class ReceptionService {
       await this.receptionRepository.findDocumentById(documentId);
     if (!document)
       throw new NotFoundException(`Document ${documentId} not found`);
+
+    // TSK-015-N28-5 (RF-14.7 v1.7.5): un documento enlazado a una fila espejo no se valida en v>1.
+    if (document.requirementId) {
+      const requisito = await this.requirementRepository.findOne({
+        where: { id: document.requirementId },
+      });
+      const protocolo = await this.protocolRepository.findById(
+        document.protocolId,
+      );
+      if (
+        requisito &&
+        protocolo &&
+        esFilaEspejo(requisito, esVersionSubsanacion(protocolo))
+      ) {
+        throw new ConflictException(MENSAJE_FILA_ESPEJO);
+      }
+    }
 
     // 1. Registrar validación individual (Historial habilitado)
     const validation = await this.receptionRepository.saveValidation({

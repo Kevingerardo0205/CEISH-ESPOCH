@@ -120,6 +120,63 @@ export class VersionSubsanacionService {
         solicitudes,
       });
     }
+
+    // 6. Filas espejo (TSK-015-N28-5, RF-14.7 v1.7.5): después de las solicitudes, para que una fila
+    //    CORREGIR nunca reciba documento copiado (la guarda RF-14.8 dependería de ello).
+    if (versionAnteriorId !== null) {
+      await this.copiarFilasEspejo(manager, {
+        protocolId,
+        versionAnteriorId,
+        versionId: savedVersion.id,
+      });
+    }
+  }
+
+  /**
+   * TSK-015-N28-5 (RF-14.7 v1.7.5): por cada requisito heredado de la v2.0 que sigue APROBADO y sin
+   * solicitud, inserta una fila de `recepcion.documentos` que apunta a la misma clave de almacenamiento
+   * (sin copiar el objeto). El documento origen es el de `id` mayor entre los de la fila de la versión
+   * anterior con la misma clave (requisito_id) y version_id NULL o de la versión anterior. No hace
+   * UPDATE ni DELETE sobre la versión anterior.
+   */
+  private async copiarFilasEspejo(
+    manager: EntityManager,
+    params: {
+      protocolId: number;
+      versionAnteriorId: number;
+      versionId: number;
+    },
+  ): Promise<void> {
+    const { protocolId, versionAnteriorId, versionId } = params;
+    await manager.query(
+      `INSERT INTO recepcion.documentos
+         (protocolo_id, version_id, requisito_id, tipo_documento_id, nombre_archivo, ruta,
+          numero_hojas, hash_checksum, "tamaño_bytes", es_confidencial, validado_secretaria,
+          subido_por, creado_en)
+       SELECT o.protocolo_id, $1, r2.id, o.tipo_documento_id, o.nombre_archivo, o.ruta,
+              o.numero_hojas, o.hash_checksum, o."tamaño_bytes", o.es_confidencial,
+              o.validado_secretaria, o.subido_por, o.creado_en
+         FROM public.protocolo_requisitos r2
+         JOIN LATERAL (
+           SELECT d.*
+             FROM recepcion.documentos d
+             JOIN public.protocolo_requisitos r1 ON r1.id = d.requisito_id
+            WHERE r1.protocolo_id = r2.protocolo_id
+              AND r1.version_id = $2
+              AND r1.eliminado_en IS NULL
+              AND COALESCE(NULLIF(btrim(r1.codigo_requisito), ''), r1.nombre_requisito)
+                  = COALESCE(NULLIF(btrim(r2.codigo_requisito), ''), r2.nombre_requisito)
+              AND (d.version_id IS NULL OR d.version_id = $2)
+            ORDER BY d.id DESC
+            LIMIT 1
+         ) o ON true
+        WHERE r2.protocolo_id = $3
+          AND r2.version_id = $1
+          AND r2.eliminado_en IS NULL
+          AND r2.solicitud_tipo IS NULL
+          AND r2.estado::text = $4`,
+      [versionId, versionAnteriorId, protocolId, RequirementStatus.APROBADO],
+    );
   }
 
   /**
