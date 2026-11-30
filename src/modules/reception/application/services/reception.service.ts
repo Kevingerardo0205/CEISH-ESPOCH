@@ -37,6 +37,10 @@ const MENSAJE_REQUISITO_OTRA_VERSION =
 const MENSAJE_FILA_ESPEJO =
   'El requisito se conserva de la versión anterior y no admite subida ni cambios en esta versión del protocolo.';
 
+/** TSK-015-N28-5 (ajuste final): APROBADO o NO_APLICA en v>1. Mensaje propio, no reutilizar. */
+const MENSAJE_APROBADO_VERSION_SUBSANACION =
+  'El requisito ya fue aprobado en esta versión del protocolo y no admite una nueva subida.';
+
 /** TSK-015-N28-5: la versión vigente es una subsanación (v>1). */
 function esVersionSubsanacion(protocolo: {
   currentVersion: number;
@@ -601,18 +605,33 @@ export class ReceptionService {
       throw new ConflictException(MENSAJE_FILA_ESPEJO);
     }
 
-    // TSK-015-N28-5 (decisión del 29/11/2026): un requisito APROBADO o NO_APLICA es inmutable en toda
-    // versión. En v1 la respuesta sigue siendo 400 (contrato existente); en v>1 es 409.
+    // Comportamiento de la v1 anterior a N28-5, sin cambios: APROBADO o NO_APLICA no se vuelve a subir,
+    // salvo en los estados 19-21 (exención de isMultiversion; el flujo legado de calls.service.ts
+    // reinicia la v1 en sitio y no se ha verificado qué estados deja).
+    const exentoEstadoLegadoV1 =
+      protocol.statusId === 19 ||
+      protocol.statusId === 20 ||
+      protocol.statusId === 21;
     if (
       requirement &&
+      !esVersionSubsanacion(protocol) &&
+      !exentoEstadoLegadoV1 &&
       (requirement.status === RequirementStatus.APROBADO ||
         requirement.status === RequirementStatus.NO_APLICA)
     ) {
-      const mensaje = `El requisito '${requirement.requirementName || requirement.requirementCode}' ya se encuentra aprobado o no aplica en la versión previa y no se puede volver a subir.`;
-      if (!esVersionSubsanacion(protocol)) {
-        throw new BadRequestException(mensaje);
-      }
-      throw new ConflictException(mensaje);
+      throw new BadRequestException(
+        `El requisito '${requirement.requirementName || requirement.requirementCode}' ya se encuentra aprobado o no aplica en la versión previa y no se puede volver a subir.`,
+      );
+    }
+
+    // TSK-015-N28-5 (decisión del 29/11/2026, ajuste final): en v>1 un APROBADO o NO_APLICA es inmutable (409).
+    if (
+      requirement &&
+      esVersionSubsanacion(protocol) &&
+      (requirement.status === RequirementStatus.APROBADO ||
+        requirement.status === RequirementStatus.NO_APLICA)
+    ) {
+      throw new ConflictException(MENSAJE_APROBADO_VERSION_SUBSANACION);
     }
 
     const document = await this.receptionRepository.saveDocument({
@@ -628,14 +647,12 @@ export class ReceptionService {
       isValidatedBySecretary: false,
     });
 
-    // Actualizar estado en checklist. TSK-015-N28-5: subir no degrada un APROBADO a PRESENTADO.
+    // Actualizar estado en checklist
     if (dto.requirementId) {
-      if (requirement?.status !== RequirementStatus.APROBADO) {
-        await this.requirementRepository.update(dto.requirementId, {
-          status: RequirementStatus.PRESENTADO,
-          pageCount: dto.pageCount || 0,
-        });
-      }
+      await this.requirementRepository.update(dto.requirementId, {
+        status: RequirementStatus.PRESENTADO,
+        pageCount: dto.pageCount || 0,
+      });
     } else if (dto.requirementCode) {
       // Fallback por código para compatibilidad
       const req =
@@ -648,7 +665,7 @@ export class ReceptionService {
               },
             })
           : null;
-      if (req && req.status !== RequirementStatus.APROBADO) {
+      if (req) {
         await this.requirementRepository.update(req.id, {
           status: RequirementStatus.PRESENTADO,
           pageCount: dto.pageCount || 0,

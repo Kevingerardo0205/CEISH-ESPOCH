@@ -277,6 +277,8 @@ describe('ReceptionService — checklist de la versión vigente (TSK-015-N28-3)'
  * no admite subida, cambio de estado ni validación; el resto de filas de la versión vigente sí.
  */
 describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
+  const MENSAJE_APROBADO_V2 =
+    'El requisito ya fue aprobado en esta versión del protocolo y no admite una nueva subida.';
   function filaV2(
     id: number,
     estado: RequirementStatus,
@@ -464,9 +466,11 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
         filaV2(2, RequirementStatus.APROBADO, 'CORREGIR'),
       );
 
-      await expect(
-        service.uploadDocument(dtoPorId as never, 3),
-      ).rejects.toThrow(ConflictException);
+      const error = await service
+        .uploadDocument(dtoPorId as never, 3)
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).message).toBe(MENSAJE_APROBADO_V2);
       expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
       expect(requirementRepository.update).not.toHaveBeenCalled();
     });
@@ -480,9 +484,11 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
         filaV2(2, RequirementStatus.NO_APLICA, 'AGREGAR'),
       );
 
-      await expect(
-        service.uploadDocument(dtoPorId as never, 3),
-      ).rejects.toThrow(ConflictException);
+      const error = await service
+        .uploadDocument(dtoPorId as never, 3)
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).message).toBe(MENSAJE_APROBADO_V2);
       expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
     });
 
@@ -593,6 +599,29 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
         service.uploadDocument({ ...dtoPorId, requirementId: 1 } as never, 3),
       ).rejects.toThrow(BadRequestException);
       expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+    });
+
+    it('N28-5 no cambia la v1: con protocolo en estado 20, subir sobre un APROBADO no lanza y pasa a PRESENTADO (comportamiento anterior a N28-5)', async () => {
+      const protocolo = crearProtocolo(
+        [fila(1, VERSION_V1, RequirementStatus.APROBADO)],
+        VERSION_V1,
+      );
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio({ ...protocolo, statusId: 20 } as typeof protocolo);
+      requirementRepository.findOne.mockResolvedValue(
+        fila(1, VERSION_V1, RequirementStatus.APROBADO),
+      );
+
+      await service.uploadDocument(
+        { ...dtoPorId, requirementId: 1 } as never,
+        3,
+      );
+
+      expect(receptionRepository.saveDocument).toHaveBeenCalledTimes(1);
+      expect(requirementRepository.update).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ status: RequirementStatus.PRESENTADO }),
+      );
     });
   });
 
