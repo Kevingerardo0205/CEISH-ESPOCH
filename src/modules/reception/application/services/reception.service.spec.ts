@@ -453,17 +453,124 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
       expect(receptionRepository.saveDocument).toHaveBeenCalledTimes(1);
     });
 
-    it('un APROBADO solicitado no se degrada a PRESENTADO al subir', async () => {
-      const { service, requirementRepository } = crearServicio(
-        protocoloV2([filaV2(2, RequirementStatus.APROBADO, 'CORREGIR')]),
-      );
+    it('un APROBADO solicitado es inmutable en v2: 409, no guarda ni cambia el estado', async () => {
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio(
+          protocoloV2([filaV2(2, RequirementStatus.APROBADO, 'CORREGIR')]),
+        );
       requirementRepository.findOne.mockResolvedValue(
         filaV2(2, RequirementStatus.APROBADO, 'CORREGIR'),
       );
 
-      await service.uploadDocument(dtoPorId as never, 3);
-
+      await expect(
+        service.uploadDocument(dtoPorId as never, 3),
+      ).rejects.toThrow(ConflictException);
+      expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
       expect(requirementRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('un NO_APLICA solicitado es inmutable en v2: 409 y no guarda', async () => {
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio(
+          protocoloV2([filaV2(2, RequirementStatus.NO_APLICA, 'AGREGAR')]),
+        );
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.NO_APLICA, 'AGREGAR'),
+      );
+
+      await expect(
+        service.uploadDocument(dtoPorId as never, 3),
+      ).rejects.toThrow(ConflictException);
+      expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      RequirementStatus.NO_PRESENTADO,
+      RequirementStatus.PRESENTADO,
+      RequirementStatus.RECHAZADO,
+      RequirementStatus.PENDIENTE,
+    ])(
+      'un requisito solicitado en estado %s admite subida en v2',
+      async (estado) => {
+        const { service, requirementRepository, receptionRepository } =
+          crearServicio(protocoloV2([filaV2(2, estado, 'CORREGIR')]));
+        requirementRepository.findOne.mockResolvedValue(
+          filaV2(2, estado, 'CORREGIR'),
+        );
+
+        await service.uploadDocument(dtoPorId as never, 3);
+
+        expect(receptionRepository.saveDocument).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('subida por código: si el código solo existe en la v1 responde 409 y no guarda', async () => {
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio(protocoloV2([]));
+      requirementRepository.findOne
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(fila(1, VERSION_V1, RequirementStatus.APROBADO));
+
+      await expect(
+        service.uploadDocument(
+          {
+            ...dtoPorId,
+            requirementId: undefined,
+            requirementCode: CODIGO,
+          } as never,
+          3,
+        ),
+      ).rejects.toThrow(
+        new ConflictException(
+          'El requisito no pertenece a la versión vigente del protocolo.',
+        ),
+      );
+      expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+    });
+
+    it('subida por código sobre un espejo de la v2 responde 409 y no guarda', async () => {
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio(protocoloV2([filaV2(2, RequirementStatus.APROBADO)]));
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.APROBADO),
+      );
+
+      await expect(
+        service.uploadDocument(
+          {
+            ...dtoPorId,
+            requirementId: undefined,
+            requirementCode: CODIGO,
+          } as never,
+          3,
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+    });
+
+    it('subida por código a un requisito solicitado de la v2 se acepta y actualiza por id', async () => {
+      const { service, requirementRepository, receptionRepository } =
+        crearServicio(
+          protocoloV2([filaV2(2, RequirementStatus.NO_PRESENTADO, 'CORREGIR')]),
+        );
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.NO_PRESENTADO, 'CORREGIR'),
+      );
+
+      await service.uploadDocument(
+        {
+          ...dtoPorId,
+          requirementId: undefined,
+          requirementCode: CODIGO,
+        } as never,
+        3,
+      );
+
+      expect(receptionRepository.saveDocument).toHaveBeenCalledTimes(1);
+      expect(requirementRepository.update).toHaveBeenCalledWith(2, {
+        status: RequirementStatus.PRESENTADO,
+        pageCount: 1,
+      });
     });
 
     it('en la v1 un APROBADO sigue siendo inmutable (400, sin guardar)', async () => {
