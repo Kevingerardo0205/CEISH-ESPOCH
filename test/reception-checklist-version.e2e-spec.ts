@@ -414,6 +414,16 @@ describe('TSK-015-N28-3 — lecturas del checklist por versión vigente (ceish_t
       v1RequisitoId = (await filas(p.versionId))[0].id;
       v2Id = await crearSubsanacion(protocoloId);
       v2RequisitoId = (await filas(v2Id))[0].id;
+      // TSK-015-N28-5: las filas APROBADO sin solicitud de la v2 son espejos (no admiten subida).
+      // Para probar la subida aceptada se marca la fila como solicitada (CORREGIR, origen CARTA).
+      // Las cuatro columnas de solicitud van juntas (ck_protocolo_requisitos_solicitud_coherencia).
+      await ds.query(
+        `UPDATE public.protocolo_requisitos
+            SET estado = 'NO_PRESENTADO', solicitud_tipo = 'CORREGIR', solicitud_origen = 'CARTA',
+                solicitado_por = $2, solicitado_en = now()
+          WHERE id = $1`,
+        [v2RequisitoId, investigadorId],
+      );
     });
 
     const dto = (requirementId: number) => ({
@@ -460,6 +470,14 @@ describe('TSK-015-N28-3 — lecturas del checklist por versión vigente (ceish_t
         [documento.id],
       );
       expect(fila.version_id).toBe(v2Id);
+    });
+
+    it('uploadDocument sobre un espejo APROBADO de la v2 responde 409 (TSK-015-N28-5)', async () => {
+      const espejo = (await filas(v2Id)).find((f) => f.estado === 'APROBADO');
+      expect(espejo).toBeDefined();
+      await expect(
+        recepcion.uploadDocument(dto(espejo?.id ?? 0) as never, investigadorId),
+      ).rejects.toThrow(ConflictException);
     });
   });
 

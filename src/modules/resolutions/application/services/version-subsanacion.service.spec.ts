@@ -77,7 +77,8 @@ describe('VersionSubsanacionService.crearSiguiente — snapshot por versión (TS
       userId: 3,
     });
 
-    expect(query).toHaveBeenCalledTimes(1);
+    // Snapshot (1) + filas espejo (2): TSK-015-N28-5.
+    expect(query).toHaveBeenCalledTimes(2);
     const [sql, params] = query.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('INSERT INTO public.protocolo_requisitos');
     expect(sql).toContain('WHERE protocolo_id = $2');
@@ -213,7 +214,11 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
       solicitudes: [],
     });
     const sqls = query.mock.calls.map(([sql]) => String(sql));
-    expect(sqls.some((s) => s.includes('solicitud_tipo'))).toBe(false);
+    // TSK-015-N28-5: el espejo lee solicitud_tipo IS NULL; lo que se prueba es que no se escribe ninguna solicitud.
+    expect(sqls.some((s) => s.includes("solicitud_tipo = 'CORREGIR'"))).toBe(
+      false,
+    );
+    expect(sqls.some((s) => s.includes("'AGREGAR', 'CARTA'"))).toBe(false);
   });
 
   it('CORREGIR reabre la fila de la v2.0 identificada por su clave, con origen CARTA y el usuario de la carta', async () => {
@@ -308,5 +313,161 @@ describe('VersionSubsanacionService.crearSiguiente — solicitudes de la carta (
     const indiceSolicitud = sqls.findIndex((s) => s.includes('UPDATE public.protocolo_requisitos'));
     expect(indiceSnapshot).toBeGreaterThanOrEqual(0);
     expect(indiceSolicitud).toBeGreaterThan(indiceSnapshot);
+  });
+});
+
+/** TSK-015-N28-5 (RF-14.7 v1.7.5): filas espejo de los requisitos heredados, después de las solicitudes. */
+describe('VersionSubsanacionService.crearSiguiente — filas espejo (TSK-015-N28-5)', () => {
+  let service: VersionSubsanacionService;
+
+  beforeEach(() => {
+    service = new VersionSubsanacionService(crearDeadlineService());
+  });
+
+  function llamadaEspejo(query: jest.Mock): [string, unknown[]] | undefined {
+    return query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO recepcion.documentos'),
+    ) as [string, unknown[]] | undefined;
+  }
+
+  it('inserta el espejo con la versión nueva, la anterior, el protocolo y APROBADO como parámetros', async () => {
+    const { manager, query } = crearManager();
+
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+    });
+
+    expect(llamadaEspejo(query)?.[1]).toEqual([
+      VERSION_NUEVA_ID,
+      VERSION_ANTERIOR_ID,
+      PROTOCOLO_ID,
+      RequirementStatus.APROBADO,
+    ]);
+  });
+
+  it('solo toma filas de la versión nueva, APROBADO y sin solicitud (CORREGIR y AGREGAR quedan fuera)', async () => {
+    const { manager, query } = crearManager();
+
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+    });
+
+    const [sql] = llamadaEspejo(query) as [string, unknown[]];
+    expect(sql).toContain('r2.version_id = $1');
+    expect(sql).toContain('r2.solicitud_tipo IS NULL');
+    expect(sql).toContain('r2.estado::text = $4');
+    expect(sql).toContain('r2.eliminado_en IS NULL');
+  });
+
+  it('copia los campos del documento origen sin subir nada nuevo', async () => {
+    const { manager, query } = crearManager();
+
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+    });
+
+    const [sql] = llamadaEspejo(query) as [string, unknown[]];
+    for (const columna of [
+      'o.protocolo_id',
+      'o.tipo_documento_id',
+      'o.nombre_archivo',
+      'o.ruta',
+      'o.numero_hojas',
+      'o.hash_checksum',
+      'o."tamaño_bytes"',
+      'o.es_confidencial',
+      'o.validado_secretaria',
+      'o.subido_por',
+      'o.creado_en',
+    ]) {
+      expect(sql).toContain(columna);
+    }
+  });
+
+  it('elige el documento de id mayor entre los de la versión anterior con la misma clave', async () => {
+    const { manager, query } = crearManager();
+
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+    });
+
+    const [sql] = llamadaEspejo(query) as [string, unknown[]];
+    expect(sql).toContain('ORDER BY d.id DESC');
+    expect(sql).toContain('LIMIT 1');
+    expect(sql).toContain(
+      "COALESCE(NULLIF(btrim(r1.codigo_requisito), ''), r1.nombre_requisito)",
+    );
+    expect(sql).toContain('(d.version_id IS NULL OR d.version_id = $2)');
+  });
+
+  it('se ejecuta después de aplicar las solicitudes: una fila CORREGIR nunca recibe documento copiado', async () => {
+    const { manager, query } = crearManager();
+    query.mockImplementation((sql: string) =>
+      Promise.resolve(
+        sql.includes('UPDATE public.protocolo_requisitos')
+          ? [[], 1]
+          : undefined,
+      ),
+    );
+
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+      solicitudes: [{ tipo: 'CORREGIR', clave: 'REQ_A' }],
+    });
+
+    const sqls = query.mock.calls.map(([sql]) => String(sql));
+    const indiceCorregir = sqls.findIndex((s) =>
+      s.includes("solicitud_tipo = 'CORREGIR'"),
+    );
+    const indiceEspejo = sqls.findIndex((s) =>
+      s.includes('INSERT INTO recepcion.documentos'),
+    );
+    expect(indiceCorregir).toBeGreaterThanOrEqual(0);
+    expect(indiceEspejo).toBeGreaterThan(indiceCorregir);
+  });
+
+  it('no hace UPDATE ni DELETE en el espejo ni sobre la versión anterior', async () => {
+    const { manager, query, update, remove, del } = crearManager();
+
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(VERSION_ANTERIOR_ID),
+      versionNumber: 2,
+      userId: 3,
+    });
+
+    const [sql] = llamadaEspejo(query) as [string, unknown[]];
+    expect(sql).not.toMatch(/\bUPDATE\b|\bDELETE\b/);
+    expect(update).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('sin versión anterior no inserta espejo', async () => {
+    const { manager, query } = crearManager();
+
+    await service.crearSiguiente(manager, {
+      protocolId: PROTOCOLO_ID,
+      protocolOrm: crearProtocolo(undefined),
+      versionNumber: 2,
+      userId: 3,
+    });
+
+    expect(llamadaEspejo(query)).toBeUndefined();
   });
 });
