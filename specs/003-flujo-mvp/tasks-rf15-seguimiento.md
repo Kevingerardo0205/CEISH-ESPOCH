@@ -1046,6 +1046,9 @@
   - `src/modules/evaluations/evaluations.module.ts` — MODIFICAR (N28-6a: dependencias de la herencia; N28-6b: importa el módulo hoja)
   - `src/modules/reception/application/services/reception.service.ts` — MODIFICAR (N28-6b: gancho compartido y transacción)
   - `src/modules/reception/reception.module.ts` — MODIFICAR (N28-6b: importa el módulo hoja)
+  - `src/modules/evaluations/application/use-cases/inherit-evaluators.use-case.ts` — MODIFICAR (N28-6b: `omissionReason` pasa a público para que la activación use la misma elegibilidad; registrado el 30/11/2026)
+  - `src/modules/evaluations/infrastructure/adapters/mailer-notification.adapter.ts` — MODIFICAR (N28-6b, spec v1.7.9: `evaluatorProfile` opcional y sin la frase del perfil cuando falta; registrado el 30/11/2026)
+  - `src/modules/evaluations/infrastructure/adapters/mailer-notification.adapter.spec.ts` — MODIFICAR (N28-6b: correo sin perfil y con perfil; registrado el 30/11/2026)
   - Pruebas unitarias — MODIFICAR (N28-6): `inherit-evaluators.use-case.spec.ts`, `version-subsanacion.service.spec.ts`, `cartas-firmadas.service.spec.ts`, `assign-evaluators.use-case.spec.ts`, `reassign-evaluator.use-case.spec.ts`, `evaluations-urgency.service.spec.ts`, `submit-peer-risk.spec.ts`, `meeting-typeorm.repository.spec.ts`, `reception.service.spec.ts`
   - `src/modules/evaluations/application/use-cases/activate-inherited-evaluators.use-case.spec.ts` — CREAR (N28-6b, autorizado por la usuaria el 30/11/2026)
   - `src/modules/evaluations/domain/services/review-deadline.spec.ts` — CREAR (N28-6b, autorizado por la usuaria el 30/11/2026)

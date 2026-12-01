@@ -2,7 +2,7 @@
 
 **Código de Especificación:** `specs/003-flujo-mvp/spec.md`  
 **Proyecto:** CEISH-ESPOCH Backend  
-**Versión:** 1.7.8  
+**Versión:** 1.7.9  
 **Estado:** Aprobado  
 **Historial:** 2026-10-10 — v1.4.0: alineado con decisiones de Secretaría/Tutor (ver Pendientes por confirmar)  
 **Historial:** 2026-10-10 — v1.4.1: RF-ALR renovación cambia a `alerta_renovacion_offsets_dias` [90, 60, 15]; HU-015 EARS 3 usa el parámetro  
@@ -28,6 +28,7 @@
 **Historial:** 2026-11-29 — v1.7.6: TSK-015-N28-5, ajuste final (decisión de la usuaria del 29/11/2026). La inmutabilidad de APROBADO y NO_APLICA aplica solo en v>1 (`esVersionSubsanacion`: versión vigente > 1): 409 con el mensaje propio «El requisito ya fue aprobado en esta versión del protocolo y no admite una nueva subida.». En v1 se restaura el comportamiento anterior a N28-5: 400 con el mensaje previo, exención de los estados 19-21 (`isMultiversion`) y subida sobre APROBADO que degrada a PRESENTADO. La exención 19-21 queda como hallazgo a revisar; `calls.service.ts` no se modifica.
 **Historial:** 2026-11-30 — v1.7.7: TSK-015-N28-6, herencia de evaluadores en la v2.0 (decisiones D1 a D10 de la usuaria y respuestas al Paso 0c, 30/11/2026). RF-14.5 se reescribe: copia en estado 5 sin plazo al crear la v2.0; activación (estado 6, plazo y aviso) cuando la recepción de la versión mayor que 1 queda en 10. Nuevos RF-14.12 (activación), RF-14.13 (lista blanca de estados: `submit` y `reassign` solo 6, `submit-risk` 6 y 7; guardas de `my-pending`, condición 2 de la alerta de no agendados y convocatoria legacy) y RF-14.14 (hallazgos). Excepción autorizada: guarda mínima en `calls.service.ts` (`createCall`). Corrige la nota que llamaba «ruta viva» a `triggerCorrectionFlow`. N28-6c (reponer un evaluador omitido) solo se registra.
 **Historial:** 2026-11-30 — v1.7.8: se registra TSK-015-N28-6e (RF-14.14, hallazgo 6: `my-pending` no lista el estado 7). Decisión de la usuaria del 30/11/2026: no se cambia en N28-6.  
+**Historial:** 2026-11-30 — v1.7.9: RF-14.12, activación de una asignación sin `perfil_id`: el evento va sin `evaluatorProfile` y el correo omite la frase del perfil **[PENDIENTE-CONFIRMAR]**.  
 
 ---
 
@@ -219,6 +220,7 @@ Especificar las reglas operativas, funcionales y de integridad para:
   - **Plazo**: `fecha_limite_revision` con el **mismo cálculo y parámetro** que la asignación de la v1 (`plazo_revision_oficio_dias`, `BusinessDayCalculator`, sin feriados), desde `NOW()` de la base. El cálculo se extrae a una función de dominio que usan las dos rutas; la v1 no cambia de resultado. `fecha_limite` y `fecha_limite_ts` solo si la versión ya tiene una convocatoria `PROGRAMADA` o `EN_CURSO`, como en la v1; si no, NULL.
   - **Fecha de asignación (D8)**: se actualiza al activar; el texto «desde el día de la asignación» queda correcto.
   - **Avisos (después del commit)**: un evento `evaluator.assigned` por cada fila activada, con el mismo payload que `assign-evaluators.use-case.ts:198-251` y el puente existente hacia el correo. Si hubo archivadas, aviso a la Secretaría (RF-14.5). Un fallo de correo no revierte nada.
+  - **Asignación sin `perfil_id` (v1.7.9) [PENDIENTE-CONFIRMAR]**: no hay perfil que informar; el evento se emite sin `evaluatorProfile` y el correo omite «bajo el perfil de …». Con perfil, el correo no cambia.
   - **Idempotencia (D9)**: una segunda activación no cambia filas ni envía correos. Si la recepción vuelve a 11 después de activar, las asignaciones siguen en 6.
   - **Estado del protocolo (D7)**: la activación no lo cambia (sigue en 21).
   - **Sin ciclo de módulos**: puerto declarado en `reception/domain/ports`; implementación en `evaluations`, expuesta por un módulo hoja que no importa Protocols ni Reception. El contexto de la transacción es opaco en el puerto.
