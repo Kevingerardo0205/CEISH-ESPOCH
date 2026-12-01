@@ -6,7 +6,9 @@
  * N28-6b (RF-14.12): carta → v2.0 en 5 → recepción completa por finalize y por verify → activación,
  * omitidos al activar, fallo de la activación sin efectos y segunda ejecución sin cambios ni correos.
  * Incluye la recepción completa de la v1, que no activa nada.
- * Datos ZZ_TEST_N28_6_ en ceish_test_db. Residuos = 0. Correo, auditoría y almacenamiento simulados.
+ * N28-6c-1 (RF-14.15): registro de la herencia en la copia, en la activación y en el rollback.
+ * Requiere la migración 2000000000007.
+ * Datos ZZ_TEST_N28_6C_ en ceish_test_db. Residuos = 0. Correo, auditoría y almacenamiento simulados.
  */
 
 jest.mock('../src/shared/middleware/dos-defense.config', () => {
@@ -54,14 +56,19 @@ import type { IMeetingRepositoryPort } from '../src/modules/evaluations/domain/p
 import { computeReviewDeadline } from '../src/modules/evaluations/domain/services/review-deadline';
 import { RequirementsService } from '../src/modules/protocols/application/services/requirements.service';
 import { StudyTypeCode } from '../src/modules/protocols/domain/enums/study-type.enum';
+import { IInheritedEvaluatorsActivationPort } from '../src/modules/reception/domain/ports/inherited-evaluators-activation.port';
 import {
   SP_PLAZO_REVISION_OFICIO,
   SystemParamsService,
 } from '../src/modules/sistema/application/services/system-params.service';
 
-const PREFIX = 'ZZ_TEST_N28_6_';
-const EMAIL_DOMAIN = '@e2e-n28-6.test';
-const CONVOCATORIA = 'ZZN286';
+const PREFIX = 'ZZ_TEST_N28_6C_';
+const EMAIL_DOMAIN = '@e2e-n28-6c.test';
+const CONVOCATORIA = 'ZZN286C';
+/** Prefijo anterior a N28-6c-1: esta suite ya no limpia esos datos, así que no debe quedar ninguno. */
+const PREFIX_ANTERIOR = 'ZZ_TEST_N28_6_';
+const EMAIL_DOMAIN_ANTERIOR = '@e2e-n28-6.test';
+const CONVOCATORIA_ANTERIOR = 'ZZN286-';
 const TIPO_IO = 5;
 const EN_CONTROL = 21;
 const PDF = Buffer.from('%PDF-1.4\n% contenido de prueba\n%%EOF\n', 'latin1');
@@ -83,6 +90,14 @@ interface Fila {
   recomendacion_id: number | null;
   ruta_informe_pdf: string | null;
   es_asignado_anexo_10: boolean;
+}
+
+interface Registro {
+  evaluador_id: number;
+  asignacion_origen_id: number;
+  perfil_id: number | null;
+  motivo_omision: string | null;
+  momento: string | null;
 }
 
 interface Usuario {
@@ -283,6 +298,40 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
     return v?.id;
   }
 
+  const historial = (versionId: number): Promise<Registro[]> =>
+    consulta<Registro>(
+      `SELECT evaluador_id, asignacion_origen_id, perfil_id, motivo_omision, momento
+         FROM evaluacion.herencia_evaluadores
+        WHERE version_id = $1 ORDER BY evaluador_id`,
+      [versionId],
+    );
+
+  /**
+   * Registro esperado de un evaluador: parte de su asignación en 6 o 7 de `id` mayor en la versión
+   * anterior; con motivo, omitido en la copia.
+   */
+  function registro(
+    origen: Fila[],
+    clave: string,
+    perfil: number | null,
+    motivo: string | null = null,
+  ): Registro {
+    const ids = origen
+      .filter(
+        (f) =>
+          f.evaluador_id === evaluadores[clave].id &&
+          [6, 7].includes(f.estado_id),
+      )
+      .map((f) => f.id);
+    return {
+      evaluador_id: evaluadores[clave].id,
+      asignacion_origen_id: Math.max(...ids),
+      perfil_id: perfil,
+      motivo_omision: motivo,
+      momento: motivo ? 'COPIA' : null,
+    };
+  }
+
   function esperarCopia(copia: Fila, perfil: number | null): void {
     expect(copia).toMatchObject({
       estado_id: 5,
@@ -419,6 +468,19 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
       throw new Error(`ABORT: DataSource conectado a '${current_database}'.`);
     }
 
+    const [anterior] = await consulta<{ residuos: number }>(
+      `SELECT (SELECT count(*) FROM public.protocolos WHERE starts_with(titulo, '${PREFIX_ANTERIOR}'))::int
+            + (SELECT count(*) FROM catalogos.usuarios WHERE email_institucional LIKE '%${EMAIL_DOMAIN_ANTERIOR}')::int
+            + (SELECT count(*) FROM evaluacion.convocatorias WHERE starts_with(numero_convocatoria, '${CONVOCATORIA_ANTERIOR}'))::int
+            + (SELECT count(*) FROM catalogos.modalidades_revision WHERE starts_with(nombre, '${PREFIX_ANTERIOR}'))::int
+              AS residuos`,
+    );
+    if (anterior.residuos !== 0) {
+      throw new Error(
+        `ABORT: quedan ${anterior.residuos} residuos con el prefijo anterior ${PREFIX_ANTERIOR}.`,
+      );
+    }
+
     await cleanup();
 
     // Contraseña generada en cada ejecución; no se imprime ni se guarda.
@@ -459,16 +521,22 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
 
   afterAll(async () => {
     if (ds) {
+      // Los ids se capturan antes de limpiar: después ya no hay cómo localizar el registro.
+      const versiones = (await consulta<{ id: number }>(VERSIONES)).map(
+        (v) => v.id,
+      );
       await cleanup();
       const [r] = await consulta<{ residuos: number }>(
         `SELECT (SELECT count(*) FROM public.protocolos WHERE titulo LIKE '${PREFIX}%')::int
               + (SELECT count(*) FROM catalogos.usuarios WHERE email_institucional LIKE '%${EMAIL_DOMAIN}')::int
               + (SELECT count(*) FROM evaluacion.convocatorias WHERE numero_convocatoria LIKE '${CONVOCATORIA}%')::int
               + (SELECT count(*) FROM catalogos.modalidades_revision WHERE nombre LIKE '${PREFIX}%')::int
+              + (SELECT count(*) FROM evaluacion.herencia_evaluadores WHERE version_id = ANY($1::int[]))::int
                 AS residuos`,
+        [versiones],
       );
       if (r.residuos !== 0) {
-        throw new Error(`Residuos ZZ_TEST_N28_6_: ${r.residuos}`);
+        throw new Error(`Residuos ${PREFIX}: ${r.residuos}`);
       }
     }
     await app?.close();
@@ -530,6 +598,15 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
       esperarCopia(copias[0], perfil1);
       esperarCopia(copias[1], perfil2);
       esperarCopia(copias[2], null);
+    });
+
+    it('registra cada evaluador de origen: los heredados sin motivo y el omitido en la copia', async () => {
+      expect(await historial(v2Id)).toEqual([
+        registro(v1Antes, 'EVA', perfil1),
+        registro(v1Antes, 'EVB', perfil2),
+        registro(v1Antes, 'EVC', perfil1, 'USUARIO_INACTIVO'),
+        registro(v1Antes, 'EVD', null),
+      ]);
     });
 
     it('la v1.0 no cambia', async () => {
@@ -752,6 +829,18 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
       esperarCopia(copias[2], null);
     });
 
+    it('registra los cuatro orígenes, con el motivo del omitido', async () => {
+      const origen = await filas(v1Id);
+      const v2Id = (await version2(protocoloId)) as number;
+
+      expect(await historial(v2Id)).toEqual([
+        registro(origen, 'EVA', perfil1),
+        registro(origen, 'EVB', perfil2),
+        registro(origen, 'EVC', perfil1, 'USUARIO_INACTIVO'),
+        registro(origen, 'EVD', null),
+      ]);
+    });
+
     it('avisa a la Secretaría después del registro, sin correo a ningún evaluador', () => {
       const avisos = correosA(secretaria.email);
       expect(avisos).toHaveLength(1);
@@ -775,12 +864,12 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
 
   const ESTADO_HTTP: Record<Via, number> = { finalize: 201, verify: 200 };
 
-  describe.each<[Via, string, string]>([
-    ['finalize', 'EVF', 'usuario inactivo o eliminado'],
-    ['verify', 'EVG', 'perfil de evaluación inactivo'],
+  describe.each<[Via, string, string, string]>([
+    ['finalize', 'EVF', 'usuario inactivo o eliminado', 'USUARIO_INACTIVO'],
+    ['verify', 'EVG', 'perfil de evaluación inactivo', 'PERFIL_INACTIVO'],
   ])(
     'ciclo: carta Anexo 15 → v2.0 → recepción completa por %s → activación (N28-6b)',
-    (via, omitido, motivo) => {
+    (via, omitido, motivo, motivoRegistrado) => {
       const codigo = `${CONVOCATORIA}-${via}`;
       const elegibles = ['EVA', 'EVB', 'EVD'];
       /** Solo el ciclo de verify tiene la v2.0 en una convocatoria vigente. */
@@ -798,6 +887,9 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
       let respuesta: request.Response;
       let activadas: Fila[];
       let correos: Array<[string, string, string]>;
+      let historialCopia: Registro[];
+      let historialTrasFallo: Registro[];
+      let historialActivado: Registro[];
       /** Estado de la recepción, leído por otra conexión, mientras sale el aviso de omitidos. */
       let recepcionAlAvisar: number[];
 
@@ -865,6 +957,7 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         expect(carta.respuesta.status).toBe(201);
         v2Id = (await version2(protocoloId)) as number;
         copias = await filas(v2Id);
+        historialCopia = await historial(v2Id);
 
         // El requisito solicitado por la carta recibe su documento ya validado.
         await ds.query(
@@ -912,6 +1005,7 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         }
         recepcionTrasFallo = await estadoRecepcion();
         filasTrasFallo = await filas(v2Id);
+        historialTrasFallo = await historial(v2Id);
         correosTrasFallo = Object.values(correo).reduce(
           (total, mock) => total + mock.mock.calls.length,
           0,
@@ -937,6 +1031,7 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
           sendHtml.mockResolvedValue(undefined);
         }
         activadas = await filas(v2Id);
+        historialActivado = await historial(v2Id);
         correos = [...sendHtml.mock.calls];
       }, 120_000);
 
@@ -954,6 +1049,29 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         expect(recepcionTrasFallo).toBe(9);
         expect(filasTrasFallo).toEqual(copias);
         expect(correosTrasFallo).toBe(0);
+      });
+
+      it('el registro de la copia no tiene omitidos y el fallo de la activación no lo cambia', () => {
+        expect(historialCopia).toHaveLength(4);
+        for (const fila of historialCopia) {
+          expect(fila).toMatchObject({ motivo_omision: null, momento: null });
+        }
+        // El motivo se escribe antes del punto de fallo: debe revertirse con la transacción.
+        expect(historialTrasFallo).toEqual(historialCopia);
+      });
+
+      it('la activación marca solo al archivado con su motivo y momento ACTIVACION', () => {
+        expect(historialActivado).toEqual(
+          historialCopia.map((fila) =>
+            fila.evaluador_id === evaluadores[omitido].id
+              ? {
+                  ...fila,
+                  motivo_omision: motivoRegistrado,
+                  momento: 'ACTIVACION',
+                }
+              : fila,
+          ),
+        );
       });
 
       it('completa la recepción y no cambia el estado del protocolo', async () => {
@@ -1047,6 +1165,7 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         }
 
         expect(await filas(v2Id)).toEqual(activadas);
+        expect(await historial(v2Id)).toEqual(historialActivado);
         expect(await fechas()).toEqual(antes);
         expect(sendHtml).not.toHaveBeenCalled();
         // Dos recepciones completas seguidas, una con constancia en PDF: supera los 30 s por defecto.
@@ -1089,10 +1208,63 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
       expect(fila.recepcion).toBe(10);
       expect(fila.estado_id).toBe(EN_CONTROL);
       expect(fila.codigo_ceish).toEqual(expect.any(String));
+      expect(await historial(v1Id)).toEqual([]);
       expect(sendHtml).not.toHaveBeenCalled();
     },
     120_000,
   );
+
+  describe('registro de un omitido en la copia que se archiva al activar (N28-6c-1)', () => {
+    it('conserva el motivo y el momento de la copia', async () => {
+      const { protocoloId, v1Id } = await protocolo('registro');
+      await asignacion(v1Id, 'EVA', 7, perfil1);
+      await asignacion(v1Id, 'EVC', 7, perfil1); // usuario inactivo
+      const orm = await ds
+        .getRepository(ProtocolOrmEntity)
+        .findOneByOrFail({ id: protocoloId });
+      const servicio = app.get(VersionSubsanacionService, { strict: false });
+      await ds.transaction(async (manager) => {
+        await servicio.crearSiguiente(manager, {
+          protocolId: protocoloId,
+          protocolOrm: orm,
+          versionNumber: 1,
+          userId: secretaria.id,
+        });
+      });
+      const v2Id = (await version2(protocoloId)) as number;
+      const origen = await filas(v1Id);
+      const trasCopia = await historial(v2Id);
+      expect(trasCopia).toEqual([
+        registro(origen, 'EVA', perfil1),
+        registro(origen, 'EVC', perfil1, 'USUARIO_INACTIVO'),
+      ]);
+      // Fila en 5 para el omitido, como la dejará una reposición anterior a la activación (RF-14.15).
+      await ds.query(
+        `INSERT INTO evaluacion.asignaciones_evaluacion
+           (version_id, evaluador_id, estado_id, perfil_id)
+         VALUES ($1, $2, 5, $3)`,
+        [v2Id, evaluadores.EVC.id, perfil1],
+      );
+
+      const activacion = app.get(IInheritedEvaluatorsActivationPort, {
+        strict: false,
+      });
+      await ds.transaction(async (manager) => {
+        await activacion.activate(manager, {
+          protocolId: protocoloId,
+          versionId: v2Id,
+        });
+      });
+
+      expect(
+        (await filas(v2Id)).map((f) => [f.evaluador_id, f.estado_id]),
+      ).toEqual([
+        [evaluadores.EVA.id, 6],
+        [evaluadores.EVC.id, 8],
+      ]);
+      expect(await historial(v2Id)).toEqual(trasCopia);
+    });
+  });
 
   describe('rollback de la transacción que crea la versión', () => {
     it('no deja filas copiadas ni avisa', async () => {
@@ -1114,6 +1286,7 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
       const antes = await totalDeEva();
       for (const mock of Object.values(correo)) mock.mockClear();
       let dentro = 0;
+      let registradosDentro = 0;
 
       await expect(
         ds.transaction(async (manager) => {
@@ -1130,11 +1303,26 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
             [protocoloId],
           );
           dentro = n.c;
+          const [h] = await manager.query<Array<{ c: number }>>(
+            `SELECT count(*)::int AS c FROM evaluacion.herencia_evaluadores h
+               JOIN public.versiones_protocolo v ON v.id = h.version_id
+              WHERE v.protocolo_id = $1 AND v.numero_version = 2`,
+            [protocoloId],
+          );
+          registradosDentro = h.c;
           throw new Error('rollback de prueba');
         }),
       ).rejects.toThrow('rollback de prueba');
 
       expect(dentro).toBe(1);
+      expect(registradosDentro).toBe(2);
+      const [quedan] = await consulta<{ c: number }>(
+        `SELECT count(*)::int AS c FROM evaluacion.herencia_evaluadores
+          WHERE asignacion_origen_id IN
+            (SELECT id FROM evaluacion.asignaciones_evaluacion WHERE version_id = $1)`,
+        [v1Id],
+      );
+      expect(quedan.c).toBe(0);
       expect(await version2(protocoloId)).toBeUndefined();
       expect(await totalDeEva()).toBe(antes);
       expect(sendHtml).not.toHaveBeenCalled();

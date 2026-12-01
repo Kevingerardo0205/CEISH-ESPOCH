@@ -8,6 +8,7 @@ import { EvaluatorProfileUserOrmEntity } from './infrastructure/database/evaluat
 import { ProtocolVersionOrmEntity } from './infrastructure/database/protocol-version.entity.orm';
 import { EvaluationOrmEntity } from './infrastructure/database/evaluation.entity.orm';
 import { EvaluationResponseDetailOrmEntity } from './infrastructure/database/evaluation-response-detail.entity.orm';
+import { EvaluatorInheritanceOrmEntity } from './infrastructure/database/entities/evaluator-inheritance.orm-entity';
 import { UserOrmEntity } from '../auth/infrastructure/database/user.entity.orm';
 import { IEvaluationRepository } from './domain/ports/evaluation.repository.port';
 import { EvaluationTypeOrmRepository } from './infrastructure/repositories/evaluation.typeorm.repository';
@@ -53,6 +54,7 @@ export function buildEvaluatorAssignedBridge(
       UserOrmEntity,
       EvaluationOrmEntity,
       EvaluationResponseDetailOrmEntity,
+      EvaluatorInheritanceOrmEntity,
     ]),
   ],
   providers: [
