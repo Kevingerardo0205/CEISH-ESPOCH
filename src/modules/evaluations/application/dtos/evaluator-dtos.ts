@@ -11,6 +11,9 @@ import {
   IsInt,
   IsPositive,
   IsUUID,
+  Equals,
+  Matches,
+  ValidateIf,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import {
@@ -29,6 +32,43 @@ export class EvaluatorItemDto {
     message: 'El perfil del evaluador no es válido.',
   })
   profile: EvaluatorProfile;
+}
+
+/** Mensaje del 400 de la declaración sin motivo (spec-003 RF-14.15). */
+export const DECLARATION_REASON_MESSAGE =
+  'El motivo de la declaración es obligatorio.';
+
+/**
+ * TSK-015-N28-6c-2 (spec-003 RF-14.15): cuerpo de la reposición `{ evaluatorId, profile }` o de la
+ * declaración de grupo completo `{ declareComplete: true, reason }`. Cada forma se valida según
+ * llegue o no `declareComplete`; que no se mezclen lo comprueba el caso de uso.
+ */
+export class ReplenishEvaluatorDto {
+  @ValidateIf((dto: ReplenishEvaluatorDto) => dto.declareComplete === undefined)
+  @IsNotEmpty({
+    message: 'El ID del evaluador es obligatorio.',
+  })
+  evaluatorId?: number | string;
+
+  @ValidateIf((dto: ReplenishEvaluatorDto) => dto.declareComplete === undefined)
+  @IsEnum(EvaluatorProfile, {
+    message: 'El perfil del evaluador no es válido.',
+  })
+  profile?: EvaluatorProfile;
+
+  @IsOptional()
+  @IsInt({ message: 'El ID de la versión debe ser un entero.' })
+  @IsPositive({ message: 'El ID de la versión debe ser un entero positivo.' })
+  versionId?: number;
+
+  @ValidateIf((dto: ReplenishEvaluatorDto) => dto.declareComplete !== undefined)
+  @Equals(true, { message: 'declareComplete solo admite el valor true.' })
+  declareComplete?: boolean;
+
+  @ValidateIf((dto: ReplenishEvaluatorDto) => dto.declareComplete !== undefined)
+  @IsString({ message: DECLARATION_REASON_MESSAGE })
+  @Matches(/\S/, { message: DECLARATION_REASON_MESSAGE })
+  reason?: string;
 }
 
 /** Mensaje del 400 para el cuerpo antiguo { evaluatorIds } (TSK-002-N52). */

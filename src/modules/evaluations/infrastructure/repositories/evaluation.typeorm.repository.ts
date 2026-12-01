@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import {
   ActiveVersionRow,
@@ -9,7 +9,10 @@ import {
   EvaluatorCandidateRow,
   EvaluatorEnrichmentInfo,
   IEvaluationRepository,
+  InheritanceOmissionRow,
   ReassignmentHistoryRawRow,
+  ReplenishmentContext,
+  TransactionalAuditEntry,
 } from '../../domain/ports/evaluation.repository.port';
 import { EvaluationAssignmentOrmEntity } from '../database/evaluation-assignment.entity.orm';
 import { EvaluatorProfileOrmEntity } from '../database/evaluator-profile.entity.orm';
@@ -19,6 +22,8 @@ import { EvaluationOrmEntity } from '../database/evaluation.entity.orm';
 import { EvaluationResponseDetailOrmEntity } from '../database/evaluation-response-detail.entity.orm';
 import { AssignmentHistoryOrmEntity } from '../database/entities/assignment-history.orm-entity';
 import { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
+import { AuditLogOrmEntity } from '../../../audit/infrastructure/database/audit-log.entity.orm';
+import { omitSecrets } from '../../../../shared/utils/omit-secrets';
 
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
@@ -55,17 +60,37 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
 
   async saveAssignment(
     entity: Partial<EvaluationAssignmentOrmEntity>,
+    transaction?: unknown,
   ): Promise<EvaluationAssignmentOrmEntity> {
-    return this.assignmentRepo.save(entity as EvaluationAssignmentOrmEntity);
+    return this.assignments(transaction).save(
+      entity as EvaluationAssignmentOrmEntity,
+    );
   }
 
   async findAssignmentsByVersionId(
     versionId: number,
+    transaction?: unknown,
   ): Promise<EvaluationAssignmentOrmEntity[]> {
-    return this.assignmentRepo.find({
+    return this.assignments(transaction).find({
       where: { versionId },
       relations: ['evaluator', 'profile'],
     });
+  }
+
+  /** Repositorio de asignaciones, ligado a la transacción si llega una. */
+  private assignments(
+    transaction: unknown,
+  ): Repository<EvaluationAssignmentOrmEntity> {
+    return transaction
+      ? (transaction as EntityManager).getRepository(
+          EvaluationAssignmentOrmEntity,
+        )
+      : this.assignmentRepo;
+  }
+
+  /** Conexión de las consultas SQL: la de la transacción si llega una; si no, la del pool. */
+  private sql(transaction: unknown): Pick<EntityManager, 'query'> {
+    return transaction ? (transaction as EntityManager) : this.dataSource;
   }
 
   async findActiveAssignmentsByVersionId(
@@ -116,10 +141,11 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
 
   async findActiveConvocatoriaDeadline(
     versionId: number,
+    transaction?: unknown,
   ): Promise<Date | null> {
     // Solo convocatorias vigentes: PROGRAMADA o EN_CURSO excluye CANCELADA y CONCLUIDA
     const rows: Array<{ fecha_entrega_evaluacion: Date | null }> =
-      await this.dataSource.query(
+      await this.sql(transaction).query(
         `SELECT c.fecha_entrega_evaluacion
          FROM evaluacion.convocatorias c
          JOIN evaluacion.convocatoria_protocolos cp ON cp.convocatoria_id = c.id
@@ -573,9 +599,10 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
    */
   async findEvaluatorCandidates(
     userIds: number[],
+    transaction?: unknown,
   ): Promise<EvaluatorCandidateRow[]> {
     if (userIds.length === 0) return [];
-    const rows = await this.dataSource.query<
+    const rows = await this.sql(transaction).query<
       Array<{
         user_id: number;
         is_active: boolean;
@@ -758,5 +785,162 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
     } finally {
       await queryRunner.release();
     }
+  }
+
+  async runInTransaction<T>(
+    work: (transaction: unknown) => Promise<T>,
+  ): Promise<T> {
+    return this.dataSource.transaction((manager) => work(manager));
+  }
+
+  /**
+   * TSK-015-N28-6c-2 (RF-14.15): con transacción bloquea primero el protocolo y después la
+   * recepción de la versión vigente, sin filtrar por su estado.
+   */
+  async findReplenishmentContext(
+    protocolId: number,
+    transaction?: unknown,
+  ): Promise<ReplenishmentContext | null> {
+    const db = this.sql(transaction);
+    const lock = transaction ? ' FOR UPDATE' : '';
+    const protocols = await db.query<
+      Array<{
+        codigo_ceish: string | null;
+        investigador_principal_id: number | null;
+        version_actual_id: number | null;
+      }>
+    >(
+      `SELECT p.codigo_ceish, p.investigador_principal_id, p.version_actual_id
+         FROM public.protocolos p
+        WHERE p.id = $1 AND p.eliminado_en IS NULL${lock}`,
+      [protocolId],
+    );
+    if (protocols.length === 0) return null;
+    const protocol = protocols[0];
+    const context: ReplenishmentContext = {
+      protocolCode: protocol.codigo_ceish ?? null,
+      principalInvestigatorId:
+        protocol.investigador_principal_id === null
+          ? null
+          : Number(protocol.investigador_principal_id),
+      versionId: null,
+      versionNumber: null,
+      receptionStatusId: null,
+    };
+    if (protocol.version_actual_id === null) return context;
+    context.versionId = Number(protocol.version_actual_id);
+
+    const versions = await db.query<Array<{ numero_version: number | null }>>(
+      `SELECT v.numero_version FROM public.versiones_protocolo v WHERE v.id = $1`,
+      [context.versionId],
+    );
+    context.versionNumber = Number(versions[0]?.numero_version ?? 1);
+    const receptions = await db.query<Array<{ estado_id: number | null }>>(
+      `SELECT r.estado_id FROM recepcion.recepciones r WHERE r.version_id = $1${lock}`,
+      [context.versionId],
+    );
+    const receptionStatusId = receptions[0]?.estado_id ?? null;
+    context.receptionStatusId =
+      receptionStatusId === null ? null : Number(receptionStatusId);
+    return context;
+  }
+
+  async countOriginEvaluators(
+    protocolId: number,
+    transaction?: unknown,
+  ): Promise<number> {
+    const rows = await this.sql(transaction).query<Array<{ total: number }>>(
+      `SELECT count(DISTINCT a.evaluador_id)::int AS total
+         FROM evaluacion.asignaciones_evaluacion a
+         JOIN public.versiones_protocolo v ON v.id = a.version_id
+        WHERE v.protocolo_id = $1 AND v.numero_version = 1
+          AND a.estado_id = ANY($2::int[])`,
+      [protocolId, [AssignmentStatus.ASSIGNED, AssignmentStatus.COMPLETED]],
+    );
+    return Number(rows[0]?.total ?? 0);
+  }
+
+  async isVersionScheduled(
+    versionId: number,
+    transaction?: unknown,
+  ): Promise<boolean> {
+    const rows = await this.sql(transaction).query<unknown[]>(
+      `SELECT 1
+         FROM evaluacion.convocatoria_protocolos cp
+         JOIN evaluacion.convocatorias c ON c.id = cp.convocatoria_id
+        WHERE cp.version_id = $1 AND cp.eliminado_en IS NULL AND c.estado <> $2
+        LIMIT 1`,
+      [versionId, ConvocatoriaStatus.CANCELADA],
+    );
+    return rows.length > 0;
+  }
+
+  async hasAssignmentInProtocol(
+    protocolId: number,
+    evaluatorId: number,
+    statusId: number,
+    transaction?: unknown,
+  ): Promise<boolean> {
+    const rows = await this.sql(transaction).query<unknown[]>(
+      `SELECT 1
+         FROM evaluacion.asignaciones_evaluacion a
+         JOIN public.versiones_protocolo v ON v.id = a.version_id
+        WHERE v.protocolo_id = $1 AND a.evaluador_id = $2 AND a.estado_id = $3
+        LIMIT 1`,
+      [protocolId, evaluatorId, statusId],
+    );
+    return rows.length > 0;
+  }
+
+  async findInheritanceOmissions(
+    versionId: number,
+  ): Promise<InheritanceOmissionRow[]> {
+    const rows = await this.dataSource.query<
+      Array<{
+        evaluator_id: number;
+        evaluator_name: string | null;
+        profile_name: string | null;
+        reason: string;
+        stage: string | null;
+      }>
+    >(
+      `SELECT h.evaluador_id      AS evaluator_id,
+              u.nombres_completos AS evaluator_name,
+              pe.nombre           AS profile_name,
+              h.motivo_omision    AS reason,
+              h.momento           AS stage
+         FROM evaluacion.herencia_evaluadores h
+         LEFT JOIN catalogos.usuarios u ON u.id = h.evaluador_id
+         LEFT JOIN catalogos.perfiles_evaluador pe ON pe.id = h.perfil_id
+        WHERE h.version_id = $1 AND h.motivo_omision IS NOT NULL
+        ORDER BY h.id`,
+      [versionId],
+    );
+    return rows.map((row) => ({
+      evaluatorId: Number(row.evaluator_id),
+      evaluatorName: row.evaluator_name ?? null,
+      profileName: row.profile_name ?? null,
+      reason: row.reason,
+      stage: row.stage ?? null,
+    }));
+  }
+
+  async saveAuditEntry(
+    entry: TransactionalAuditEntry,
+    transaction: unknown,
+  ): Promise<void> {
+    const audit = (transaction as EntityManager).getRepository(
+      AuditLogOrmEntity,
+    );
+    await audit.save(
+      audit.create({
+        userId: entry.userId,
+        action: entry.action,
+        recordId: entry.recordId,
+        ipAddress: entry.ipAddress,
+        // RF-AUD.1 a: la auditoría nunca guarda contraseñas, tokens ni secretos.
+        newData: omitSecrets(entry.newData),
+      }),
+    );
   }
 }

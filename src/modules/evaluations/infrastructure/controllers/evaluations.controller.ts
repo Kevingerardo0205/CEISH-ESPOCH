@@ -34,7 +34,10 @@ import {
   AssignEvaluatorsDto,
   ReassignEvaluatorDto,
   DesignatePlenumRiskDto,
+  ReplenishEvaluatorDto,
 } from '../../application/dtos/evaluator-dtos';
+import { ReplenishEvaluatorUseCase } from '../../application/use-cases/replenish-evaluator.use-case';
+import { GetEvaluatorReplenishmentUseCase } from '../../application/use-cases/get-evaluator-replenishment.use-case';
 import { AssignEvaluatorsUseCase } from '../../application/use-cases/assign-evaluators.use-case';
 import { ReassignEvaluatorUseCase } from '../../application/use-cases/reassign-evaluator.use-case';
 import { SubmitEvaluationUseCase } from '../../application/use-cases/submit-evaluation.use-case';
@@ -63,6 +66,8 @@ export class EvaluationsController {
     private readonly assignmentAdapterService: EvaluatorAssignmentAdapterService,
     private readonly getReassignmentHistoryUseCase: GetReassignmentHistoryUseCase,
     private readonly getActiveAssignmentsUseCase: GetActiveAssignmentsUseCase,
+    private readonly replenishEvaluatorUseCase: ReplenishEvaluatorUseCase,
+    private readonly getEvaluatorReplenishmentUseCase: GetEvaluatorReplenishmentUseCase,
   ) {}
 
   @Get('consolidate/:protocolId')
@@ -397,6 +402,59 @@ export class EvaluationsController {
     @Param('protocolId', ParseIntPipe) protocolId: number,
   ) {
     return this.submitEvaluationUseCase.finalizeIfComplete(protocolId);
+  }
+
+  @Post('protocols/:protocolId/replenishment')
+  @Roles('PRESIDENTE')
+  @Permissions(Permission.EVALUATORS_ASSIGN)
+  @Audit('EVALUATOR_REPLENISHMENT')
+  @ApiOperation({
+    summary:
+      'La Presidente repone una persona { evaluatorId, profile } o declara completo el grupo { declareComplete: true, reason } en una versión posterior a la primera sin activar (spec-003 RF-14.15)',
+  })
+  async replenishEvaluator(
+    @Param('protocolId', ParseIntPipe) protocolId: number,
+    @Body() dto: ReplenishEvaluatorDto,
+    @Request()
+    req: Request & {
+      user?: JwtPayload;
+      ip?: string;
+      auditDetails?: Record<string, unknown>;
+    },
+  ) {
+    const result = await this.replenishEvaluatorUseCase.execute({
+      protocolId,
+      versionId: dto.versionId,
+      evaluatorId: dto.evaluatorId,
+      profile: dto.profile,
+      declareComplete: dto.declareComplete,
+      reason: dto.reason,
+      userId: this.requireUserId(req),
+      ipAddress: req.ip,
+    });
+    // El interceptor de auditoría guarda estos datos en lugar del cuerpo.
+    req.auditDetails = {
+      protocolId,
+      versionId: result.versionId,
+      evaluatorId: dto.evaluatorId,
+      profile: dto.profile,
+      reason: dto.reason,
+      activeCount: result.activeCount,
+    };
+    return result;
+  }
+
+  @Get('protocols/:protocolId/replenishment')
+  @Roles('SECRETARIA', 'PRESIDENTE')
+  @Permissions(Permission.EVALUATORS_ASSIGN)
+  @ApiOperation({
+    summary:
+      'Estado derivado de la reposición de la versión vigente: etapa, composición, meta, conteos, omitidos, candidatos y asignaciones (spec-003 RF-14.15)',
+  })
+  async getEvaluatorReplenishment(
+    @Param('protocolId', ParseIntPipe) protocolId: number,
+  ) {
+    return this.getEvaluatorReplenishmentUseCase.execute(protocolId);
   }
 
   /** Id numérico del usuario autenticado; si no es válido, 401. */

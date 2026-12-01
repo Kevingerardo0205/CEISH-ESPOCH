@@ -106,13 +106,13 @@ export function buildEvaluatorAssignedBridge(
       ],
     },
     {
-      provide: IInheritedEvaluatorsActivationPort,
+      provide: ActivateInheritedEvaluatorsUseCase,
       useFactory: (
         repo: IEvaluationRepository,
         inheritance: InheritEvaluatorsUseCase,
         mailer: MailerNotificationAdapter,
         systemParams: SystemParamsService,
-      ): IInheritedEvaluatorsActivationPort =>
+      ): ActivateInheritedEvaluatorsUseCase =>
         new ActivateInheritedEvaluatorsUseCase(
           repo,
           inheritance,
@@ -126,11 +126,17 @@ export function buildEvaluatorAssignedBridge(
         SystemParamsService,
       ],
     },
+    // Recepción usa el puerto; la reposición (TSK-015-N28-6c-2), el caso de uso.
+    {
+      provide: IInheritedEvaluatorsActivationPort,
+      useExisting: ActivateInheritedEvaluatorsUseCase,
+    },
   ],
   exports: [
     IEvaluationRepository,
     MailerNotificationAdapter,
     InheritEvaluatorsUseCase,
+    ActivateInheritedEvaluatorsUseCase,
     IInheritedEvaluatorsActivationPort,
   ],
 })
