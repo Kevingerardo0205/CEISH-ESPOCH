@@ -4,6 +4,7 @@ import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
 import { IEvaluationRepository } from '../../domain/ports/evaluation.repository.port';
 import type { EvaluatorCandidateRow } from '../../domain/ports/evaluation.repository.port';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
+import { EvaluatorInheritanceOrmEntity } from '../../infrastructure/database/entities/evaluator-inheritance.orm-entity';
 import { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
 
@@ -52,6 +53,7 @@ function escapeHtml(text: string): string {
 /**
  * TSK-015-N28-6a (spec-003 RF-14.5 v1.7.7): copia a la versión nueva las asignaciones de la versión
  * anterior, en estado 5 («heredada, pendiente de activación»), sin plazo ni aviso al evaluador.
+ * TSK-015-N28-6c-1 (RF-14.15): registra cada evaluador de origen y, si se omite, el motivo.
  */
 export class InheritEvaluatorsUseCase {
   private readonly logger = new Logger(InheritEvaluatorsUseCase.name);
@@ -94,10 +96,21 @@ export class InheritEvaluatorsUseCase {
 
     const rows: EvaluationAssignmentOrmEntity[] = [];
     const omitted: OmittedEvaluator[] = [];
+    const history: EvaluatorInheritanceOrmEntity[] = [];
     for (const source of unique) {
       const reason = this.omissionReason(
         candidateById.get(source.evaluatorId),
         source.profileId,
+      );
+      history.push(
+        manager.create(EvaluatorInheritanceOrmEntity, {
+          versionId: params.newVersionId,
+          evaluatorId: source.evaluatorId,
+          sourceAssignmentId: source.id,
+          profileId: source.profileId ?? null,
+          omissionReason: reason,
+          omissionStage: reason ? 'COPIA' : null,
+        }),
       );
       if (reason) {
         omitted.push({ evaluatorId: source.evaluatorId, reason });
@@ -117,6 +130,9 @@ export class InheritEvaluatorsUseCase {
         }),
       );
     }
+
+    // También cuando no se copia a nadie: los omitidos solo quedan aquí.
+    await manager.save(EvaluatorInheritanceOrmEntity, history);
 
     const inherited =
       rows.length > 0

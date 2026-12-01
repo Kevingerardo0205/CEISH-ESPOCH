@@ -12,6 +12,7 @@ import { toEvaluatorProfile } from '../../../../shared/enums/evaluator-enums';
 import { toCalendarDateString } from '../../../../shared/services/deadline-calculator.service';
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
 import { computeReviewDeadline } from '../../domain/services/review-deadline';
+import type { EvaluatorOmissionStage } from '../../infrastructure/database/entities/evaluator-inheritance.orm-entity';
 import type {
   EvaluatorCandidateRow,
   IEvaluationRepository,
@@ -56,7 +57,8 @@ const NOTHING_TO_SEND: PendingActivationNotice = {
 /**
  * TSK-015-N28-6b (spec-003 RF-14.12 v1.7.7): activa los evaluadores heredados (estado 5) de una
  * versión cuya recepción queda completa. Los elegibles pasan a 6 con fecha de asignación y plazo;
- * los demás, a 8. No cambia el estado del protocolo.
+ * los demás, a 8, y su motivo queda en el registro de la herencia (TSK-015-N28-6c-1). No cambia el
+ * estado del protocolo.
  */
 export class ActivateInheritedEvaluatorsUseCase implements IInheritedEvaluatorsActivationPort {
   private readonly logger = new Logger(ActivateInheritedEvaluatorsUseCase.name);
@@ -115,6 +117,22 @@ export class ActivateInheritedEvaluatorsUseCase implements IInheritedEvaluatorsA
         `UPDATE evaluacion.asignaciones_evaluacion SET estado_id = $2
           WHERE id = ANY($1::int[])`,
         [archivedIds, AssignmentStatus.ARCHIVED],
+      );
+      // TSK-015-N28-6c-1: solo UPDATE; una versión sin historial sigue sin él y no se pisa
+      // un motivo ya registrado.
+      const stage: EvaluatorOmissionStage = 'ACTIVACION';
+      await manager.query(
+        `UPDATE evaluacion.herencia_evaluadores AS h
+            SET motivo_omision = o.motivo, momento = $4
+           FROM unnest($2::int[], $3::text[]) AS o(evaluador_id, motivo)
+          WHERE h.version_id = $1 AND h.evaluador_id = o.evaluador_id
+            AND h.motivo_omision IS NULL`,
+        [
+          versionId,
+          omitted.map((o) => o.evaluatorId),
+          omitted.map((o) => o.reason),
+          stage,
+        ],
       );
     }
 
