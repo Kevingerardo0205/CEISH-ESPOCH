@@ -19,6 +19,18 @@ export interface ReviewDeadlinePendingVersion {
   reviewDeadline: Date | null;
 }
 
+/**
+ * Grupo de evaluadores vigente de una versión mayor que 1 del orden del día (TSK-015-N28-6c-3,
+ * spec-003 RF-14.15): `profileNames` trae una entrada por asignación en estado 6 o 7, con `null`
+ * cuando la fila no tiene perfil.
+ */
+export interface VersionEvaluatorGroup {
+  protocolVersionId: number;
+  protocolCode: string;
+  versionNumber: number;
+  profileNames: Array<string | null>;
+}
+
 /** Datos crudos por versión para calcular el plazo normativo de respuesta (TSK-009-N06). */
 export interface NormativeDeadlineInput {
   protocolVersionId: number;
@@ -93,6 +105,15 @@ export interface IMeetingRepositoryPort {
   findVersionsWithReviewDeadlinePending(
     protocolVersionIds: number[],
   ): Promise<ReviewDeadlinePendingVersion[]>;
+
+  /**
+   * De las versiones dadas, devuelve las mayores que 1 con sus asignaciones en estado 6 y 7
+   * (TSK-015-N28-6c-3): la v1 no se devuelve. Una versión sin esas asignaciones se devuelve con
+   * `profileNames` vacío. Las versiones inexistentes no se devuelven.
+   */
+  findEvaluatorGroupsForVersions(
+    protocolVersionIds: number[],
+  ): Promise<VersionEvaluatorGroup[]>;
 
   /** Devuelve datos crudos para calcular plazos normativos en application (TSK-009-N06). */
   findNormativeDeadlineInputs(
