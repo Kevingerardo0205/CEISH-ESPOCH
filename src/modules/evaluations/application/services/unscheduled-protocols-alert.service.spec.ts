@@ -9,6 +9,10 @@ import { IEmailServicePort } from '../../../notifications/domain/ports/email.ser
 import { IUserRepository } from '../../../auth/domain/ports/user.repository.port';
 import { SystemParamsService } from '../../../sistema/application/services/system-params.service';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
+import {
+  GetEvaluatorReplenishmentUseCase,
+  type WaitingVersionSummary,
+} from '../use-cases/get-evaluator-replenishment.use-case';
 
 const makeDate = (isoStr: string): Date => new Date(isoStr);
 
@@ -89,10 +93,14 @@ describe('UnscheduledProtocolsAlertService', () => {
   let emailService: jest.Mocked<IEmailServicePort>;
   let userRepo: jest.Mocked<IUserRepository>;
   let systemParams: jest.Mocked<SystemParamsService>;
+  let replenishment: { listWaiting: jest.Mock };
 
   beforeEach(async () => {
+    replenishment = { listWaiting: jest.fn().mockResolvedValue([]) };
     meetingRepo = {
-      findAssignedVersionsWithoutScheduledMeeting: jest.fn(),
+      findAssignedVersionsWithoutScheduledMeeting: jest
+        .fn()
+        .mockResolvedValue([]),
     } as unknown as jest.Mocked<IMeetingRepositoryPort>;
 
     emailService = {
@@ -118,6 +126,7 @@ describe('UnscheduledProtocolsAlertService', () => {
         { provide: IEmailServicePort, useValue: emailService },
         { provide: IUserRepository, useValue: userRepo },
         { provide: SystemParamsService, useValue: systemParams },
+        { provide: GetEvaluatorReplenishmentUseCase, useValue: replenishment },
       ],
     }).compile();
 
@@ -388,6 +397,97 @@ describe('UnscheduledProtocolsAlertService', () => {
       expect(systemParams.get).toHaveBeenCalledWith(
         'dias_alerta_normativo_sin_convocatoria',
       );
+    });
+
+    describe('versiones en espera (TSK-015-N28-6c-3, H8)', () => {
+      const enEspera = (
+        over: Partial<WaitingVersionSummary>,
+      ): WaitingVersionSummary => ({
+        protocolId: 900,
+        protocolCode: 'CEISH-900-2026',
+        versionId: 900,
+        versionNumber: 2,
+        stage: 'Falta completar evaluadores',
+        missingComposition: null,
+        activeCount: 1,
+        goal: 4,
+        required: 4,
+        ...over,
+      });
+      const enviados = (): Array<{ code: string; reason: string }> =>
+        emailService.sendUnscheduledProtocolsAlert.mock.calls[0][2];
+
+      it('una v2 en espera SIN filas en 5 alerta aunque el repositorio no la devuelva', async () => {
+        meetingRepo.findAssignedVersionsWithoutScheduledMeeting.mockResolvedValue(
+          [],
+        );
+        replenishment.listWaiting.mockResolvedValue([
+          enEspera({ activeCount: 0 }),
+        ]);
+        await service.checkAndNotify(TODAY);
+        expect(enviados()).toEqual([
+          {
+            code: 'CEISH-900-2026',
+            reason: 'falta completar evaluadores (0 de 4)',
+          },
+        ]);
+      });
+
+      it('el motivo incluye lo que falta de la composición', async () => {
+        replenishment.listWaiting.mockResolvedValue([
+          enEspera({
+            activeCount: 2,
+            required: 2,
+            missingComposition: 'SOCIEDAD_CIVIL',
+          }),
+        ]);
+        await service.checkAndNotify(TODAY);
+        expect(enviados()[0].reason).toBe(
+          'falta completar evaluadores (2 de 2) · falta Sociedad civil',
+        );
+      });
+
+      it('una v2 en espera con filas en 5 (ya devuelta por el repositorio) se alerta una vez, por el grupo', async () => {
+        meetingRepo.findAssignedVersionsWithoutScheduledMeeting.mockResolvedValue(
+          [{ ...SNAP_NONE, versionId: 900, protocolCode: 'CEISH-900-2026' }],
+        );
+        replenishment.listWaiting.mockResolvedValue([enEspera({})]);
+        await service.checkAndNotify(TODAY);
+        expect(enviados()).toHaveLength(1);
+        expect(enviados()[0].reason).toBe(
+          'falta completar evaluadores (1 de 4)',
+        );
+      });
+
+      it('una v2 en espera con la recepción fuera de 10 (stage nulo) no alerta', async () => {
+        replenishment.listWaiting.mockResolvedValue([
+          enEspera({ stage: null }),
+        ]);
+        await service.checkAndNotify(TODAY);
+        expect(
+          emailService.sendUnscheduledProtocolsAlert,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('si la lista de versiones en espera falla, la alerta sigue con las demás', async () => {
+        meetingRepo.findAssignedVersionsWithoutScheduledMeeting.mockResolvedValue(
+          [SNAP_COND1],
+        );
+        replenishment.listWaiting.mockRejectedValue(new Error('base caída'));
+        await service.checkAndNotify(TODAY);
+        expect(enviados().map((v) => v.code)).toEqual(['CEISH-001-2026']);
+      });
+
+      it('una versión que ya no está en espera (activada) no se agrega', async () => {
+        replenishment.listWaiting.mockResolvedValue([]);
+        meetingRepo.findAssignedVersionsWithoutScheduledMeeting.mockResolvedValue(
+          [SNAP_NONE],
+        );
+        await service.checkAndNotify(TODAY);
+        expect(
+          emailService.sendUnscheduledProtocolsAlert,
+        ).not.toHaveBeenCalled();
+      });
     });
 
     it('pide destinatarios con roles SECRETARIA y PRESIDENTE', async () => {

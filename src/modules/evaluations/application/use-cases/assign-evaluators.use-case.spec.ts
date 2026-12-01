@@ -251,6 +251,11 @@ describe('AssignEvaluatorsUseCase — asignación por la PRESIDENTE (TSK-002-N52
       'La versión activa del protocolo ya tiene evaluadores asignados.',
     ],
     [
+      'REPLENISHMENT_REQUIRED',
+      ConflictException,
+      'El protocolo está en una versión posterior a la primera; los evaluadores no se asignan por esta ruta. Use la reposición de evaluadores (POST /evaluations/protocols/:protocolId/replenishment).',
+    ],
+    [
       'NO_ACTIVE_VERSION',
       ConflictException,
       'El protocolo no tiene una versión activa para asignar.',

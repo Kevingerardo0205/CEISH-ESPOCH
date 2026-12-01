@@ -448,3 +448,132 @@ describe('GetEvaluatorReplenishmentUseCase — datos', () => {
     expect(candidates[0].exclusionReason).toBe('EQUIPO_INVESTIGADOR');
   });
 });
+
+describe('GetEvaluatorReplenishmentUseCase — forma de la respuesta (derive + candidates)', () => {
+  it('execute conserva todas las claves y los candidatos van al final', async () => {
+    const t = crear({ filas: [{ evaluador: 101, perfil: 'JUR' }] });
+
+    const estado = await t.consultar();
+
+    expect(Object.keys(estado)).toEqual([
+      'protocolId',
+      'versionId',
+      'versionNumber',
+      'stage',
+      'missingComposition',
+      'activated',
+      'scheduled',
+      'goal',
+      'required',
+      'floor',
+      'cap',
+      'countByStatus',
+      'omitted',
+      'assignments',
+      'candidates',
+    ]);
+  });
+
+  it('execute sigue calculando candidatos (carga de evaluadores)', async () => {
+    const t = crear({ personas: [candidato(309)] });
+
+    await t.consultar();
+
+    expect(t.repo.findEvaluatorsWithWorkload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('GetEvaluatorReplenishmentUseCase.listWaiting (TSK-015-N28-6c-3)', () => {
+  it('devuelve las columnas de la lista con los valores del GET de estado', async () => {
+    const t = crear({
+      filas: [{ evaluador: 101, perfil: 'JUR' }],
+      meta: 4,
+    });
+
+    await expect(t.listarEnEspera()).resolves.toEqual([
+      {
+        protocolId: PROTOCOLO,
+        protocolCode: 'CEISH-ZZ-1',
+        versionId: VERSION,
+        versionNumber: 2,
+        stage: ETAPA,
+        missingComposition: 'SOCIEDAD_CIVIL',
+        activeCount: 1,
+        goal: 4,
+        required: 4,
+      },
+    ]);
+  });
+
+  it('una v2 sin filas aparece con activeCount 0', async () => {
+    const t = crear({ filas: [] });
+
+    const [fila] = await t.listarEnEspera();
+
+    expect(fila).toMatchObject({ activeCount: 0, stage: ETAPA });
+  });
+
+  it('con la recepción fuera de 10 aparece con stage nulo', async () => {
+    const t = crear({
+      filas: [{ evaluador: 101, perfil: 'JUR' }],
+      contexto: { receptionStatusId: 9 },
+    });
+
+    const [fila] = await t.listarEnEspera();
+
+    expect(fila).toMatchObject({
+      stage: null,
+      missingComposition: 'SOCIEDAD_CIVIL',
+    });
+  });
+
+  it('solo cuenta las filas elegibles en 5 en activeCount', async () => {
+    const t = crear({
+      filas: [
+        { evaluador: 101, perfil: 'JUR' },
+        { evaluador: 102, perfil: 'SC', elegible: false },
+      ],
+    });
+
+    const [fila] = await t.listarEnEspera();
+
+    expect(fila.activeCount).toBe(1);
+  });
+
+  it('una versión activada (fila en 6) no se lista aunque el repositorio la devuelva', async () => {
+    const t = crear({ filas: [{ evaluador: 101, perfil: 'JUR', estado: 6 }] });
+
+    await expect(t.listarEnEspera()).resolves.toEqual([]);
+  });
+
+  it('una versión agendada no se lista', async () => {
+    const t = crear({
+      filas: [{ evaluador: 101, perfil: 'JUR' }],
+      agendada: true,
+    });
+
+    await expect(t.listarEnEspera()).resolves.toEqual([]);
+  });
+
+  it('la v1 no se lista', async () => {
+    const t = crear({ contexto: { versionNumber: 1 } });
+
+    await expect(t.listarEnEspera()).resolves.toEqual([]);
+  });
+
+  it('no calcula candidatos ni consulta conflictos', async () => {
+    const t = crear({ personas: [candidato(309)] });
+
+    await t.listarEnEspera();
+
+    expect(t.repo.findEvaluatorsWithWorkload).not.toHaveBeenCalled();
+    expect(t.repo.hasAssignmentInProtocol).not.toHaveBeenCalled();
+  });
+
+  it('sin versiones en espera devuelve una lista vacía y no deriva nada', async () => {
+    const t = crear({ esperando: [] });
+
+    await expect(t.listarEnEspera()).resolves.toEqual([]);
+    expect(t.repo.findReplenishmentContext).not.toHaveBeenCalled();
+  });
+});

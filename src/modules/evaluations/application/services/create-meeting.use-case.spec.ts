@@ -604,6 +604,205 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
     });
   });
 
+  describe('TSK-015-N28-6c-3: piso de 2 y composición en versiones mayores que 1 (spec-003 RF-14.15)', () => {
+    const params = {
+      sessionType: SessionType.ORDINARIA,
+      meetingDate: new Date('2026-12-03T14:00:00.000Z'),
+      protocolVersionIds: [201, 202],
+    };
+    const grupo = (
+      protocolVersionId: number,
+      profileNames: Array<string | null>,
+      versionNumber = 2,
+    ) => ({
+      protocolVersionId,
+      protocolCode: `CEISH-${protocolVersionId}`,
+      versionNumber,
+      profileNames,
+    });
+    const piso = (code: string, k: number): string =>
+      `El protocolo ${code} (versión 2) tiene ${k} evaluador(es) con asignación vigente; se requieren al menos 2 para agendarlo.`;
+    const composicion = (code: string, falta: string): string =>
+      `El protocolo ${code} (versión 2) no cumple la composición de evaluadores: ${falta}.`;
+    const guarda = (): void => {
+      repositoryMock.saveMeetingWithAtomicNumber.mockResolvedValue({
+        id: 'meet-6c3',
+        numeroConvocatoria: '091-2026',
+        anioLectivo: 2026,
+        tipoSession: SessionType.ORDINARIA,
+        fechaReunion: params.meetingDate,
+        fechaEntregaEvaluacion: new Date('2026-12-07T17:00:00.000Z'),
+        estado: ConvocatoriaStatus.PROGRAMADA,
+      });
+    };
+    const rechazo = async (): Promise<ConflictException> => {
+      const error = await useCase.execute(params).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(repositoryMock.saveMeetingWithAtomicNumber).not.toHaveBeenCalled();
+      return error as ConflictException;
+    };
+
+    it('6c3-U-01: pide los grupos de todas las versiones del orden del día', async () => {
+      guarda();
+
+      await useCase.execute(params);
+
+      expect(
+        repositoryMock.findEvaluatorGroupsForVersions,
+      ).toHaveBeenCalledWith([201, 202]);
+    });
+
+    it('6c3-U-02: 0 asignaciones en 6/7 → 409 con el piso y la composición, sin guardar', async () => {
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, []),
+      ]);
+
+      const error = await rechazo();
+
+      expect(error.message).toBe(
+        `GRUPO_EVALUADORES_INCOMPLETO: ${piso('CEISH-201', 0)} ${composicion('CEISH-201', 'falta Sociedad civil')}`,
+      );
+    });
+
+    it('6c3-U-03: 1 asignación de Sociedad civil → 409 por el piso y porque falta quien no lo sea', async () => {
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, ['Sociedad civil']),
+      ]);
+
+      const error = await rechazo();
+
+      expect(error.message).toBe(
+        `GRUPO_EVALUADORES_INCOMPLETO: ${piso('CEISH-201', 1)} ${composicion('CEISH-201', 'falta una persona que no sea de Sociedad civil')}`,
+      );
+    });
+
+    it('6c3-U-04: 1 asignación que no es de Sociedad civil → 409 por el piso y por Sociedad civil', async () => {
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, ['Jurídico']),
+      ]);
+
+      const error = await rechazo();
+
+      expect(error.message).toBe(
+        `GRUPO_EVALUADORES_INCOMPLETO: ${piso('CEISH-201', 1)} ${composicion('CEISH-201', 'falta Sociedad civil')}`,
+      );
+    });
+
+    it('6c3-U-05: 2 asignaciones válidas (Sociedad civil y otra) → agenda', async () => {
+      guarda();
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, ['Jurídico', 'Sociedad civil']),
+      ]);
+
+      const result = await useCase.execute(params);
+
+      expect(result.meetingNumber).toBe('091-2026');
+      expect(repositoryMock.saveMeetingWithAtomicNumber).toHaveBeenCalled();
+    });
+
+    it('6c3-U-06: 2 asignaciones sin Sociedad civil → 409 solo por la composición', async () => {
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, ['Jurídico', 'Metodológico']),
+      ]);
+
+      const error = await rechazo();
+
+      expect(error.message).toBe(
+        `GRUPO_EVALUADORES_INCOMPLETO: ${composicion('CEISH-201', 'falta Sociedad civil')}`,
+      );
+    });
+
+    it('6c3-U-07: una fila sin perfil cuenta como persona y no como Sociedad civil', async () => {
+      guarda();
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, [null, 'Sociedad civil']),
+      ]);
+
+      await expect(useCase.execute(params)).resolves.toBeDefined();
+
+      repositoryMock.saveMeetingWithAtomicNumber.mockClear();
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, [null, null]),
+      ]);
+
+      const error = await rechazo();
+
+      expect(error.message).toBe(
+        `GRUPO_EVALUADORES_INCOMPLETO: ${composicion('CEISH-201', 'falta Sociedad civil')}`,
+      );
+    });
+
+    it('6c3-U-08: una fila sin perfil y una de Sociedad civil: el piso se cumple (2 personas)', async () => {
+      guarda();
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, ['Sociedad civil', null]),
+      ]);
+
+      await expect(useCase.execute(params)).resolves.toBeDefined();
+    });
+
+    it('6c3-U-09: sin versiones mayores que 1 (el repositorio no devuelve la v1) → agenda', async () => {
+      guarda();
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([]);
+
+      await expect(useCase.execute(params)).resolves.toBeDefined();
+    });
+
+    it('6c3-U-10: el plazo va primero; con un 409 de plazo no se consultan los grupos', async () => {
+      repositoryMock.findVersionsWithReviewDeadlinePending.mockResolvedValueOnce(
+        [
+          {
+            protocolVersionId: 201,
+            protocolCode: 'CEISH-201',
+            hasActiveAssignments: true,
+            reviewDeadline: null,
+          },
+        ],
+      );
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValue([
+        grupo(201, []),
+      ]);
+
+      const error = await rechazo();
+
+      expect(error.message).toBe(
+        'PLAZO_EVALUACION_NO_VENCIDO: El protocolo CEISH-201 no tiene fecha límite del plazo de evaluación; no se puede agendar.',
+      );
+      expect(
+        repositoryMock.findEvaluatorGroupsForVersions,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('6c3-U-11: una línea por versión; la que cumple no aparece', async () => {
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, ['Jurídico']),
+        grupo(202, ['Jurídico', 'Sociedad civil']),
+        grupo(203, ['Sociedad civil', 'Sociedad civil']),
+      ]);
+
+      const error = await rechazo();
+
+      expect(error.message.split('\n')).toEqual([
+        `GRUPO_EVALUADORES_INCOMPLETO: ${piso('CEISH-201', 1)} ${composicion('CEISH-201', 'falta Sociedad civil')}`,
+        composicion(
+          'CEISH-203',
+          'falta una persona que no sea de Sociedad civil',
+        ),
+      ]);
+    });
+
+    it('6c3-U-12: el texto no promete reposición', async () => {
+      repositoryMock.findEvaluatorGroupsForVersions.mockResolvedValueOnce([
+        grupo(201, []),
+      ]);
+
+      const error = await rechazo();
+
+      expect(error.message).not.toMatch(/repon|repos/i);
+      expect(error.message).not.toContain('La asignación debe incluir');
+    });
+  });
+
   describe('TSK-009-N08: notificación por correo con PDF (fire-and-forget)', () => {
     const buildSavedEntity = (id = 'meet-n08'): MeetingEntity => ({
       id,
