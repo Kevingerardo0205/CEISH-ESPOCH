@@ -1109,18 +1109,35 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
         missingComposition: null,
       });
     }, 60_000);
+  });
 
+  // Fuera del bloque anterior, que deja inactivo a S1: debe estar activo cuando la v2 copia a los
+  // evaluadores, para que su fila exista en 5 y deje de ser elegible después.
+  describe('archivado desde la reposición', () => {
     it('con la recepción puesta en 10 sin activar, la reposición es la que archiva y activa', async () => {
       const nombre = 'archiva';
       const otro = await enVersion2(nombre, ['J1', 'J2', 'S1'], COMPLETO);
+      expect(await estados(otro.v2Id)).toEqual([
+        ['J1', 5],
+        ['J2', 5],
+        ['S1', 5],
+      ]);
 
       await conInactivos(['S1'], async () => {
-        // La fila en 5 del no elegible no cubre su tipo, aunque siga contada por estado.
-        expect(await estado(otro.protocoloId)).toMatchObject({
+        // La fila en 5 del no elegible sigue en el conteo y en la lista, pero no cubre su tipo.
+        const antes = await estado(otro.protocoloId);
+        expect(antes).toMatchObject({
           stage: ETAPA,
           missingComposition: 'SOCIEDAD_CIVIL',
-          countByStatus: expect.objectContaining({ '5': 3 }) as unknown,
+          countByStatus: { '5': 3, '6': 0, '7': 0, '8': 0, '26': 0, '27': 0 },
         });
+        expect(antes.assignments).toHaveLength(3);
+        expect(antes.assignments).toContainEqual(
+          expect.objectContaining({
+            evaluatorId: evaluadores.S1.id,
+            statusId: 5,
+          }),
+        );
         sendHtml.mockClear();
 
         const res = await reponer(otro.protocoloId, 'S2');
