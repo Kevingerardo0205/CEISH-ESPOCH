@@ -1,6 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { EntityManager, FindManyOptions, In } from 'typeorm';
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
+import { incompleteGroupPhrase } from '../../domain/services/replenishment-rules';
+import type { EvaluatorGroup } from '../../domain/services/replenishment-rules';
 import { IEvaluationRepository } from '../../domain/ports/evaluation.repository.port';
 import type { EvaluatorCandidateRow } from '../../domain/ports/evaluation.repository.port';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
@@ -13,7 +15,7 @@ export type IInheritEvaluatorsRepository = Pick<
   'findEvaluatorCandidates'
 >;
 
-/** Lectura de usuarios para el aviso a la Secretaría. */
+/** Lectura de usuarios para los avisos a la Secretaría y a la Presidencia. */
 export interface ISecretaryNoticeUsers {
   find(options: FindManyOptions<UserOrmEntity>): Promise<UserOrmEntity[]>;
 }
@@ -157,11 +159,9 @@ export class InheritEvaluatorsUseCase {
         .join(', ')}`,
     );
     try {
-      const secretaries = await this.users.find({
-        where: { isActive: true, roles: { code: RoleCode.SECRETARIA } },
-        relations: ['roles'],
-        select: { id: true, institutionalEmail: true },
-      });
+      const secretaries = await this.users.find(
+        this.activeUsersWithRole(RoleCode.SECRETARIA),
+      );
       if (secretaries.length === 0) {
         this.logger.warn(
           '[N28-6] Sin usuarios con rol SECRETARIA para avisar de los evaluadores omitidos.',
@@ -185,7 +185,7 @@ export class InheritEvaluatorsUseCase {
       const html =
         `<p>En la herencia de evaluadores de la nueva versión del protocolo <b>${escapeHtml(code)}</b> no se asignó a:</p>` +
         `<ul>${items}</ul>` +
-        '<p>Consulte a la Presidencia el reemplazo: la Presidencia designa y la Secretaría registra.</p>';
+        '<p>Consulte a la Presidencia el reemplazo: la Presidencia lo designa y lo registra.</p>';
       for (const secretary of secretaries) {
         await this.mailer
           .sendHtml(secretary.institutionalEmail, subject, html)
@@ -200,6 +200,56 @@ export class InheritEvaluatorsUseCase {
         `[N28-6] Error al preparar el aviso de evaluadores omitidos: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+  }
+
+  /**
+   * TSK-015-N28-6c-2 (RF-14.12): aviso «falta completar evaluadores», solo a la Presidencia. Se
+   * llama después del commit: es best-effort y nunca lanza.
+   */
+  public async notifyIncompleteGroup(
+    protocol: { protocolId: number; protocolCode?: string | null },
+    group: EvaluatorGroup,
+  ): Promise<void> {
+    const code = protocol.protocolCode || 'S/C';
+    const phrase = incompleteGroupPhrase(group);
+    this.logger.warn(
+      `[N28-6c] Protocolo ${protocol.protocolId} (${code}): ${phrase}`,
+    );
+    try {
+      const presidents = await this.users.find(
+        this.activeUsersWithRole(RoleCode.PRESIDENTE),
+      );
+      if (presidents.length === 0) {
+        this.logger.warn(
+          '[N28-6c] Sin usuarios con rol PRESIDENTE para avisar del grupo incompleto.',
+        );
+        return;
+      }
+      const subject = `CEISH: falta completar evaluadores del protocolo ${code}`;
+      const html = `<p>La nueva versión del protocolo <b>${escapeHtml(code)}</b> no se activó: ${phrase}.</p>`;
+      for (const president of presidents) {
+        await this.mailer
+          .sendHtml(president.institutionalEmail, subject, html)
+          .catch((err: unknown) =>
+            this.logger.warn(
+              `[N28-6c] Error al avisar a la Presidencia (usuario ${president.id}): ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `[N28-6c] Error al preparar el aviso de grupo incompleto: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /** Destinatarios de un aviso: usuarios activos con el rol, solo id y correo. */
+  private activeUsersWithRole(role: RoleCode): FindManyOptions<UserOrmEntity> {
+    return {
+      where: { isActive: true, roles: { code: role } },
+      relations: ['roles'],
+      select: { id: true, institutionalEmail: true },
+    };
   }
 
   /**

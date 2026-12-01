@@ -31,6 +31,10 @@ import { SubmitEvaluationUseCase } from './application/use-cases/submit-evaluati
 import { GetReassignmentHistoryUseCase } from './application/use-cases/get-reassignment-history.use-case';
 import { GetActiveAssignmentsUseCase } from './application/use-cases/get-active-assignments.use-case';
 import { MailerNotificationAdapter } from './infrastructure/adapters/mailer-notification.adapter';
+import { ReplenishEvaluatorUseCase } from './application/use-cases/replenish-evaluator.use-case';
+import { GetEvaluatorReplenishmentUseCase } from './application/use-cases/get-evaluator-replenishment.use-case';
+import { ActivateInheritedEvaluatorsUseCase } from './application/use-cases/activate-inherited-evaluators.use-case';
+import { InheritEvaluatorsUseCase } from './application/use-cases/inherit-evaluators.use-case';
 
 import { EvaluationsController } from './infrastructure/controllers/evaluations.controller';
 import { CallsController } from './infrastructure/controllers/calls.controller';
@@ -205,6 +209,36 @@ import {
       useFactory: (repo: IEvaluationRepository): GetActiveAssignmentsUseCase =>
         new GetActiveAssignmentsUseCase(repo),
       inject: [IEvaluationRepository],
+    },
+    {
+      provide: ReplenishEvaluatorUseCase,
+      useFactory: (
+        repo: IEvaluationRepository,
+        activation: ActivateInheritedEvaluatorsUseCase,
+        conflicts: ConflictOfInterestService,
+        inheritance: InheritEvaluatorsUseCase,
+      ): ReplenishEvaluatorUseCase =>
+        new ReplenishEvaluatorUseCase(repo, activation, conflicts, inheritance),
+      inject: [
+        IEvaluationRepository,
+        ActivateInheritedEvaluatorsUseCase,
+        ConflictOfInterestService,
+        InheritEvaluatorsUseCase,
+      ],
+    },
+    {
+      provide: GetEvaluatorReplenishmentUseCase,
+      useFactory: (
+        repo: IEvaluationRepository,
+        inheritance: InheritEvaluatorsUseCase,
+        conflicts: ConflictOfInterestService,
+      ): GetEvaluatorReplenishmentUseCase =>
+        new GetEvaluatorReplenishmentUseCase(repo, inheritance, conflicts),
+      inject: [
+        IEvaluationRepository,
+        InheritEvaluatorsUseCase,
+        ConflictOfInterestService,
+      ],
     },
   ],
   exports: [

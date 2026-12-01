@@ -16,6 +16,7 @@ import { RequirementsService } from '../../../protocols/application/services/req
 import { ReceptionMapper } from '../mappers/reception.mapper';
 import { DocumentValidationMapper } from '../mappers/document-validation.mapper';
 import { ReceptionStatus } from '../../../protocols/domain/enums/reception-status.enum';
+import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
 import { StudyTypeCode } from '../../../protocols/domain/enums/study-type.enum';
 import { RequirementStatus } from '../../../protocols/domain/enums/requirement-status.enum';
 import {
@@ -101,6 +102,8 @@ export class ReceptionService {
    * transacción que va antes del guardado del protocolo; si falla, la recepción no queda en 10.
    * Los avisos van después del commit. En la v1 se conserva el orden anterior: protocolo y luego
    * recepción. `guardarProtocolo` llega solo cuando hay un código CEISH nuevo que guardar.
+   * TSK-015-N28-6c-2: antes de guardar se lee, con bloqueo, el estado que tenía la recepción; con
+   * el grupo de evaluadores incompleto la recepción queda en 10 sin activar.
    */
   private async guardarRecepcionCompleta(
     reception: ReceptionOrmEntity,
@@ -112,14 +115,26 @@ export class ReceptionService {
       return this.receptionRepository.save(reception);
     }
     const { saved, notice } = await this.dataSource.transaction(
-      async (manager) => ({
-        saved: await manager.save(ReceptionOrmEntity, reception),
-        notice: await this.inheritedEvaluators.activate(manager, {
-          protocolId: protocol.id,
-          versionId: reception.versionId,
-          protocolCode: protocol.ceishCode,
-        }),
-      }),
+      async (manager) => {
+        // Sin filtrar por estado: el mismo bloqueo serializa con la reposición de evaluadores.
+        const [previous] = await manager.query<
+          Array<{ estado_id: number | null }>
+        >(
+          `SELECT estado_id FROM recepcion.recepciones WHERE id = $1 FOR UPDATE`,
+          [reception.id],
+        );
+        const becameComplete =
+          Number(previous?.estado_id) !== Number(ProtocolStatus.COMPLETO);
+        return {
+          saved: await manager.save(ReceptionOrmEntity, reception),
+          notice: await this.inheritedEvaluators.activate(manager, {
+            protocolId: protocol.id,
+            versionId: reception.versionId,
+            protocolCode: protocol.ceishCode,
+            becameComplete,
+          }),
+        };
+      },
     );
     await notice.send();
     await guardarProtocolo?.();

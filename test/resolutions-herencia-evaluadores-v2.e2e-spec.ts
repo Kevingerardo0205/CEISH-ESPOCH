@@ -8,6 +8,8 @@
  * Incluye la recepción completa de la v1, que no activa nada.
  * N28-6c-1 (RF-14.15): registro de la herencia en la copia, en la activación y en el rollback.
  * Requiere la migración 2000000000007.
+ * N28-6c-2 (RF-14.12 v1.7.17): con el grupo incompleto la recepción completa no activa y avisa a la
+ * Presidencia; la reposición que completa el grupo activa a todos en la misma transacción.
  * Datos ZZ_TEST_N28_6C_ en ceish_test_db. Residuos = 0. Correo, auditoría y almacenamiento simulados.
  */
 
@@ -57,6 +59,11 @@ import { computeReviewDeadline } from '../src/modules/evaluations/domain/service
 import { RequirementsService } from '../src/modules/protocols/application/services/requirements.service';
 import { StudyTypeCode } from '../src/modules/protocols/domain/enums/study-type.enum';
 import { IInheritedEvaluatorsActivationPort } from '../src/modules/reception/domain/ports/inherited-evaluators-activation.port';
+import { ActivateInheritedEvaluatorsUseCase } from '../src/modules/evaluations/application/use-cases/activate-inherited-evaluators.use-case';
+import {
+  EvaluatorProfile,
+  toEvaluatorProfile,
+} from '../src/shared/enums/evaluator-enums';
 import {
   SP_PLAZO_REVISION_OFICIO,
   SystemParamsService,
@@ -117,6 +124,8 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
   const evaluadores: Record<string, Usuario> = {};
   let perfil1: number;
   let perfil2: number;
+  /** Perfil Sociedad civil del catálogo; `perfil1` y `perfil2` no lo son. */
+  let perfilSc: number;
   let modalidad: number;
   const tokens: Record<string, string> = {};
   const objetos = new Map<string, Buffer>();
@@ -490,10 +499,21 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
     investigador = await usuario('INV', 'INVESTIGADOR');
     presidenta = await usuario('PRE', 'PRESIDENTE');
 
-    const perfiles = await consulta<{ id: number }>(
-      `SELECT id FROM catalogos.perfiles_evaluador WHERE activo = true ORDER BY id LIMIT 2`,
+    const perfiles = await consulta<{ id: number; nombre: string }>(
+      `SELECT id, nombre FROM catalogos.perfiles_evaluador WHERE activo = true ORDER BY id`,
     );
-    [perfil1, perfil2] = perfiles.map((p) => p.id);
+    const esSociedadCivil = (p: { nombre: string }): boolean =>
+      toEvaluatorProfile(p.nombre) === EvaluatorProfile.SOCIEDAD_CIVIL;
+    [perfil1, perfil2] = perfiles
+      .filter((p) => !esSociedadCivil(p))
+      .map((p) => p.id);
+    const sociedad = perfiles.find(esSociedadCivil);
+    if (!perfil2 || !sociedad) {
+      throw new Error(
+        'ABORT: el catálogo necesita Sociedad civil y dos perfiles que no lo sean.',
+      );
+    }
+    perfilSc = sociedad.id;
     // El catálogo de modalidades está vacío en ceish_test_db: se crea una de prueba.
     const [m] = await consulta<{ id: number }>(
       `INSERT INTO catalogos.modalidades_revision (nombre) VALUES ($1) RETURNING id`,
@@ -508,6 +528,7 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
     await evaluador('EVE', [perfil1]);
     await evaluador('EVF', [perfil1]);
     await evaluador('EVG', [perfil1]);
+    await evaluador('EVH', [perfilSc]);
     await ds.query(
       `UPDATE catalogos.usuarios SET activo = false WHERE id = $1`,
       [evaluadores.EVC.id],
@@ -868,12 +889,12 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
     ['finalize', 'EVF', 'usuario inactivo o eliminado', 'USUARIO_INACTIVO'],
     ['verify', 'EVG', 'perfil de evaluación inactivo', 'PERFIL_INACTIVO'],
   ])(
-    'ciclo: carta Anexo 15 → v2.0 → recepción completa por %s → activación (N28-6b)',
+    'ciclo: carta Anexo 15 → v2.0 → recepción completa por %s con el grupo incompleto → reposición → activación (N28-6b y N28-6c-2)',
     (via, omitido, motivo, motivoRegistrado) => {
       const codigo = `${CONVOCATORIA}-${via}`;
       const elegibles = ['EVA', 'EVB', 'EVD'];
-      /** Solo el ciclo de verify tiene la v2.0 en una convocatoria vigente. */
-      const ENTREGA = new Date('2027-01-15T22:00:00.000Z');
+      /** Los tres heredados elegibles y quien se repone: el grupo que se activa. */
+      const grupo = [...elegibles, 'EVH'];
       let protocoloId: number;
       let v2Id: number;
       let plazo: number;
@@ -882,15 +903,26 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
       let filasTrasFallo: Fila[];
       let respuestaFallo: request.Response;
       let correosTrasFallo: number;
+      let respuesta: request.Response;
+      let enEspera: Fila[];
+      let correosEnEspera: Array<[string, string, string]>;
+      let visiblesEnEspera: number[];
+      let filasRepetidas: Fila[];
+      let correosRepetidos: number;
+      let respuestaReposicionFallida: request.Response;
+      let filasTrasReposicionFallida: Fila[];
+      let recepcionTrasReposicionFallida: number;
+      let correosTrasReposicionFallida: number;
       let antesDeActivar: string;
       let ahoraBase: Date;
-      let respuesta: request.Response;
+      let reposicion: request.Response;
       let activadas: Fila[];
       let correos: Array<[string, string, string]>;
       let historialCopia: Registro[];
       let historialTrasFallo: Registro[];
+      let historialEnEspera: Registro[];
       let historialActivado: Registro[];
-      /** Estado de la recepción, leído por otra conexión, mientras sale el aviso de omitidos. */
+      /** Estado de la recepción, leído por otra conexión, mientras salen los avisos de la espera. */
       let recepcionAlAvisar: number[];
 
       const estadoRecepcion = async (): Promise<number> => {
@@ -922,6 +954,31 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
           [evaluadores[omitido].id, elegible],
         );
       };
+      const totalCorreos = (): number =>
+        Object.values(correo).reduce(
+          (total, mock) => total + mock.mock.calls.length,
+          0,
+        );
+      const limpiarCorreos = (): void => {
+        for (const mock of Object.values(correo)) mock.mockClear();
+      };
+      const reponer = () =>
+        api()
+          .post(`/api/evaluations/protocols/${protocoloId}/replenishment`)
+          .set(auth('PRE'))
+          .send({
+            evaluatorId: evaluadores.EVH.id,
+            profile: EvaluatorProfile.SOCIEDAD_CIVIL,
+          });
+      const misAsignaciones = async (): Promise<number[]> => {
+        const res = await api()
+          .get('/api/evaluations/my-assignments')
+          .set(auth('EVA'));
+        expect(res.status).toBe(200);
+        return (res.body as { data: Array<{ id: number }> }).data.map(
+          (x) => x.id,
+        );
+      };
 
       beforeAll(async () => {
         const creado = await protocolo(`ciclo-${via}`);
@@ -943,6 +1000,7 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
             [protocoloId, creado.v1Id, req.code, req.name],
           );
         }
+        // Meta 4 y ninguna persona de Sociedad civil.
         await asignacion(creado.v1Id, 'EVA', 7, perfil1, 1);
         await asignacion(creado.v1Id, 'EVB', 7, perfil2, 2);
         await asignacion(creado.v1Id, 'EVD', 7, null, 1);
@@ -969,71 +1027,93 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
             WHERE protocolo_id = $1 AND version_id = $2 AND solicitud_tipo = 'AGREGAR'`,
           [protocoloId, v2Id, carta.tipoDocumentoId, investigador.id],
         );
-        if (via === 'verify') {
-          const [conv] = await consulta<{ id: string }>(
-            `INSERT INTO evaluacion.convocatorias
-               (numero_convocatoria, fecha_reunion, fecha_entrega_evaluacion, estado)
-             VALUES ($1, now() + interval '10 days', $2, 'PROGRAMADA') RETURNING id`,
-            [`${CONVOCATORIA}-V2`, ENTREGA],
-          );
-          await ds.query(
-            `INSERT INTO evaluacion.convocatoria_protocolos
-               (convocatoria_id, protocolo_id, version_id, fecha_plazo_normativo, orden)
-             VALUES ($1, $2, $3, CURRENT_DATE + 30, 1)`,
-            [conv.id, protocoloId, v2Id],
-          );
-        }
         // Deja de ser elegible entre la copia y la activación.
         await cambiarElegibilidad(false);
 
-        const params = app.get(SystemParamsService, { strict: false });
-        plazo = params.get(SP_PLAZO_REVISION_OFICIO);
-
-        // 1) La activación falla dentro de la transacción.
-        const original = params.get.bind(params) as SystemParamsService['get'];
-        const fallo = jest.spyOn(params, 'get').mockImplementation((clave) => {
-          if (clave === SP_PLAZO_REVISION_OFICIO) {
+        // 1) El intento falla dentro de la transacción, ya con el archivado hecho.
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        const intento = ActivateInheritedEvaluatorsUseCase.prototype.attempt;
+        const falloIntento = jest
+          .spyOn(ActivateInheritedEvaluatorsUseCase.prototype, 'attempt')
+          .mockImplementation(async function (
+            this: ActivateInheritedEvaluatorsUseCase,
+            ...args: Parameters<typeof intento>
+          ) {
+            await intento.apply(this, args);
             throw new Error('fallo de activación de prueba');
-          }
-          return original(clave);
-        });
-        for (const mock of Object.values(correo)) mock.mockClear();
+          });
+        limpiarCorreos();
         try {
           respuestaFallo = await completarRecepcion(via, protocoloId);
         } finally {
-          fallo.mockRestore();
+          falloIntento.mockRestore();
         }
         recepcionTrasFallo = await estadoRecepcion();
         filasTrasFallo = await filas(v2Id);
         historialTrasFallo = await historial(v2Id);
-        correosTrasFallo = Object.values(correo).reduce(
-          (total, mock) => total + mock.mock.calls.length,
-          0,
-        );
+        correosTrasFallo = totalCorreos();
 
-        // 2) La activación real.
-        const [reloj] = await consulta<{ local: string; ahora: Date }>(
-          'SELECT LOCALTIMESTAMP::text AS local, now() AS ahora',
-        );
-        antesDeActivar = reloj.local;
-        ahoraBase = reloj.ahora;
-        for (const mock of Object.values(correo)) mock.mockClear();
+        // 2) La recepción real: el grupo queda incompleto.
+        limpiarCorreos();
         recepcionAlAvisar = [];
-        // El aviso a la Secretaría se espera: antes del commit, otra conexión aún vería 9.
-        sendHtml.mockImplementation(async (_destino, asunto) => {
-          if (asunto.includes('evaluadores omitidos')) {
-            recepcionAlAvisar.push(await estadoRecepcion());
-          }
+        // Los avisos se esperan: antes del commit, otra conexión aún vería 9.
+        sendHtml.mockImplementation(async () => {
+          recepcionAlAvisar.push(await estadoRecepcion());
         });
         try {
           respuesta = await completarRecepcion(via, protocoloId);
         } finally {
           sendHtml.mockResolvedValue(undefined);
         }
+        enEspera = await filas(v2Id);
+        historialEnEspera = await historial(v2Id);
+        correosEnEspera = [...sendHtml.mock.calls];
+        visiblesEnEspera = await misAsignaciones();
+
+        // 3) Repetir la recepción completa, que ya está en 10.
+        sendHtml.mockClear();
+        for (const otra of ['finalize', 'verify'] as const) {
+          const res = await completarRecepcion(otra, protocoloId);
+          expect(res.status).toBe(ESTADO_HTTP[otra]);
+        }
+        filasRepetidas = await filas(v2Id);
+        correosRepetidos = sendHtml.mock.calls.length;
+
+        // 4) La activación falla al completar el grupo con la reposición.
+        const params = app.get(SystemParamsService, { strict: false });
+        plazo = params.get(SP_PLAZO_REVISION_OFICIO);
+        const original = params.get.bind(params) as SystemParamsService['get'];
+        const falloPlazo = jest
+          .spyOn(params, 'get')
+          .mockImplementation((clave) => {
+            if (clave === SP_PLAZO_REVISION_OFICIO) {
+              throw new Error('fallo de activación de prueba');
+            }
+            return original(clave);
+          });
+        limpiarCorreos();
+        try {
+          respuestaReposicionFallida = await reponer();
+        } finally {
+          falloPlazo.mockRestore();
+        }
+        filasTrasReposicionFallida = await filas(v2Id);
+        recepcionTrasReposicionFallida = await estadoRecepcion();
+        correosTrasReposicionFallida = totalCorreos();
+
+        // 5) La reposición real activa a todo el grupo.
+        const [reloj] = await consulta<{ local: string; ahora: Date }>(
+          'SELECT LOCALTIMESTAMP::text AS local, now() AS ahora',
+        );
+        antesDeActivar = reloj.local;
+        ahoraBase = reloj.ahora;
+        limpiarCorreos();
+        reposicion = await reponer();
         activadas = await filas(v2Id);
         historialActivado = await historial(v2Id);
         correos = [...sendHtml.mock.calls];
-      }, 120_000);
+        // Cuatro recepciones completas, dos con constancia en PDF: supera los 30 s por defecto.
+      }, 240_000);
 
       afterAll(async () => {
         await cambiarElegibilidad(true);
@@ -1060,18 +1140,18 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         expect(historialTrasFallo).toEqual(historialCopia);
       });
 
-      it('la activación marca solo al archivado con su motivo y momento ACTIVACION', () => {
-        expect(historialActivado).toEqual(
-          historialCopia.map((fila) =>
-            fila.evaluador_id === evaluadores[omitido].id
-              ? {
-                  ...fila,
-                  motivo_omision: motivoRegistrado,
-                  momento: 'ACTIVACION',
-                }
-              : fila,
-          ),
+      it('el intento marca solo al archivado con su motivo y momento ACTIVACION, y la reposición no lo cambia', () => {
+        const esperado = historialCopia.map((fila) =>
+          fila.evaluador_id === evaluadores[omitido].id
+            ? {
+                ...fila,
+                motivo_omision: motivoRegistrado,
+                momento: 'ACTIVACION',
+              }
+            : fila,
         );
+        expect(historialEnEspera).toEqual(esperado);
+        expect(historialActivado).toEqual(esperado);
       });
 
       it('completa la recepción y no cambia el estado del protocolo', async () => {
@@ -1084,27 +1164,105 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         expect(p).toEqual({ estado_id: EN_CONTROL, codigo_ceish: codigo });
       });
 
-      it('las copias elegibles pasan a 6 con fecha de asignación y el plazo de la v1', async () => {
-        const esperado = computeReviewDeadline(ahoraBase, plazo);
+      it('con el grupo incompleto las elegibles siguen en 5, sin fechas ni correos a evaluadores', () => {
         for (const clave of elegibles) {
+          expect(fila(enEspera, clave)).toMatchObject({
+            estado_id: 5,
+            fecha_limite: null,
+            fecha_limite_ts: null,
+            fecha_limite_revision: null,
+          });
+        }
+        const emails = Object.values(evaluadores).map((e) => e.email);
+        for (const [destino] of correosEnEspera) {
+          expect(emails).not.toContain(destino);
+        }
+        expect(visiblesEnEspera).not.toContain(fila(enEspera, 'EVA').id);
+      });
+
+      it('el que dejó de ser elegible queda en 8 y se avisa a la Secretaría y a la Presidencia', () => {
+        const archivada = fila(enEspera, omitido);
+        expect(archivada.estado_id).toBe(8);
+        expect(archivada.fecha_limite_revision).toBeNull();
+        const aSecretaria = correosEnEspera.filter(
+          ([destino]) => destino === secretaria.email,
+        );
+        expect(aSecretaria).toHaveLength(1);
+        expect(aSecretaria[0][1]).toContain('evaluadores omitidos');
+        expect(aSecretaria[0][2]).toContain(evaluadores[omitido].nombre);
+        expect(aSecretaria[0][2]).toContain(motivo);
+        const aPresidencia = correosEnEspera.filter(
+          ([destino]) => destino === presidenta.email,
+        );
+        expect(aPresidencia).toHaveLength(1);
+        expect(aPresidencia[0][1]).toBe(
+          `CEISH: falta completar evaluadores del protocolo ${codigo}`,
+        );
+        expect(aPresidencia[0][2]).toContain(
+          'falta completar evaluadores (3 de 4) · falta Sociedad civil',
+        );
+        // Solo esos dos avisos, que llegan a cada cuenta con cada rol.
+        for (const [, asunto] of correosEnEspera) {
+          expect(asunto).toMatch(
+            /evaluadores omitidos|falta completar evaluadores/,
+          );
+        }
+      });
+
+      it('los avisos salen con la recepción ya confirmada en la base', () => {
+        expect(recepcionAlAvisar.length).toBeGreaterThan(0);
+        expect([...new Set(recepcionAlAvisar)]).toEqual([10]);
+      });
+
+      it('repetir la recepción en espera no cambia las filas ni repite el aviso', () => {
+        expect(filasRepetidas).toEqual(enEspera);
+        expect(correosRepetidos).toBe(0);
+      });
+
+      it('si la activación falla desde la reposición, no queda la fila nueva ni salen correos', () => {
+        expect(respuestaReposicionFallida.status).toBe(500);
+        expect(filasTrasReposicionFallida).toEqual(enEspera);
+        expect(recepcionTrasReposicionFallida).toBe(10);
+        expect(correosTrasReposicionFallida).toBe(0);
+      });
+
+      it('la reposición que completa el grupo responde 201 con la versión activada', () => {
+        expect(reposicion.status).toBe(201);
+        expect(
+          (reposicion.body as { data: Record<string, unknown> }).data,
+        ).toMatchObject({
+          evaluatorId: evaluadores.EVH.id,
+          statusId: 6,
+          activated: true,
+          activeCount: 4,
+          goal: 4,
+          required: 4,
+          warnings: [],
+        });
+      });
+
+      it('las elegibles y la nueva pasan a 6 con fecha de asignación y el plazo de la v1', async () => {
+        const esperado = computeReviewDeadline(ahoraBase, plazo);
+        for (const clave of grupo) {
           const activada = fila(activadas, clave);
           expect(activada.estado_id).toBe(6);
           expect(activada.fecha_limite_revision).toEqual(esperado);
-          expect(activada.fecha_limite).toBe(
-            via === 'verify' ? '2027-01-15' : null,
-          );
-          expect(activada.fecha_limite_ts).toEqual(
-            via === 'verify' ? ENTREGA : null,
-          );
+          expect(activada.fecha_limite).toBeNull();
+          expect(activada.fecha_limite_ts).toBeNull();
           expect(activada.es_asignado_anexo_10).toBe(false);
         }
-        const ids = elegibles.map((c) => fila(activadas, c).id);
+        const ids = grupo.map((c) => fila(activadas, c).id);
         const recientes = (await fechas()).filter((f) => ids.includes(f.id));
-        expect(recientes.map((f) => f.reciente)).toEqual([true, true, true]);
+        expect(recientes.map((f) => f.reciente)).toEqual([
+          true,
+          true,
+          true,
+          true,
+        ]);
       });
 
       it('cada evaluador activado recibe un solo correo de asignación', () => {
-        for (const clave of elegibles) {
+        for (const clave of grupo) {
           const enviados = correos.filter(
             ([destino]) => destino === evaluadores[clave].email,
           );
@@ -1118,42 +1276,14 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
           // EVD no tiene perfil_id (spec v1.7.9): sin la frase del perfil.
           expect(html.includes('bajo el perfil de')).toBe(clave !== 'EVD');
         }
-      });
-
-      it('el que dejó de ser elegible queda en 8, sin correo, y se avisa a la Secretaría', () => {
-        const archivada = fila(activadas, omitido);
-        expect(archivada.estado_id).toBe(8);
-        expect(archivada.fecha_limite_revision).toBeNull();
-        const destinos = correos.map(([destino]) => destino);
-        expect(destinos).not.toContain(evaluadores[omitido].email);
-        const avisos = correos.filter(([d]) => d === secretaria.email);
-        expect(avisos).toHaveLength(1);
-        expect(avisos[0][1]).toContain('evaluadores omitidos');
-        expect(avisos[0][2]).toContain(evaluadores[omitido].nombre);
-        expect(avisos[0][2]).toContain(motivo);
-        // Solo hay correos de asignación a los activados; el resto es el aviso a la Secretaría,
-        // que llega a cada cuenta con ese rol.
-        const deAsignacion = correos.filter(
-          ([, asunto]) => !asunto.includes('evaluadores omitidos'),
+        // Ni aviso a la Presidencia ni a la Secretaría al activar desde la reposición.
+        expect(correos.map(([destino]) => destino).sort()).toEqual(
+          grupo.map((c) => evaluadores[c].email).sort(),
         );
-        expect(deAsignacion.map(([destino]) => destino).sort()).toEqual(
-          elegibles.map((c) => evaluadores[c].email).sort(),
-        );
-      });
-
-      it('los avisos salen con la activación ya confirmada en la base', () => {
-        expect(recepcionAlAvisar.length).toBeGreaterThan(0);
-        expect([...new Set(recepcionAlAvisar)]).toEqual([10]);
       });
 
       it('la asignación activada ya aparece en my-assignments', async () => {
-        const res = await api()
-          .get('/api/evaluations/my-assignments')
-          .set(auth('EVA'));
-
-        expect(res.status).toBe(200);
-        const lista = (res.body as { data: Array<{ id: number }> }).data;
-        expect(lista.map((x) => x.id)).toContain(fila(activadas, 'EVA').id);
+        expect(await misAsignaciones()).toContain(fila(activadas, 'EVA').id);
       });
 
       it('repetir la recepción completa por las dos vías no cambia asignaciones ni envía correos de evaluación', async () => {
@@ -1172,6 +1302,62 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
       }, 120_000);
     },
   );
+
+  describe('versión completa y ya agendada (N28-6b)', () => {
+    it('al activar guarda la fecha de entrega de la convocatoria vigente', async () => {
+      const ENTREGA = new Date('2027-01-15T22:00:00.000Z');
+      const { protocoloId, v1Id } = await protocolo('agendada');
+      await asignacion(v1Id, 'EVA', 7, perfil1);
+      await asignacion(v1Id, 'EVH', 7, perfilSc);
+      const orm = await ds
+        .getRepository(ProtocolOrmEntity)
+        .findOneByOrFail({ id: protocoloId });
+      const servicio = app.get(VersionSubsanacionService, { strict: false });
+      await ds.transaction(async (manager) => {
+        await servicio.crearSiguiente(manager, {
+          protocolId: protocoloId,
+          protocolOrm: orm,
+          versionNumber: 1,
+          userId: secretaria.id,
+        });
+      });
+      const v2Id = (await version2(protocoloId)) as number;
+      const [conv] = await consulta<{ id: string }>(
+        `INSERT INTO evaluacion.convocatorias
+           (numero_convocatoria, fecha_reunion, fecha_entrega_evaluacion, estado)
+         VALUES ($1, now() + interval '10 days', $2, 'PROGRAMADA') RETURNING id`,
+        [`${CONVOCATORIA}-V2`, ENTREGA],
+      );
+      await ds.query(
+        `INSERT INTO evaluacion.convocatoria_protocolos
+           (convocatoria_id, protocolo_id, version_id, fecha_plazo_normativo, orden)
+         VALUES ($1, $2, $3, CURRENT_DATE + 30, 1)`,
+        [conv.id, protocoloId, v2Id],
+      );
+
+      const activacion = app.get(IInheritedEvaluatorsActivationPort, {
+        strict: false,
+      });
+      await ds.transaction(async (manager) => {
+        await activacion.activate(manager, {
+          protocolId: protocoloId,
+          versionId: v2Id,
+          becameComplete: true,
+        });
+      });
+
+      expect(
+        (await filas(v2Id)).map((f) => [
+          f.estado_id,
+          f.fecha_limite,
+          f.fecha_limite_ts,
+        ]),
+      ).toEqual([
+        [6, '2027-01-15', ENTREGA],
+        [6, '2027-01-15', ENTREGA],
+      ]);
+    });
+  });
 
   // N28-6b guarda la recepción antes que el protocolo también en la v1.
   it.each<[Via]>([['finalize'], ['verify']])(
@@ -1253,13 +1439,15 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         await activacion.activate(manager, {
           protocolId: protocoloId,
           versionId: v2Id,
+          becameComplete: false,
         });
       });
 
+      // Meta 2 y un solo elegible: EVA sigue en 5 y EVC se archiva igualmente.
       expect(
         (await filas(v2Id)).map((f) => [f.evaluador_id, f.estado_id]),
       ).toEqual([
-        [evaluadores.EVA.id, 6],
+        [evaluadores.EVA.id, 5],
         [evaluadores.EVC.id, 8],
       ]);
       expect(await historial(v2Id)).toEqual(trasCopia);

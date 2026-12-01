@@ -1,6 +1,6 @@
 import { Injectable, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { InvestigatorOrmEntity } from '../../../protocols/infrastructure/database/investigator.entity.orm';
 import { InvestigatorProfileOrmEntity } from '../../../auth/infrastructure/database/investigator-profile.entity.orm';
 import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
@@ -25,9 +25,21 @@ export class ConflictOfInterestService {
     protocolId: number,
     evaluatorUserId: number,
     preloadedIpProfile?: InvestigatorProfileOrmEntity,
+    /** Transacción abierta: las lecturas usan su conexión y no piden otra al pool. */
+    manager?: EntityManager,
   ): Promise<{ hasConflict: boolean; reason?: string; critical: boolean }> {
+    const investigatorRepo = manager
+      ? manager.getRepository(InvestigatorOrmEntity)
+      : this.investigatorRepo;
+    const profileRepo = manager
+      ? manager.getRepository(InvestigatorProfileOrmEntity)
+      : this.profileRepo;
+    const protocolRepo = manager
+      ? manager.getRepository(ProtocolOrmEntity)
+      : this.protocolRepo;
+
     // 1. Conflicto Crítico: ¿Es parte del equipo de investigación?
-    const isTeamMember = await this.investigatorRepo.findOne({
+    const isTeamMember = await investigatorRepo.findOne({
       where: { protocolId, userId: evaluatorUserId },
     });
 
@@ -45,19 +57,19 @@ export class ConflictOfInterestService {
       preloadedIpProfile;
 
     if (!ipProfile) {
-      const protocol = await this.protocolRepo.findOne({
+      const protocol = await protocolRepo.findOne({
         where: { id: protocolId },
         relations: ['principalInvestigator'],
       });
 
       if (protocol && protocol.principalInvestigatorId) {
-        ipProfile = await this.profileRepo.findOne({
+        ipProfile = await profileRepo.findOne({
           where: { userId: protocol.principalInvestigatorId },
         });
       }
     }
     if (ipProfile) {
-      const evaluatorProfile = await this.profileRepo.findOne({
+      const evaluatorProfile = await profileRepo.findOne({
         where: { userId: evaluatorUserId },
       });
 

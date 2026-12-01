@@ -17,6 +17,7 @@ import {
 } from '../../../../shared/enums/evaluator-enums';
 import {
   AssignmentPreconditionFailure,
+  EvaluatorCandidateRow,
   IEvaluationRepository,
 } from '../../domain/ports/evaluation.repository.port';
 import { toCalendarDateString } from '../../../../shared/services/deadline-calculator.service';
@@ -100,7 +101,10 @@ export async function emitEvaluatorAssigned(
   }
 }
 
-const PRECONDITION_MESSAGES: Record<AssignmentPreconditionFailure, string> = {
+export const PRECONDITION_MESSAGES: Record<
+  AssignmentPreconditionFailure,
+  string
+> = {
   PROTOCOL_NOT_FOUND: 'El protocolo no existe.',
   NO_ACTIVE_VERSION: 'El protocolo no tiene una versión activa para asignar.',
   VERSION_MISMATCH:
@@ -112,6 +116,55 @@ const PRECONDITION_MESSAGES: Record<AssignmentPreconditionFailure, string> = {
   ALREADY_ASSIGNED:
     'La versión activa del protocolo ya tiene evaluadores asignados.',
 };
+
+/** Id entero positivo (número o texto de dígitos); si no, 400. */
+export function toPositiveInt(raw: number | string, message: string): number {
+  const value =
+    typeof raw === 'number'
+      ? raw
+      : /^\d+$/.test(String(raw).trim())
+        ? parseInt(String(raw).trim(), 10)
+        : NaN;
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new BadRequestException(`${message}; se recibió "${String(raw)}".`);
+  }
+  return value;
+}
+
+/**
+ * Elegibilidad para asignar (RF-12.1 d): la persona existe, está activa, tiene el rol EVALUADOR y
+ * el perfil enviado. Devuelve el `perfilId` del catálogo; si no cumple, 400.
+ */
+export function resolveEligibleEvaluator(
+  candidate: EvaluatorCandidateRow | undefined,
+  evaluatorId: number,
+  profile: EvaluatorProfile,
+): { profileId: number } {
+  if (!candidate) {
+    throw new BadRequestException(
+      `El evaluador con ID ${evaluatorId} no existe.`,
+    );
+  }
+  if (!candidate.isActive) {
+    throw new BadRequestException(
+      `El evaluador con ID ${evaluatorId} no está activo.`,
+    );
+  }
+  if (!candidate.hasEvaluatorRole) {
+    throw new BadRequestException(
+      `El usuario con ID ${evaluatorId} no tiene el rol EVALUADOR activo.`,
+    );
+  }
+  const catalogProfile = candidate.profiles.find(
+    (p) => toEvaluatorProfile(p.profileName) === profile,
+  );
+  if (!catalogProfile) {
+    throw new BadRequestException(
+      `El evaluador con ID ${evaluatorId} no tiene activo el perfil ${profile}.`,
+    );
+  }
+  return { profileId: catalogProfile.profileId };
+}
 
 export class AssignEvaluatorsUseCase {
   private readonly logger = new Logger(AssignEvaluatorsUseCase.name);
@@ -129,7 +182,7 @@ export class AssignEvaluatorsUseCase {
   public async execute(
     command: AssignEvaluatorsCommand,
   ): Promise<EvaluationAssignmentEntity[]> {
-    const protocolId = this.toPositiveInt(
+    const protocolId = toPositiveInt(
       command.protocolId,
       'El ID del protocolo debe ser un entero positivo',
     );
@@ -149,7 +202,7 @@ export class AssignEvaluatorsUseCase {
 
     // 2. Cada evaluador: activo, con rol EVALUADOR y con el perfil enviado → perfil_id del catálogo
     const items = command.evaluators.map((e) => ({
-      evaluatorId: this.toPositiveInt(
+      evaluatorId: toPositiveInt(
         e.evaluatorId,
         'El ID del evaluador debe ser un entero positivo',
       ),
@@ -161,34 +214,15 @@ export class AssignEvaluatorsUseCase {
     const candidateById = new Map(candidates.map((c) => [c.userId, c]));
 
     const resolved = items.map((item) => {
-      const candidate = candidateById.get(item.evaluatorId);
-      if (!candidate) {
-        throw new BadRequestException(
-          `El evaluador con ID ${item.evaluatorId} no existe.`,
-        );
-      }
-      if (!candidate.isActive) {
-        throw new BadRequestException(
-          `El evaluador con ID ${item.evaluatorId} no está activo.`,
-        );
-      }
-      if (!candidate.hasEvaluatorRole) {
-        throw new BadRequestException(
-          `El usuario con ID ${item.evaluatorId} no tiene el rol EVALUADOR activo.`,
-        );
-      }
-      const catalogProfile = candidate.profiles.find(
-        (p) => toEvaluatorProfile(p.profileName) === item.profile,
+      const { profileId } = resolveEligibleEvaluator(
+        candidateById.get(item.evaluatorId),
+        item.evaluatorId,
+        item.profile,
       );
-      if (!catalogProfile) {
-        throw new BadRequestException(
-          `El evaluador con ID ${item.evaluatorId} no tiene activo el perfil ${item.profile}.`,
-        );
-      }
       return {
         evaluatorId: item.evaluatorId,
         profile: item.profile,
-        profileId: catalogProfile.profileId,
+        profileId,
         // RF-12.2a: Anexo 10 para todos menos Sociedad civil (sin sorteo)
         isAssignedForAnnex10: item.profile !== EvaluatorProfile.SOCIEDAD_CIVIL,
       };
@@ -266,18 +300,5 @@ export class AssignEvaluatorsUseCase {
     }
 
     return saved;
-  }
-
-  private toPositiveInt(raw: number | string, message: string): number {
-    const value =
-      typeof raw === 'number'
-        ? raw
-        : /^\d+$/.test(String(raw).trim())
-          ? parseInt(String(raw).trim(), 10)
-          : NaN;
-    if (!Number.isInteger(value) || value <= 0) {
-      throw new BadRequestException(`${message}; se recibió "${String(raw)}".`);
-    }
-    return value;
   }
 }

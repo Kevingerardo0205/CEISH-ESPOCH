@@ -11,6 +11,8 @@ import { EvaluationConsolidationService } from '../src/modules/evaluations/appli
 import { EvaluatorAssignmentAdapterService } from '../src/modules/evaluations/application/services/evaluator-assignment-adapter.service';
 import { GetReassignmentHistoryUseCase } from '../src/modules/evaluations/application/use-cases/get-reassignment-history.use-case';
 import { GetActiveAssignmentsUseCase } from '../src/modules/evaluations/application/use-cases/get-active-assignments.use-case';
+import { ReplenishEvaluatorUseCase } from '../src/modules/evaluations/application/use-cases/replenish-evaluator.use-case';
+import { GetEvaluatorReplenishmentUseCase } from '../src/modules/evaluations/application/use-cases/get-evaluator-replenishment.use-case';
 import { JwtAuthGuard } from '../src/shared/guards/jwt-auth.guard';
 import { RolesGuard } from '../src/shared/guards/roles.guard';
 import { PermissionsGuard } from '../src/shared/guards/permissions.guard';
@@ -99,6 +101,14 @@ describe('Peer Risk Concurrency & Real Flow Deadline Tests (e2e)', () => {
               assignments: [],
             }),
           },
+        },
+        {
+          provide: ReplenishEvaluatorUseCase,
+          useValue: { execute: jest.fn() },
+        },
+        {
+          provide: GetEvaluatorReplenishmentUseCase,
+          useValue: { execute: jest.fn() },
         },
       ],
     })

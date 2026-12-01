@@ -26,11 +26,14 @@ export abstract class IEvaluationRepository {
   abstract findAssignmentById(
     id: number,
   ): Promise<EvaluationAssignmentOrmEntity | null>;
+  /** `transaction` es el contexto opaco de {@link IEvaluationRepository.runInTransaction}. */
   abstract saveAssignment(
     entity: Partial<EvaluationAssignmentOrmEntity>,
+    transaction?: unknown,
   ): Promise<EvaluationAssignmentOrmEntity>;
   abstract findAssignmentsByVersionId(
     versionId: number,
+    transaction?: unknown,
   ): Promise<EvaluationAssignmentOrmEntity[]>;
   abstract findActiveAssignmentsByVersionId(
     versionId: number,
@@ -119,6 +122,7 @@ export abstract class IEvaluationRepository {
   // Convocatoria deadline [TSK-002-N41]
   abstract findActiveConvocatoriaDeadline(
     versionId: number,
+    transaction?: unknown,
   ): Promise<Date | null>;
 
   // Convocatoria filter [TSK-002-N42] — reusable by N43 for single-id guard
@@ -148,10 +152,75 @@ export abstract class IEvaluationRepository {
   // Asignación por la PRESIDENTE [RF-12.1 d/e, RF-12.7 c.1, TSK-002-N52]
   abstract findEvaluatorCandidates(
     userIds: number[],
+    transaction?: unknown,
   ): Promise<EvaluatorCandidateRow[]>;
   abstract createAssignmentsForActiveVersion(
     params: CreateAssignmentsForActiveVersionParams,
   ): Promise<CreateAssignmentsResult>;
+
+  // Reposición y activación con el grupo completo [spec-003 RF-14.12, RF-14.15, TSK-015-N28-6c-2]
+  /** Ejecuta `work` en una transacción; el contexto es opaco para quien llama. */
+  abstract runInTransaction<T>(
+    work: (transaction: unknown) => Promise<T>,
+  ): Promise<T>;
+  /**
+   * Protocolo, versión vigente y recepción de esa versión; null si el protocolo no existe. Con
+   * `transaction` bloquea (FOR UPDATE) el protocolo y la recepción, sin filtrar su estado.
+   */
+  abstract findReplenishmentContext(
+    protocolId: number,
+    transaction?: unknown,
+  ): Promise<ReplenishmentContext | null>;
+  /** Meta: evaluadores distintos de la versión 1 con asignación en 6 o 7. */
+  abstract countOriginEvaluators(
+    protocolId: number,
+    transaction?: unknown,
+  ): Promise<number>;
+  /** Agendada: en una convocatoria no cancelada, con la fila del orden del día sin eliminar. */
+  abstract isVersionScheduled(
+    versionId: number,
+    transaction?: unknown,
+  ): Promise<boolean>;
+  /** ¿La persona tiene en alguna versión del protocolo una asignación en `statusId`? */
+  abstract hasAssignmentInProtocol(
+    protocolId: number,
+    evaluatorId: number,
+    statusId: number,
+    transaction?: unknown,
+  ): Promise<boolean>;
+  /** Omitidos registrados en la herencia de la versión. */
+  abstract findInheritanceOmissions(
+    versionId: number,
+  ): Promise<InheritanceOmissionRow[]>;
+  /** Fila de auditoría que se confirma o revierte con la transacción. */
+  abstract saveAuditEntry(
+    entry: TransactionalAuditEntry,
+    transaction: unknown,
+  ): Promise<void>;
+}
+
+export interface ReplenishmentContext {
+  protocolCode: string | null;
+  principalInvestigatorId: number | null;
+  versionId: number | null;
+  versionNumber: number | null;
+  receptionStatusId: number | null;
+}
+
+export interface InheritanceOmissionRow {
+  evaluatorId: number;
+  evaluatorName: string | null;
+  profileName: string | null;
+  reason: string;
+  stage: string | null;
+}
+
+export interface TransactionalAuditEntry {
+  userId: number;
+  action: string;
+  recordId: number;
+  ipAddress?: string;
+  newData: Record<string, unknown>;
 }
 
 /** Datos de un usuario para comprobar que puede evaluar (RF-12.1 d). */
