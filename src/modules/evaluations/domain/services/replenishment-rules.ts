@@ -101,9 +101,9 @@ export function declarationRejection(
 }
 
 /**
- * Motivo por el que no se puede añadir una persona, o null. `occupied` son las filas en 5, 6 y 7.
- * Con el tope alcanzado solo entra el tipo que falta (cupo extra); en el último cupo, el conjunto
- * resultante debe tener los dos tipos.
+ * Motivo por el que no se puede añadir una persona, o null. `occupied` son las filas elegibles en
+ * 5, 6 y 7. Con el tope alcanzado o superado solo entra el tipo que falta (cupo extra); en el último
+ * cupo, el conjunto resultante debe tener los dos tipos.
  */
 export function replenishmentRejection(
   occupied: readonly GroupProfile[],

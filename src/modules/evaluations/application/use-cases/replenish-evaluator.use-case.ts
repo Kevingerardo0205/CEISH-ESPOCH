@@ -38,6 +38,7 @@ import type {
   ActivateInheritedEvaluatorsUseCase,
   ActivationAttempt,
 } from './activate-inherited-evaluators.use-case';
+import type { InheritEvaluatorsUseCase } from './inherit-evaluators.use-case';
 
 /** Acción de la fila de auditoría que se guarda dentro de la transacción de la declaración. */
 export const GROUP_DECLARED_AUDIT_ACTION = 'EVALUATOR_GROUP_DECLARED';
@@ -110,6 +111,36 @@ export async function findReplenishmentExclusion(
     : null;
 }
 
+/**
+ * Filas en 5, 6 y 7 que cuentan para el grupo y el cupo: solo las elegibles de RF-14.5 (spec-003
+ * RF-14.15 v1.7.17). Las demás siguen en la versión hasta el intento de activación, que las archiva.
+ * La usan la reposición y la consulta de estado.
+ */
+export async function findEligibleActiveRows(
+  deps: {
+    repository: Pick<IEvaluationRepository, 'findEvaluatorCandidates'>;
+    eligibility: Pick<InheritEvaluatorsUseCase, 'omissionReason'>;
+  },
+  assignments: EvaluationAssignmentOrmEntity[],
+  transaction?: unknown,
+): Promise<EvaluationAssignmentOrmEntity[]> {
+  const active = assignments.filter((a) =>
+    ACTIVE_ASSIGNMENT_STATES.some((state) => +state === Number(a.statusId)),
+  );
+  const candidates = await deps.repository.findEvaluatorCandidates(
+    active.map((a) => Number(a.evaluatorId)),
+    transaction,
+  );
+  const byId = new Map(candidates.map((c) => [c.userId, c]));
+  return active.filter(
+    (a) =>
+      deps.eligibility.omissionReason(
+        byId.get(Number(a.evaluatorId)),
+        a.profileId,
+      ) === null,
+  );
+}
+
 export interface ReplenishEvaluatorCommand {
   protocolId: number;
   versionId?: number;
@@ -126,7 +157,7 @@ interface ReplenishmentOutcome {
   versionId: number;
   versionNumber: number;
   activated: boolean;
-  /** Filas de la versión en 5, 6 y 7 tras la operación. */
+  /** Filas elegibles de la versión en 5, 6 y 7 tras la operación. */
   activeCount: number;
   /** Meta: evaluadores de la versión 1. */
   goal: number;
@@ -190,6 +221,10 @@ export class ReplenishEvaluatorUseCase {
     private readonly conflicts: Pick<
       ConflictOfInterestService,
       'checkConflict'
+    >,
+    private readonly eligibility: Pick<
+      InheritEvaluatorsUseCase,
+      'omissionReason'
     >,
   ) {}
 
@@ -303,11 +338,12 @@ export class ReplenishEvaluatorUseCase {
       version.protocolId,
       transaction,
     );
-    const occupied = version.assignments
-      .filter((a) =>
-        ACTIVE_ASSIGNMENT_STATES.some((state) => +state === Number(a.statusId)),
-      )
-      .map((a) => toEvaluatorProfile(a.profile?.name));
+    const eligible = await findEligibleActiveRows(
+      { repository: this.repository, eligibility: this.eligibility },
+      version.assignments,
+      transaction,
+    );
+    const occupied = eligible.map((a) => toEvaluatorProfile(a.profile?.name));
     const rejection = replenishmentRejection(occupied, profile, goal);
     if (rejection) {
       throw new ConflictException(this.replenishmentMessage(rejection));

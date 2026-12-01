@@ -22,7 +22,10 @@ import type {
   InheritEvaluatorsUseCase,
   OmittedEvaluatorReason,
 } from './inherit-evaluators.use-case';
-import { findReplenishmentExclusion } from './replenish-evaluator.use-case';
+import {
+  findEligibleActiveRows,
+  findReplenishmentExclusion,
+} from './replenish-evaluator.use-case';
 import type { ReplenishmentExclusion } from './replenish-evaluator.use-case';
 
 /** Estados que cuenta la consulta. */
@@ -146,10 +149,17 @@ export class GetEvaluatorReplenishmentUseCase {
       statusId: Number(a.statusId),
     }));
     const activated = isVersionActivated(rows.map((r) => r.statusId));
+    // La etapa y la composición cuentan solo las filas elegibles en 5 (RF-14.15 v1.7.17).
+    const eligible = await findEligibleActiveRows(
+      { repository: this.repository, eligibility: this.eligibility },
+      assignments,
+    );
     const group = evaluateGroup(
-      rows
-        .filter((r) => r.statusId === Number(AssignmentStatus.SUGGESTED))
-        .map((r) => r.profile),
+      eligible
+        .filter(
+          (a) => Number(a.statusId) === Number(AssignmentStatus.SUGGESTED),
+        )
+        .map((a) => toEvaluatorProfile(a.profile?.name)),
       goal,
     );
     // En espera: versión posterior a la primera y sin activar.

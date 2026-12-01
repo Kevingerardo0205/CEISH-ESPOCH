@@ -216,12 +216,14 @@ import {
         repo: IEvaluationRepository,
         activation: ActivateInheritedEvaluatorsUseCase,
         conflicts: ConflictOfInterestService,
+        inheritance: InheritEvaluatorsUseCase,
       ): ReplenishEvaluatorUseCase =>
-        new ReplenishEvaluatorUseCase(repo, activation, conflicts),
+        new ReplenishEvaluatorUseCase(repo, activation, conflicts, inheritance),
       inject: [
         IEvaluationRepository,
         ActivateInheritedEvaluatorsUseCase,
         ConflictOfInterestService,
+        InheritEvaluatorsUseCase,
       ],
     },
     {
