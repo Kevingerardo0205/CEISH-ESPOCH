@@ -5,6 +5,7 @@
  * agendados, convocatoria legacy y rollback.
  * N28-6b (RF-14.12): carta → v2.0 en 5 → recepción completa por finalize y por verify → activación,
  * omitidos al activar, fallo de la activación sin efectos y segunda ejecución sin cambios ni correos.
+ * Incluye la recepción completa de la v1, que no activa nada.
  * Datos ZZ_TEST_N28_6_ en ceish_test_db. Residuos = 0. Correo, auditoría y almacenamiento simulados.
  */
 
@@ -1051,6 +1052,46 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         // Dos recepciones completas seguidas, una con constancia en PDF: supera los 30 s por defecto.
       }, 120_000);
     },
+  );
+
+  // N28-6b guarda la recepción antes que el protocolo también en la v1.
+  it.each<[Via]>([['finalize'], ['verify']])(
+    'recepción completa de la v1 por %s: queda en 10, guarda el código CEISH y no hay correos de evaluación',
+    async (via) => {
+      const { protocoloId, v1Id } = await protocolo(`v1-${via}`);
+      const requeridos = await app
+        .get(RequirementsService, { strict: false })
+        .calcularRequeridos(StudyTypeCode.IO, {});
+      for (const req of requeridos) {
+        await ds.query(
+          `INSERT INTO public.protocolo_requisitos
+             (protocolo_id, version_id, codigo_requisito, nombre_requisito, estado, numero_paginas)
+           VALUES ($1, $2, $3, $4, 'APROBADO', 1)`,
+          [protocoloId, v1Id, req.code, req.name],
+        );
+      }
+      for (const mock of Object.values(correo)) mock.mockClear();
+
+      const res = await completarRecepcion(via, protocoloId);
+
+      expect(res.status).toBe(ESTADO_HTTP[via]);
+      const [fila] = await consulta<{
+        recepcion: number;
+        estado_id: number;
+        codigo_ceish: string | null;
+      }>(
+        `SELECT r.estado_id AS recepcion, p.estado_id, p.codigo_ceish
+           FROM public.protocolos p
+           JOIN recepcion.recepciones r ON r.version_id = p.version_actual_id
+          WHERE p.id = $1`,
+        [protocoloId],
+      );
+      expect(fila.recepcion).toBe(10);
+      expect(fila.estado_id).toBe(EN_CONTROL);
+      expect(fila.codigo_ceish).toEqual(expect.any(String));
+      expect(sendHtml).not.toHaveBeenCalled();
+    },
+    120_000,
   );
 
   describe('rollback de la transacción que crea la versión', () => {
