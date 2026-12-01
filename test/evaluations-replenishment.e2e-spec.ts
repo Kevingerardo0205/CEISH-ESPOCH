@@ -38,7 +38,7 @@ import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import type { Server } from 'http';
+import type { IncomingMessage, Server, ServerResponse } from 'http';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
@@ -48,6 +48,7 @@ import { IEmailServicePort } from '../src/modules/notifications/domain/ports/ema
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
 import { VersionSubsanacionService } from '../src/modules/resolutions/application/services/version-subsanacion.service';
 import { ProtocolOrmEntity } from '../src/modules/protocols/infrastructure/database/protocol.entity.orm';
+import { AuditService } from '../src/modules/audit/application/services/audit.service';
 import { RequirementsService } from '../src/modules/protocols/application/services/requirements.service';
 import { StudyTypeCode } from '../src/modules/protocols/domain/enums/study-type.enum';
 import { EvaluationTypeOrmRepository } from '../src/modules/evaluations/infrastructure/repositories/evaluation.typeorm.repository';
@@ -142,6 +143,10 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
   const perfiles: Record<string, { id: number; enum: EvaluatorProfile }> = {};
   const tokens: Record<string, string> = {};
   let requisitos: Array<{ code: string; name: string }>;
+  /** Auditorías lanzadas: el interceptor no las espera antes de responder. */
+  const auditorias: Array<Promise<unknown>> = [];
+  /** Respuestas abiertas: una prueba que vence puede dejar su petición en curso. */
+  const enCurso = new Set<ServerResponse>();
 
   const sendHtml = jest.fn<Promise<void>, [string, string, string]>();
   const correo = {
@@ -194,6 +199,43 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
       await ds.query(sql);
     }
   }
+
+  /**
+   * Espera las peticiones abiertas y las auditorías lanzadas. Sin esto, una fila de auditoría puede
+   * confirmarse después del DELETE de la limpieza y quedar como residuo.
+   */
+  async function esperarEscriturasPendientes(): Promise<void> {
+    for (let intento = 0; intento < 600 && enCurso.size > 0; intento++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await Promise.allSettled(auditorias);
+  }
+
+  /** Tablas con filas de esta ejecución; vacío si no quedan residuos. */
+  const residuos = (versiones: number[], usuarios: number[]) =>
+    consulta<{ tabla: string; filas: number }>(
+      `SELECT tabla, filas FROM (
+         SELECT 'public.protocolos' AS tabla, count(*)::int AS filas
+           FROM public.protocolos WHERE starts_with(titulo, '${PREFIX}')
+         UNION ALL
+         SELECT 'catalogos.usuarios', count(*)::int
+           FROM catalogos.usuarios WHERE email_institucional LIKE '%${EMAIL_DOMAIN}'
+         UNION ALL
+         SELECT 'evaluacion.convocatorias', count(*)::int
+           FROM evaluacion.convocatorias WHERE starts_with(numero_convocatoria, '${CONVOCATORIA}')
+         UNION ALL
+         SELECT 'evaluacion.asignaciones_evaluacion', count(*)::int
+           FROM evaluacion.asignaciones_evaluacion WHERE version_id = ANY($1::int[])
+         UNION ALL
+         SELECT 'evaluacion.herencia_evaluadores', count(*)::int
+           FROM evaluacion.herencia_evaluadores WHERE version_id = ANY($1::int[])
+         UNION ALL
+         SELECT 'sistema.audit_log', count(*)::int
+           FROM sistema.audit_log WHERE usuario_id = ANY($2::int[])
+       ) AS conteos
+       WHERE filas > 0`,
+      [versiones, usuarios],
+    );
 
   async function usuario(clave: string, rol: string): Promise<Usuario> {
     const email = `${clave.toLowerCase()}${EMAIL_DOMAIN}`;
@@ -564,6 +606,22 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
     app.useGlobalPipes(new GlobalValidationPipe());
     // Escuchando: las peticiones simultáneas comparten el mismo servidor.
     await app.listen(0);
+    (app.getHttpServer() as Server).on(
+      'request',
+      (_req: IncomingMessage, res: ServerResponse) => {
+        enCurso.add(res);
+        res.once('close', () => enCurso.delete(res));
+      },
+    );
+    const auditoriaReal = app.get(AuditService, { strict: false });
+    const crear = auditoriaReal.createLog.bind(
+      auditoriaReal,
+    ) as AuditService['createLog'];
+    jest.spyOn(auditoriaReal, 'createLog').mockImplementation((datos) => {
+      const escritura = crear(datos);
+      auditorias.push(escritura);
+      return escritura;
+    });
 
     ds = app.get(DataSource);
     const [{ current_database }] = await consulta<{
@@ -622,30 +680,28 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
   }, 180_000);
 
   afterAll(async () => {
-    if (ds) {
-      // Los ids se capturan antes de limpiar: después ya no hay cómo localizar las filas.
-      const versiones = (await consulta<{ id: number }>(VERSIONES)).map(
-        (v) => v.id,
-      );
-      const usuarios = (await consulta<{ id: number }>(USUARIOS)).map(
-        (u) => u.id,
-      );
-      await cleanup();
-      const [r] = await consulta<{ residuos: number }>(
-        `SELECT (SELECT count(*) FROM public.protocolos WHERE starts_with(titulo, '${PREFIX}'))::int
-              + (SELECT count(*) FROM catalogos.usuarios WHERE email_institucional LIKE '%${EMAIL_DOMAIN}')::int
-              + (SELECT count(*) FROM evaluacion.convocatorias WHERE starts_with(numero_convocatoria, '${CONVOCATORIA}'))::int
-              + (SELECT count(*) FROM evaluacion.asignaciones_evaluacion WHERE version_id = ANY($1::int[]))::int
-              + (SELECT count(*) FROM evaluacion.herencia_evaluadores WHERE version_id = ANY($1::int[]))::int
-              + (SELECT count(*) FROM sistema.audit_log WHERE usuario_id = ANY($2::int[]))::int
-                AS residuos`,
-        [versiones, usuarios],
-      );
-      if (r.residuos !== 0) {
-        throw new Error(`Residuos ${PREFIX}: ${r.residuos}`);
+    try {
+      if (ds) {
+        await esperarEscriturasPendientes();
+        // Los ids se capturan antes de limpiar: después ya no hay cómo localizar las filas.
+        const versiones = (await consulta<{ id: number }>(VERSIONES)).map(
+          (v) => v.id,
+        );
+        const usuarios = (await consulta<{ id: number }>(USUARIOS)).map(
+          (u) => u.id,
+        );
+        await cleanup();
+        const quedan = await residuos(versiones, usuarios);
+        if (quedan.length > 0) {
+          throw new Error(
+            `Residuos ${PREFIX}: ${quedan.map((r) => `${r.tabla}=${r.filas}`).join(', ')}`,
+          );
+        }
       }
+    } finally {
+      // También si hay residuos o falla la limpieza: la aplicación no debe quedar abierta.
+      await app?.close();
     }
-    await app?.close();
   }, 120_000);
 
   describe('roles', () => {
