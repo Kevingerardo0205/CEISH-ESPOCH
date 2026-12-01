@@ -30,6 +30,8 @@ import {
   ReassignmentReason,
 } from '../src/shared/enums/evaluator-enums';
 import { AssignmentStatus } from '../src/modules/evaluations/domain/enums/assignment-status.enum';
+import { ReplenishEvaluatorUseCase } from '../src/modules/evaluations/application/use-cases/replenish-evaluator.use-case';
+import { GetEvaluatorReplenishmentUseCase } from '../src/modules/evaluations/application/use-cases/get-evaluator-replenishment.use-case';
 
 describe('Phase 2 Safety Net: Evaluations Contract & Authorization Tests (e2e)', () => {
   let app: INestApplication;
@@ -355,6 +357,14 @@ describe('Phase 2 Safety Net: Evaluations Contract & Authorization Tests (e2e)',
         },
         { provide: 'IMeetingRepositoryPort', useValue: mockMeetingRepo },
         { provide: 'IMeetingPdfGeneratorPort', useValue: mockPdfGenerator },
+        {
+          provide: ReplenishEvaluatorUseCase,
+          useValue: { execute: jest.fn() },
+        },
+        {
+          provide: GetEvaluatorReplenishmentUseCase,
+          useValue: { execute: jest.fn() },
+        },
       ],
     })
       .overrideGuard(JwtAuthGuard)

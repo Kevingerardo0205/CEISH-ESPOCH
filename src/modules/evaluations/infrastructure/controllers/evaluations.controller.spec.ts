@@ -13,6 +13,8 @@ function makeController(reassignExecute: jest.Mock): EvaluationsController {
     {} as any, // assignmentAdapterService
     {} as any, // getReassignmentHistoryUseCase
     {} as any, // getActiveAssignmentsUseCase
+    {} as any, // replenishEvaluatorUseCase
+    {} as any, // getEvaluatorReplenishmentUseCase
   );
 }
 

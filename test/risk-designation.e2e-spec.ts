@@ -16,6 +16,8 @@ import { EvaluatorAssignmentAdapterService } from '../src/modules/evaluations/ap
 import { GetReassignmentHistoryUseCase } from '../src/modules/evaluations/application/use-cases/get-reassignment-history.use-case';
 import { GetActiveAssignmentsUseCase } from '../src/modules/evaluations/application/use-cases/get-active-assignments.use-case';
 import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ReplenishEvaluatorUseCase } from '../src/modules/evaluations/application/use-cases/replenish-evaluator.use-case';
+import { GetEvaluatorReplenishmentUseCase } from '../src/modules/evaluations/application/use-cases/get-evaluator-replenishment.use-case';
 import { JwtAuthGuard } from '../src/shared/guards/jwt-auth.guard';
 import { RolesGuard } from '../src/shared/guards/roles.guard';
 import { PermissionsGuard } from '../src/shared/guards/permissions.guard';
@@ -52,6 +54,14 @@ describe('Risk Level Designation — Regresión RF-12.2d/e (e2e)', () => {
         },
         {
           provide: GetActiveAssignmentsUseCase,
+          useValue: { execute: jest.fn() },
+        },
+        {
+          provide: ReplenishEvaluatorUseCase,
+          useValue: { execute: jest.fn() },
+        },
+        {
+          provide: GetEvaluatorReplenishmentUseCase,
           useValue: { execute: jest.fn() },
         },
       ],

@@ -51,8 +51,11 @@ function crearProtocolo(
 function crearServicio(
   protocolo: ReturnType<typeof crearProtocolo>,
   versionNumber = 1,
+  /** Estado que tiene la recepción en la base antes de guardar (TSK-015-N28-6c-2). */
+  estadoPrevio = 9,
 ) {
   const reception = {
+    id: 55,
     statusId: 9,
     hasMissingItems: false,
     versionId: versionNumber > 1 ? VERSION_V2 : VERSION_V1,
@@ -61,6 +64,12 @@ function crearServicio(
   // TSK-015-N28-6b: orden de los pasos de la recepción completa.
   const pasos: string[] = [];
   const manager = {
+    query: jest.fn<Promise<Array<{ estado_id: number }>>, [string, unknown[]]>(
+      () => {
+        pasos.push('leer el estado previo con bloqueo');
+        return Promise.resolve([{ estado_id: estadoPrevio }]);
+      },
+    ),
     save: jest.fn((_entidad: unknown, guardada: unknown) => {
       pasos.push('guardar recepción en la transacción');
       return Promise.resolve(guardada);
@@ -754,6 +763,7 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
       await completar(t.service);
 
       expect(t.pasos).toEqual([
+        'leer el estado previo con bloqueo',
         'guardar recepción en la transacción',
         'activar',
         'commit',
@@ -770,6 +780,7 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
         protocolId: PROTOCOLO_ID,
         versionId: VERSION_V2,
         protocolCode: 'CEISH-1',
+        becameComplete: true,
       });
       expect(t.receptionRepository.save).not.toHaveBeenCalled();
     });
@@ -806,7 +817,10 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
 
       await expect(completar(t.service)).rejects.toThrow('fallo de activación');
 
-      expect(t.pasos).toEqual(['guardar recepción en la transacción']);
+      expect(t.pasos).toEqual([
+        'leer el estado previo con bloqueo',
+        'guardar recepción en la transacción',
+      ]);
       expect(t.notice.send).not.toHaveBeenCalled();
       expect(t.protocolRepository.save).not.toHaveBeenCalled();
       expect(t.emailService.sendReceptionComplete).not.toHaveBeenCalled();
