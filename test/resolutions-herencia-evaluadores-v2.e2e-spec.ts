@@ -797,6 +797,8 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
       let respuesta: request.Response;
       let activadas: Fila[];
       let correos: Array<[string, string, string]>;
+      /** Estado de la recepción, leído por otra conexión, mientras sale el aviso de omitidos. */
+      let recepcionAlAvisar: number[];
 
       const estadoRecepcion = async (): Promise<number> => {
         const [r] = await consulta<{ estado_id: number }>(
@@ -921,10 +923,21 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         antesDeActivar = reloj.local;
         ahoraBase = reloj.ahora;
         for (const mock of Object.values(correo)) mock.mockClear();
-        respuesta = await completarRecepcion(via, protocoloId);
+        recepcionAlAvisar = [];
+        // El aviso a la Secretaría se espera: antes del commit, otra conexión aún vería 9.
+        sendHtml.mockImplementation(async (_destino, asunto) => {
+          if (asunto.includes('evaluadores omitidos')) {
+            recepcionAlAvisar.push(await estadoRecepcion());
+          }
+        });
+        try {
+          respuesta = await completarRecepcion(via, protocoloId);
+        } finally {
+          sendHtml.mockResolvedValue(undefined);
+        }
         activadas = await filas(v2Id);
         correos = [...sendHtml.mock.calls];
-      }, 60_000);
+      }, 120_000);
 
       afterAll(async () => {
         await cambiarElegibilidad(true);
@@ -1009,6 +1022,11 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         );
       });
 
+      it('los avisos salen con la activación ya confirmada en la base', () => {
+        expect(recepcionAlAvisar.length).toBeGreaterThan(0);
+        expect([...new Set(recepcionAlAvisar)]).toEqual([10]);
+      });
+
       it('la asignación activada ya aparece en my-assignments', async () => {
         const res = await api()
           .get('/api/evaluations/my-assignments')
@@ -1030,7 +1048,8 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         expect(await filas(v2Id)).toEqual(activadas);
         expect(await fechas()).toEqual(antes);
         expect(sendHtml).not.toHaveBeenCalled();
-      });
+        // Dos recepciones completas seguidas, una con constancia en PDF: supera los 30 s por defecto.
+      }, 120_000);
     },
   );
 
