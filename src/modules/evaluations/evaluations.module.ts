@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
-import { TypeOrmModule, getRepositoryToken } from '@nestjs/typeorm';
-import type { Repository } from 'typeorm';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { EvaluationAssignmentOrmEntity } from './infrastructure/database/evaluation-assignment.entity.orm';
 import { EvaluatorProfileOrmEntity } from './infrastructure/database/evaluator-profile.entity.orm';
 import { EvaluatorProfileUserOrmEntity } from './infrastructure/database/evaluator-profile-user.entity.orm';
@@ -29,7 +28,6 @@ import { ConvocatoriaProtocoloResultadoOrmEntity } from './infrastructure/databa
 import { AssignEvaluatorsUseCase } from './application/use-cases/assign-evaluators.use-case';
 import { ReassignEvaluatorUseCase } from './application/use-cases/reassign-evaluator.use-case';
 import { SubmitEvaluationUseCase } from './application/use-cases/submit-evaluation.use-case';
-import { InheritEvaluatorsUseCase } from './application/use-cases/inherit-evaluators.use-case';
 import { GetReassignmentHistoryUseCase } from './application/use-cases/get-reassignment-history.use-case';
 import { GetActiveAssignmentsUseCase } from './application/use-cases/get-active-assignments.use-case';
 import { MailerNotificationAdapter } from './infrastructure/adapters/mailer-notification.adapter';
@@ -39,14 +37,12 @@ import { CallsController } from './infrastructure/controllers/calls.controller';
 import { MeetingsController } from './infrastructure/controllers/meetings.controller';
 
 import { IEvaluationRepository } from './domain/ports/evaluation.repository.port';
-import { EvaluationTypeOrmRepository } from './infrastructure/repositories/evaluation.typeorm.repository';
 import { IProtocolRepository } from '../protocols/domain/ports/protocol.repository.port';
 import { MeetingTypeOrmRepository } from './infrastructure/repositories/meeting-typeorm.repository';
 import { IEmailServicePort } from '../notifications/domain/ports/email.service.port';
 import type { IMeetingRepositoryPort } from './domain/ports/meeting-repository.port';
 import type { IMeetingPdfGeneratorPort } from './domain/ports/meeting-pdf-generator.port';
 import { IUserRepository } from '../auth/domain/ports/user.repository.port';
-import type { EvaluatorAssignedEventPayload } from './infrastructure/adapters/mailer-notification.adapter';
 
 import { ProtocolsModule } from '../protocols/protocols.module';
 import { forwardRef } from '@nestjs/common';
@@ -67,27 +63,11 @@ import { MeetingPdfGeneratorAdapter } from './infrastructure/adapters/meeting-pd
 import { EvaluatorAssignmentAdapterService } from './application/services/evaluator-assignment-adapter.service';
 import { UnscheduledProtocolsAlertService } from './application/services/unscheduled-protocols-alert.service';
 import { AuthModule } from '../auth/auth.module';
-import { Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { SystemParamsService } from '../sistema/application/services/system-params.service';
-
-function buildEvaluatorAssignedBridge(
-  mailer: MailerNotificationAdapter,
-  label: string,
-): { emit(event: string, payload: Record<string, unknown>): void } {
-  const logger = new Logger('EvaluationsModule');
-  return {
-    emit(event: string, payload: Record<string, unknown>): void {
-      if (event !== 'evaluator.assigned') return;
-      const p = payload as unknown as EvaluatorAssignedEventPayload;
-      mailer.handleEvaluatorAssignedEvent(p).catch((err: unknown) => {
-        logger.error(
-          `[${label}] Error al enviar correo assignmentId=${String(p.assignmentId)}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
-    },
-  };
-}
+import {
+  buildEvaluatorAssignedBridge,
+  InheritedEvaluatorsActivationModule,
+} from './inherited-evaluators-activation.module';
 
 @Module({
   imports: [
@@ -123,6 +103,8 @@ function buildEvaluatorAssignedBridge(
 
     forwardRef(() => ProtocolsModule),
     AuthModule,
+    // Repositorio de evaluaciones, correo de asignación y herencia de evaluadores (N28-6b).
+    InheritedEvaluatorsActivationModule,
   ],
   controllers: [EvaluationsController, CallsController, MeetingsController],
   providers: [
@@ -168,41 +150,8 @@ function buildEvaluatorAssignedBridge(
       useClass: MeetingPdfGeneratorAdapter,
     },
     {
-      provide: IEvaluationRepository,
-      useClass: EvaluationTypeOrmRepository,
-    },
-    {
       provide: 'IMeetingRepositoryPort',
       useClass: MeetingTypeOrmRepository,
-    },
-    {
-      provide: MailerNotificationAdapter,
-      useFactory: (
-        emailService: IEmailServicePort,
-        config: ConfigService,
-      ): MailerNotificationAdapter => {
-        const frontendUrl = config.get<string>(
-          'FRONTEND_URL',
-          'https://localhost:4200',
-        );
-        return new MailerNotificationAdapter(
-          {
-            sendMail: async (options: {
-              to: string;
-              subject: string;
-              html: string;
-            }): Promise<void> => {
-              await emailService.sendHtml(
-                options.to,
-                options.subject,
-                options.html,
-              );
-            },
-          },
-          frontendUrl,
-        );
-      },
-      inject: [IEmailServicePort, ConfigService],
     },
     {
       provide: AssignEvaluatorsUseCase,
@@ -244,20 +193,6 @@ function buildEvaluatorAssignedBridge(
       inject: [IEvaluationRepository, IProtocolRepository],
     },
     {
-      provide: InheritEvaluatorsUseCase,
-      useFactory: (
-        repo: IEvaluationRepository,
-        users: Repository<UserOrmEntity>,
-        emailService: IEmailServicePort,
-      ): InheritEvaluatorsUseCase =>
-        new InheritEvaluatorsUseCase(repo, users, emailService),
-      inject: [
-        IEvaluationRepository,
-        getRepositoryToken(UserOrmEntity),
-        IEmailServicePort,
-      ],
-    },
-    {
       provide: GetReassignmentHistoryUseCase,
       useFactory: (
         repo: IEvaluationRepository,
@@ -282,11 +217,10 @@ function buildEvaluatorAssignedBridge(
     AssignEvaluatorsUseCase,
     ReassignEvaluatorUseCase,
     SubmitEvaluationUseCase,
-    InheritEvaluatorsUseCase,
     GetReassignmentHistoryUseCase,
     GetActiveAssignmentsUseCase,
-    MailerNotificationAdapter,
-    IEvaluationRepository,
+    // Reexporta IEvaluationRepository, MailerNotificationAdapter e InheritEvaluatorsUseCase.
+    InheritedEvaluatorsActivationModule,
     'IMeetingRepositoryPort',
   ],
 })

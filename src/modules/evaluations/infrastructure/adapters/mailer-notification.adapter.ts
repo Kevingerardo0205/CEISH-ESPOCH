@@ -9,7 +9,8 @@ export interface EvaluatorAssignedEventPayload {
   evaluatorEmail?: string;
   evaluatorFullName?: string;
   protocolCode?: string;
-  evaluatorProfile: EvaluatorProfile;
+  /** Ausente solo en una asignación heredada sin `perfil_id` (spec-003 RF-14.12 v1.7.9). */
+  evaluatorProfile?: EvaluatorProfile;
   isAssignedForAnnex10: boolean;
   deadlineDate?: string | null;
   isReassignment?: boolean;
@@ -82,6 +83,10 @@ export class MailerNotificationAdapter {
         : `<p>La fecha límite de entrega será comunicada por la Secretaría.</p>`;
     }
 
+    const profileSection = payload.evaluatorProfile
+      ? ` bajo el perfil de <strong>${payload.evaluatorProfile}</strong>`
+      : '';
+
     const subject = payload.isReassignment
       ? `[REASIGNACIÓN] Evaluación Ética - Protocolo ${protocolCode}`
       : `Asignación de Evaluación Ética - ${protocolCode}`;
@@ -105,7 +110,7 @@ export class MailerNotificationAdapter {
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
         <h2>Comité de Ética en Investigación en Seres Humanos (CEISH-ESPOCH)</h2>
         <p>Estimado(a) <strong>${evaluatorName}</strong>,</p>
-        <p>Se le ha asignado la revisión del expediente correspondiente al protocolo de investigación con código oficial <strong>${protocolCode}</strong> bajo el perfil de <strong>${payload.evaluatorProfile}</strong>.</p>
+        <p>Se le ha asignado la revisión del expediente correspondiente al protocolo de investigación con código oficial <strong>${protocolCode}</strong>${profileSection}.</p>
         ${titleSection}
         
         ${annex10Notice}

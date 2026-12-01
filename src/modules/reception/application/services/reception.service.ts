@@ -72,6 +72,7 @@ import { DocumentValidationStatus } from '../../domain/enums/document-validation
 
 import { PdfGeneratorService } from '../../../../shared/utils/pdf-generator.service';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
+import { IInheritedEvaluatorsActivationPort } from '../../domain/ports/inherited-evaluators-activation.port';
 
 @Injectable()
 export class ReceptionService {
@@ -90,7 +91,35 @@ export class ReceptionService {
     private readonly versionRepository: Repository<ProtocolVersionOrmEntity>,
 
     private readonly dataSource: DataSource,
+
+    private readonly inheritedEvaluators: IInheritedEvaluatorsActivationPort,
   ) {}
+
+  /**
+   * Único punto que guarda una recepción en COMPLETO (10). TSK-015-N28-6b (RF-14.12): en una
+   * versión mayor que 1, el guardado y la activación de los evaluadores heredados comparten una
+   * transacción; si falla, la recepción no queda en 10. Los avisos van después del commit.
+   */
+  private async guardarRecepcionCompleta(
+    reception: ReceptionOrmEntity,
+    protocol: { id: number; ceishCode?: string | null },
+  ): Promise<ReceptionOrmEntity> {
+    if ((reception.version.versionNumber ?? 1) <= 1) {
+      return this.receptionRepository.save(reception);
+    }
+    const { saved, notice } = await this.dataSource.transaction(
+      async (manager) => ({
+        saved: await manager.save(ReceptionOrmEntity, reception),
+        notice: await this.inheritedEvaluators.activate(manager, {
+          protocolId: protocol.id,
+          versionId: reception.versionId,
+          protocolCode: protocol.ceishCode,
+        }),
+      }),
+    );
+    await notice.send();
+    return saved;
+  }
 
   /**
    * Obtiene el detalle completo para la pantalla de validación (Checklist)
@@ -340,14 +369,18 @@ export class ReceptionService {
     if (missingRequirements.length === 0) {
       reception.statusId = 10;
       reception.receptionDate = now;
-      if (!protocol.ceishCode) {
+      const requiereCodigo = !protocol.ceishCode;
+      if (requiereCodigo) {
         protocol.ceishCode = await this.receptionRepository.generateCeishCode(
           protocol.studyTypeId || protocol.studyType?.id || 1,
           now.getFullYear(),
         );
+      }
+      // La recepción (y la activación en v>1) se confirma antes de guardar el protocolo.
+      await this.guardarRecepcionCompleta(reception, protocol);
+      if (requiereCodigo) {
         await this.protocolRepository.save(protocol);
       }
-      await this.receptionRepository.save(reception);
 
       // CRÍTICO 4: Crear automáticamente la Versión 1 en versiones_protocolo
       const existingVersion = await this.versionRepository.findOne({
@@ -732,6 +765,7 @@ export class ReceptionService {
       );
 
     const now = new Date();
+    let saved: ReceptionOrmEntity;
 
     if (isComplete) {
       const protocol = await this.protocolRepository.findById(protocolId, {
@@ -789,13 +823,21 @@ export class ReceptionService {
       reception.receptionDate = now;
       const protocolForCode =
         await this.protocolRepository.findById(protocolId);
-      if (protocolForCode && !protocolForCode.ceishCode) {
-        protocolForCode.ceishCode =
-          await this.receptionRepository.generateCeishCode(
-            protocolForCode.studyTypeId || 1,
-            now.getFullYear(),
-          );
-        await this.protocolRepository.save(protocolForCode);
+      const sinCodigo =
+        protocolForCode && !protocolForCode.ceishCode ? protocolForCode : null;
+      if (sinCodigo) {
+        sinCodigo.ceishCode = await this.receptionRepository.generateCeishCode(
+          sinCodigo.studyTypeId || 1,
+          now.getFullYear(),
+        );
+      }
+      // La recepción (y la activación en v>1) se confirma antes de guardar el protocolo.
+      saved = await this.guardarRecepcionCompleta(reception, {
+        id: protocolId,
+        ceishCode: protocolForCode?.ceishCode,
+      });
+      if (sinCodigo) {
+        await this.protocolRepository.save(sinCodigo);
       }
 
       // CRÍTICO 4: Crear automáticamente la Versión 1 en versiones_protocolo
@@ -817,9 +859,9 @@ export class ReceptionService {
       reception.completionDeadlineDate =
         this.deadlineService.calculateSubmissionDeadline(now);
       reception.missingItemsNotificationDate = now;
+      saved = await this.receptionRepository.save(reception);
     }
 
-    const saved = await this.receptionRepository.save(reception);
     return ReceptionMapper.toResponse(saved);
   }
 

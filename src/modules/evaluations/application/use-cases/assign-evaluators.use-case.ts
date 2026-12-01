@@ -19,10 +19,8 @@ import {
   AssignmentPreconditionFailure,
   IEvaluationRepository,
 } from '../../domain/ports/evaluation.repository.port';
-import {
-  BusinessDayCalculator,
-  toCalendarDateString,
-} from '../../../../shared/services/deadline-calculator.service';
+import { toCalendarDateString } from '../../../../shared/services/deadline-calculator.service';
+import { computeReviewDeadline } from '../../domain/services/review-deadline';
 import {
   SP_PLAZO_REVISION_OFICIO,
   SystemParamsService,
@@ -46,6 +44,60 @@ export type AssignEvaluatorsRepository = Pick<
 
 export interface IEventEmitter {
   emit(event: string, payload: Record<string, unknown>): void;
+}
+
+/** Datos propios de la asignación en el evento `evaluator.assigned`. */
+export interface EvaluatorAssignedNotice {
+  assignmentId: number | string;
+  protocolId: number;
+  evaluatorId: number;
+  /** Ausente solo en una asignación heredada sin `perfil_id` (spec-003 RF-14.12 v1.7.9). */
+  evaluatorProfile?: EvaluatorProfile;
+  isAssignedForAnnex10: boolean;
+  deadlineDate: string | null;
+  reviewBusinessDays: number;
+  reviewDeadlineDate: string;
+}
+
+/**
+ * Completa el aviso con el correo del evaluador y los datos del protocolo y emite
+ * `evaluator.assigned`. Un fallo solo se registra: la asignación ya está guardada.
+ */
+export async function emitEvaluatorAssigned(
+  deps: {
+    evaluationRepository: Pick<IEvaluationRepository, 'findEnrichmentInfo'>;
+    eventEmitter: IEventEmitter;
+    logger: Logger;
+  },
+  notice: EvaluatorAssignedNotice,
+): Promise<void> {
+  const { evaluatorId, protocolId } = notice;
+  const payload: Record<string, unknown> = { ...notice };
+
+  try {
+    const info = await deps.evaluationRepository.findEnrichmentInfo(
+      evaluatorId,
+      protocolId,
+    );
+    if (info) {
+      payload.evaluatorEmail = info.evaluatorEmail;
+      payload.evaluatorFullName = info.evaluatorFullName;
+      payload.protocolCode = info.ceishCode;
+      payload.protocolTitle = info.protocolTitle ?? null;
+    }
+  } catch (err: unknown) {
+    deps.logger.warn(
+      `[N17] Error al enriquecer evento evaluadorId=${evaluatorId}, protocolId=${protocolId}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  try {
+    deps.eventEmitter.emit('evaluator.assigned', payload);
+  } catch (err: unknown) {
+    deps.logger.error(
+      `[N52] Error al emitir el oficio assignmentId=${String(notice.assignmentId)}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 const PRECONDITION_MESSAGES: Record<AssignmentPreconditionFailure, string> = {
@@ -156,11 +208,7 @@ export class AssignEvaluatorsUseCase {
           isAssignedForAnnex10: r.isAssignedForAnnex10,
         })),
         computeReviewDeadline: (assignedAt: Date): Date =>
-          BusinessDayCalculator.calculateDetailedDeadline({
-            startDate: assignedAt,
-            businessDaysToAdd: reviewBusinessDays,
-            holidays: [],
-          }).deadlineInstant,
+          computeReviewDeadline(assignedAt, reviewBusinessDays),
       });
 
     if (!result.ok) {
@@ -198,56 +246,26 @@ export class AssignEvaluatorsUseCase {
     // 4. Oficio al asignar, esté o no en convocatoria (RF-12.6). Un fallo no deshace la asignación.
     const reviewDeadlineDate = toCalendarDateString(result.reviewDeadline);
     for (const entity of saved) {
-      await this.emitAssigned(entity, protocolId, {
-        reviewBusinessDays,
-        reviewDeadlineDate,
-      });
+      await emitEvaluatorAssigned(
+        {
+          evaluationRepository: this.evaluationRepository,
+          eventEmitter: this.eventEmitter,
+          logger: this.logger,
+        },
+        {
+          assignmentId: entity.id!,
+          protocolId,
+          evaluatorId: Number(entity.evaluatorId),
+          evaluatorProfile: entity.evaluatorProfile,
+          isAssignedForAnnex10: entity.isAssignedForAnnex10,
+          deadlineDate: entity.deadlineDate,
+          reviewBusinessDays,
+          reviewDeadlineDate,
+        },
+      );
     }
 
     return saved;
-  }
-
-  private async emitAssigned(
-    entity: EvaluationAssignmentEntity,
-    protocolId: number,
-    review: { reviewBusinessDays: number; reviewDeadlineDate: string },
-  ): Promise<void> {
-    const evaluatorId = Number(entity.evaluatorId);
-    const payload: Record<string, unknown> = {
-      assignmentId: entity.id,
-      protocolId,
-      evaluatorId,
-      evaluatorProfile: entity.evaluatorProfile,
-      isAssignedForAnnex10: entity.isAssignedForAnnex10,
-      deadlineDate: entity.deadlineDate,
-      reviewBusinessDays: review.reviewBusinessDays,
-      reviewDeadlineDate: review.reviewDeadlineDate,
-    };
-
-    try {
-      const info = await this.evaluationRepository.findEnrichmentInfo(
-        evaluatorId,
-        protocolId,
-      );
-      if (info) {
-        payload.evaluatorEmail = info.evaluatorEmail;
-        payload.evaluatorFullName = info.evaluatorFullName;
-        payload.protocolCode = info.ceishCode;
-        payload.protocolTitle = info.protocolTitle ?? null;
-      }
-    } catch (err: unknown) {
-      this.logger.warn(
-        `[N17] Error al enriquecer evento evaluadorId=${evaluatorId}, protocolId=${protocolId}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-
-    try {
-      this.eventEmitter.emit('evaluator.assigned', payload);
-    } catch (err: unknown) {
-      this.logger.error(
-        `[N52] Error al emitir el oficio assignmentId=${String(entity.id)}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
   }
 
   private toPositiveInt(raw: number | string, message: string): number {

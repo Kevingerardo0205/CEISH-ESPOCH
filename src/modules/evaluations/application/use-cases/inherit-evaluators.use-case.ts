@@ -186,8 +186,11 @@ export class InheritEvaluatorsUseCase {
     }
   }
 
-  /** Sin `profileId` en el origen, la elegibilidad se decide solo por la persona. */
-  private omissionReason(
+  /**
+   * Elegibilidad de RF-14.5, la misma al copiar y al activar (N28-6b): motivo de omisión o null.
+   * Sin `profileId` en la asignación, se decide solo por la persona.
+   */
+  public omissionReason(
     candidate: EvaluatorCandidateRow | undefined,
     profileId: number | null | undefined,
   ): OmittedEvaluatorReason | null {
