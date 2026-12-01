@@ -52,6 +52,7 @@ function crear(
   opciones: {
     candidatos?: EvaluatorCandidateRow[];
     convocatoria?: Date | null;
+    falloRegistro?: Error;
   } = {},
 ) {
   const heredadas = [...filas];
@@ -61,6 +62,11 @@ function crear(
     query: jest.fn((sql: string, params: unknown[] = []) => {
       sentencias.push({ sql: sql.replace(/\s+/g, ' ').trim(), params });
       if (sql.includes('FOR UPDATE')) return Promise.resolve(heredadas);
+      if (sql.includes('herencia_evaluadores')) {
+        return opciones.falloRegistro
+          ? Promise.reject(opciones.falloRegistro)
+          : Promise.resolve([[], 1]);
+      }
       if (sql.includes('SELECT NOW()')) {
         return Promise.resolve([{ now: AHORA }]);
       }
@@ -116,6 +122,9 @@ function crear(
     sentencias.find((s) => s.sql.includes('fecha_asignacion = NOW()'));
   const eventos = () =>
     eventEmitter.emit.mock.calls as Array<[string, Record<string, unknown>]>;
+  /** Sentencias sobre el registro de la herencia. */
+  const historial = () =>
+    sentencias.filter((s) => s.sql.includes('herencia_evaluadores'));
   return {
     activar,
     manager,
@@ -127,6 +136,7 @@ function crear(
     archivadas,
     actualizacion,
     eventos,
+    historial,
   };
 }
 
@@ -277,6 +287,82 @@ describe('ActivateInheritedEvaluatorsUseCase (TSK-015-N28-6b)', () => {
 
     await expect(aviso.send()).resolves.toBeUndefined();
     expect(t.eventEmitter.emit).toHaveBeenCalledTimes(2);
+  });
+
+  describe('registro de la herencia (TSK-015-N28-6c-1, RF-14.15)', () => {
+    const dosOmitidos = (falloRegistro?: Error) =>
+      crear([fila(1), fila(2), fila(3)], {
+        falloRegistro,
+        candidatos: [
+          candidato(101),
+          candidato(102, { isActive: false }),
+          candidato(103, { hasEvaluatorRole: false }),
+        ],
+      });
+
+    it('al archivar marca motivo y momento ACTIVACION con un solo UPDATE de la versión', async () => {
+      const t = dosOmitidos();
+
+      await t.activar();
+
+      expect(t.historial()).toHaveLength(1);
+      const [{ sql, params }] = t.historial();
+      expect(sql).toMatch(/^UPDATE evaluacion\.herencia_evaluadores AS h /);
+      expect(sql).toContain('SET motivo_omision = o.motivo, momento = $4');
+      expect(sql).toContain(
+        'unnest($2::int[], $3::text[]) AS o(evaluador_id, motivo)',
+      );
+      expect(sql).toContain(
+        'WHERE h.version_id = $1 AND h.evaluador_id = o.evaluador_id',
+      );
+      expect(params).toEqual([
+        VERSION_ID,
+        [102, 103],
+        ['USUARIO_INACTIVO', 'SIN_ROL_EVALUADOR'],
+        'ACTIVACION',
+      ]);
+    });
+
+    it('no pisa un motivo ya registrado: solo actualiza filas sin motivo', async () => {
+      const t = dosOmitidos();
+
+      await t.activar();
+
+      expect(t.historial()[0].sql).toMatch(/AND h\.motivo_omision IS NULL$/);
+    });
+
+    it('nunca inserta: una versión sin historial sigue sin él', async () => {
+      const t = dosOmitidos();
+
+      const aviso = await t.activar();
+      await aviso.send();
+
+      expect(t.sentencias.filter((s) => /\bINSERT\b/i.test(s.sql))).toEqual([]);
+    });
+
+    it('sin archivados no toca el registro', async () => {
+      const t = crear([fila(1), fila(2)]);
+
+      await t.activar();
+
+      expect(t.historial()).toEqual([]);
+    });
+
+    it('sin filas en 5, como en una segunda activación, no escribe en el registro', async () => {
+      const t = crear([]);
+
+      await t.activar();
+
+      expect(t.historial()).toEqual([]);
+    });
+
+    it('un fallo al registrar se propaga y no se activa a nadie', async () => {
+      const t = dosOmitidos(new Error('sin tabla'));
+
+      await expect(t.activar()).rejects.toThrow('sin tabla');
+      expect(t.actualizacion()).toBeUndefined();
+      expect(t.eventEmitter.emit).not.toHaveBeenCalled();
+    });
   });
 
   it('el módulo hoja no importa Protocols ni Reception', () => {

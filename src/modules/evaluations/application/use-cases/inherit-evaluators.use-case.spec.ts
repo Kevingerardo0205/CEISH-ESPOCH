@@ -4,6 +4,7 @@ import { Logger } from '@nestjs/common';
 import { InheritEvaluatorsUseCase } from './inherit-evaluators.use-case';
 import type { EvaluatorCandidateRow } from '../../domain/ports/evaluation.repository.port';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
+import { EvaluatorInheritanceOrmEntity } from '../../infrastructure/database/entities/evaluator-inheritance.orm-entity';
 import type { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
 
@@ -100,9 +101,15 @@ function crearManager(filas: Fila[]) {
       getRepository: () => ({ save: guardarSinEntidad }),
     },
   } as unknown as EntityManager;
-  const guardadas = (): Array<Record<string, unknown>> =>
-    (save.mock.calls[0]?.[1] ?? []) as Array<Record<string, unknown>>;
-  return { manager, find, save, fueraDeTransaccion, guardadas };
+  const filasGuardadas = (entidad: unknown): Array<Record<string, unknown>> =>
+    save.mock.calls
+      .filter(([guardada]) => guardada === entidad)
+      .flatMap(([, rows]) => rows as Array<Record<string, unknown>>);
+  /** Copias guardadas en la versión nueva. */
+  const guardadas = () => filasGuardadas(EvaluationAssignmentOrmEntity);
+  /** Filas del registro de la herencia. */
+  const historial = () => filasGuardadas(EvaluatorInheritanceOrmEntity);
+  return { manager, find, save, fueraDeTransaccion, guardadas, historial };
 }
 
 function crear(candidatos: EvaluatorCandidateRow[] = []) {
@@ -179,8 +186,8 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
     ]);
   });
 
-  it('con 0 elegibles no guarda nada y devuelve los 4 omitidos', async () => {
-    const { manager, save } = crearManager(cuatro);
+  it('con 0 elegibles no copia a nadie, devuelve los 4 omitidos y los registra', async () => {
+    const { manager, guardadas, historial } = crearManager(cuatro);
     const { useCase } = crear(
       todos.map((c) => ({ ...c, hasEvaluatorRole: false })),
     );
@@ -189,7 +196,16 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
 
     expect(res.inherited).toEqual([]);
     expect(res.omitted).toHaveLength(4);
-    expect(save).not.toHaveBeenCalled();
+    expect(guardadas()).toEqual([]);
+    expect(
+      historial().map((r) => [
+        r.evaluatorId,
+        r.omissionReason,
+        r.omissionStage,
+      ]),
+    ).toEqual(
+      [201, 202, 203, 204].map((id) => [id, 'SIN_ROL_EVALUADOR', 'COPIA']),
+    );
   });
 
   it('sin asignaciones de origen no consulta candidatos ni guarda, y no es error', async () => {
@@ -256,13 +272,23 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
       'PERFIL_INACTIVO',
     ],
   ])('omite al evaluador: %s', async (_caso, cambios, motivo) => {
-    const { manager, save } = crearManager([fila(1, 201)]);
+    const { manager, guardadas, historial } = crearManager([fila(1, 201)]);
     const { useCase } = crear([elegible(201, cambios)]);
 
     const res = await useCase.execute(manager, PARAMS);
 
     expect(res.omitted).toEqual([{ evaluatorId: 201, reason: motivo }]);
-    expect(save).not.toHaveBeenCalled();
+    expect(guardadas()).toEqual([]);
+    expect(historial()).toStrictEqual([
+      {
+        versionId: NUEVA,
+        evaluatorId: 201,
+        sourceAssignmentId: 1,
+        profileId: 8,
+        omissionReason: motivo,
+        omissionStage: 'COPIA',
+      },
+    ]);
   });
 
   it('omite al evaluador que la consulta de candidatos no devuelve', async () => {
@@ -292,7 +318,7 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
   });
 
   it('origen sin perfil_id y persona elegible: se copia con perfil_id NULL', async () => {
-    const { manager, guardadas } = crearManager([
+    const { manager, guardadas, historial } = crearManager([
       fila(1, 201, { profileId: null as unknown as undefined }),
     ]);
     // Sin ningún perfil activo: la elegibilidad se decide solo por la persona.
@@ -303,6 +329,11 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
     expect(res.omitted).toEqual([]);
     expect(guardadas()).toHaveLength(1);
     expect(guardadas()[0].profileId).toBeNull();
+    expect(historial()[0]).toMatchObject({
+      profileId: null,
+      omissionReason: null,
+      omissionStage: null,
+    });
   });
 
   it.each([
@@ -311,7 +342,7 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
   ])(
     'origen sin perfil_id y persona %s: se omite',
     async (_caso, cambios, motivo) => {
-      const { manager, save } = crearManager([
+      const { manager, guardadas, historial } = crearManager([
         fila(1, 201, { profileId: null as unknown as undefined }),
       ]);
       const { useCase } = crear([elegible(201, cambios)]);
@@ -319,7 +350,13 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
       const res = await useCase.execute(manager, PARAMS);
 
       expect(res.omitted).toEqual([{ evaluatorId: 201, reason: motivo }]);
-      expect(save).not.toHaveBeenCalled();
+      expect(guardadas()).toEqual([]);
+      expect(historial()).toHaveLength(1);
+      expect(historial()[0]).toMatchObject({
+        profileId: null,
+        omissionReason: motivo,
+        omissionStage: 'COPIA',
+      });
     },
   );
 
@@ -330,7 +367,11 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
     await useCase.execute(manager, PARAMS);
 
     expect(find).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledTimes(1);
+    // El registro de la herencia y las copias.
+    expect(save.mock.calls.map(([entidad]) => entidad)).toEqual([
+      EvaluatorInheritanceOrmEntity,
+      EvaluationAssignmentOrmEntity,
+    ]);
     expect(fueraDeTransaccion).not.toHaveBeenCalled();
   });
 
@@ -373,6 +414,100 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
 
     expect(users.find).not.toHaveBeenCalled();
     expect(mailer.sendHtml).not.toHaveBeenCalled();
+  });
+});
+
+describe('InheritEvaluatorsUseCase.execute — registro de la herencia (TSK-015-N28-6c-1, RF-14.15)', () => {
+  const cuatro = [201, 202, 203, 204].map((id, i) => fila(i + 1, id));
+  const todos = [201, 202, 203, 204].map((id) => elegible(id));
+  const registro = (
+    sourceAssignmentId: number,
+    evaluatorId: number,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    versionId: NUEVA,
+    evaluatorId,
+    sourceAssignmentId,
+    profileId: 8,
+    omissionReason: null,
+    omissionStage: null,
+    ...extra,
+  });
+
+  it('guarda una fila por evaluador de origen; el heredado queda sin motivo ni momento', async () => {
+    const { manager, historial } = crearManager(cuatro);
+    const { useCase } = crear(todos);
+
+    await useCase.execute(manager, PARAMS);
+
+    expect(historial()).toStrictEqual([
+      registro(1, 201),
+      registro(2, 202),
+      registro(3, 203),
+      registro(4, 204),
+    ]);
+  });
+
+  it('con un omitido, solo esa fila lleva motivo y momento COPIA', async () => {
+    const { manager, historial } = crearManager(cuatro);
+    const { useCase } = crear([
+      ...todos.slice(0, 3),
+      elegible(204, { isActive: false }),
+    ]);
+
+    await useCase.execute(manager, PARAMS);
+
+    expect(historial()).toStrictEqual([
+      registro(1, 201),
+      registro(2, 202),
+      registro(3, 203),
+      registro(4, 204, {
+        omissionReason: 'USUARIO_INACTIVO',
+        omissionStage: 'COPIA',
+      }),
+    ]);
+  });
+
+  it('solo registra los orígenes 6 y 7, con la asignación de id mayor de cada evaluador', async () => {
+    const { manager, historial } = crearManager([
+      fila(10, 201, { statusId: AssignmentStatus.ASSIGNED, profileId: 6 }),
+      fila(12, 201),
+      fila(13, 202, { statusId: AssignmentStatus.SUGGESTED }),
+      fila(14, 203, { statusId: AssignmentStatus.ARCHIVED }),
+      fila(15, 204, { statusId: AssignmentStatus.REASIGNED_VENCIMIENTO }),
+      fila(16, 205, { statusId: AssignmentStatus.REASIGNED_COI }),
+    ]);
+    const { useCase } = crear(todos);
+
+    await useCase.execute(manager, PARAMS);
+
+    expect(historial()).toStrictEqual([registro(12, 201)]);
+  });
+
+  it('el registro se escribe con el EntityManager de la transacción', async () => {
+    const { manager, save, fueraDeTransaccion } = crearManager(cuatro);
+    const { useCase } = crear(todos);
+
+    await useCase.execute(manager, PARAMS);
+
+    expect(save).toHaveBeenCalledWith(
+      EvaluatorInheritanceOrmEntity,
+      expect.arrayContaining([
+        expect.objectContaining({ versionId: NUEVA, evaluatorId: 201 }),
+      ]),
+    );
+    expect(fueraDeTransaccion).not.toHaveBeenCalled();
+  });
+
+  it('un fallo al guardar el registro se propaga y no llega a copiar', async () => {
+    const { manager, save, guardadas } = crearManager(cuatro);
+    const { useCase } = crear(todos);
+    save.mockRejectedValueOnce(new Error('sin tabla'));
+
+    await expect(useCase.execute(manager, PARAMS)).rejects.toThrow('sin tabla');
+    // La única escritura intentada fue la del registro.
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(guardadas()).toEqual([]);
   });
 });
 
