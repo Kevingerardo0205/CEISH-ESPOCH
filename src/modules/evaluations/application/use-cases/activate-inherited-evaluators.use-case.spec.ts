@@ -457,6 +457,180 @@ describe('ActivateInheritedEvaluatorsUseCase (TSK-015-N28-6b)', () => {
     });
   });
 
+  describe('grupo completo (TSK-015-N28-6c-2, RF-14.12)', () => {
+    const intentar = (
+      t: ReturnType<typeof crear>,
+      cambios: { becameComplete?: boolean; declaration?: boolean } = {},
+    ) =>
+      t.useCase.attempt(t.manager, {
+        protocolId: PROTOCOLO_ID,
+        versionId: VERSION_ID,
+        protocolCode: 'CEISH-ZZ-1',
+        becameComplete: false,
+        ...cambios,
+      });
+
+    it.each<[string, Fila[], number, number, string | null]>([
+      ['faltan personas', grupo(), 3, 3, null],
+      ['número sin Sociedad civil', [fila(1), fila(2)], 2, 2, 'SOCIEDAD_CIVIL'],
+      [
+        'solo Sociedad civil',
+        [fila(1, SOCIEDAD_CIVIL), fila(2, SOCIEDAD_CIVIL)],
+        2,
+        2,
+        'NO_SOCIEDAD_CIVIL',
+      ],
+      [
+        'la fila sin perfil no vale como Sociedad civil',
+        [fila(1), fila(2, null)],
+        2,
+        2,
+        'SOCIEDAD_CIVIL',
+      ],
+      ['meta 1 exige 2', [fila(1, SOCIEDAD_CIVIL)], 1, 2, 'NO_SOCIEDAD_CIVIL'],
+      ['meta 0 exige 2', [fila(1, SOCIEDAD_CIVIL)], 0, 2, 'NO_SOCIEDAD_CIVIL'],
+    ])(
+      '%s: no activa, no fija plazos y devuelve el grupo',
+      async (_caso, filas, meta, requerido, falta) => {
+        const t = crear(filas, { meta });
+
+        const intento = await intentar(t);
+        await intento!.send();
+
+        expect(intento).toMatchObject({
+          activated: false,
+          goal: meta,
+          group: {
+            count: filas.length,
+            required: requerido,
+            missingComposition: falta,
+            complete: false,
+          },
+          declarationRejection: null,
+        });
+        expect(t.actualizacion()).toBeUndefined();
+        expect(t.sentencias.some((s) => s.sql.includes('NOW()'))).toBe(false);
+        expect(t.systemParams.get).not.toHaveBeenCalled();
+        expect(t.repo.findActiveConvocatoriaDeadline).not.toHaveBeenCalled();
+        expect(t.eventEmitter.emit).not.toHaveBeenCalled();
+      },
+    );
+
+    it('con meta 4 activa solo cuando las cuatro están y son elegibles', async () => {
+      const t = crear(
+        [fila(1), fila(2, SOCIEDAD_CIVIL), fila(3), fila(4, null)],
+        { meta: 4 },
+      );
+
+      const intento = await intentar(t);
+
+      expect(intento!.activated).toBe(true);
+      expect(t.actualizacion()).toBeDefined();
+    });
+
+    it('si la recepción no acaba de pasar a 10, no avisa a la Presidencia y sí a la Secretaría', async () => {
+      const t = crear(grupo(), {
+        candidatos: [candidato(101), candidato(102, { isActive: false })],
+      });
+
+      const aviso = await t.activar(false);
+      await aviso.send();
+
+      expect(t.notifyIncompleteGroup).not.toHaveBeenCalled();
+      expect(t.notifyOmitted).toHaveBeenCalledWith(expect.anything(), [
+        { evaluatorId: 102, reason: 'USUARIO_INACTIVO' },
+      ]);
+    });
+
+    it('con el grupo completo no avisa a la Presidencia aunque la recepción pase a 10', async () => {
+      const t = crear(grupo());
+
+      const aviso = await t.activar(true);
+      await aviso.send();
+
+      expect(t.notifyIncompleteGroup).not.toHaveBeenCalled();
+    });
+
+    it.each([6, 7, 26, 27])(
+      'con una fila en %i la versión está activada: attempt devuelve null y no cambia nada',
+      async (estado) => {
+        const t = crear(grupo(), { estados: [5, 5, estado] });
+
+        await expect(intentar(t)).resolves.toBeNull();
+
+        expect(t.sentencias).toHaveLength(1);
+        expect(t.repo.countOriginEvaluators).not.toHaveBeenCalled();
+      },
+    );
+
+    it('las filas archivadas no activan la versión', async () => {
+      const t = crear(grupo(), { estados: [5, 5, 8] });
+
+      await expect(intentar(t)).resolves.toMatchObject({ activated: true });
+    });
+
+    it('lee la activación, la meta y la elegibilidad con la transacción', async () => {
+      const t = crear(grupo());
+
+      await intentar(t);
+
+      expect(t.repo.findAssignmentsByVersionId).toHaveBeenCalledWith(
+        VERSION_ID,
+        t.manager,
+      );
+      expect(t.repo.countOriginEvaluators).toHaveBeenCalledWith(
+        PROTOCOLO_ID,
+        t.manager,
+      );
+      expect(t.repo.findEvaluatorCandidates).toHaveBeenCalledWith(
+        [101, 102],
+        t.manager,
+      );
+    });
+
+    describe('declaración «continuar con 2 o más»', () => {
+      it('activa por debajo de lo requerido', async () => {
+        const t = crear(grupo(), { meta: 4 });
+
+        const intento = await intentar(t, { declaration: true });
+
+        expect(intento).toMatchObject({
+          activated: true,
+          goal: 4,
+          group: { count: 2, required: 4, complete: false },
+          declarationRejection: null,
+        });
+        expect(t.actualizacion()).toBeDefined();
+      });
+
+      it.each<[string, Fila[], number, string]>([
+        ['menos de 2', [fila(1, SOCIEDAD_CIVIL)], 4, 'TOO_FEW'],
+        ['sin Sociedad civil', [fila(1), fila(2)], 4, 'COMPOSITION'],
+        ['lo requerido alcanzado', grupo(), 2, 'REQUIRED_REACHED'],
+      ])('%s: no activa y dice por qué', async (_c, filas, meta, motivo) => {
+        const t = crear(filas, { meta });
+
+        const intento = await intentar(t, { declaration: true });
+
+        expect(intento!.activated).toBe(false);
+        expect(intento!.declarationRejection).toMatchObject({ reason: motivo });
+        expect(t.actualizacion()).toBeUndefined();
+      });
+
+      it('cuenta solo las filas elegibles', async () => {
+        const t = crear(grupo(), {
+          meta: 4,
+          candidatos: [candidato(101), candidato(102, { isActive: false })],
+        });
+
+        const intento = await intentar(t, { declaration: true });
+
+        expect(intento!.declarationRejection).toEqual({ reason: 'TOO_FEW' });
+        expect(t.actualizacion()).toBeUndefined();
+      });
+    });
+  });
+
   it('el módulo hoja no importa Protocols ni Reception', () => {
     const imports = Reflect.getMetadata(
       'imports',

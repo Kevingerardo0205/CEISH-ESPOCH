@@ -785,6 +785,41 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
       expect(t.receptionRepository.save).not.toHaveBeenCalled();
     });
 
+    it.each<[number | null, boolean]>([
+      [9, true],
+      [11, true],
+      [null, true],
+      [10, false],
+    ])(
+      'con la recepción antes en %s entrega becameComplete %s a la activación',
+      async (previo, becameComplete) => {
+        const t = crearServicio(
+          crearProtocolo(aprobadoV2, VERSION_V2),
+          2,
+          previo as number,
+        );
+
+        await completar(t.service);
+
+        expect(t.inheritedEvaluators.activate.mock.calls[0][1]).toMatchObject({
+          becameComplete,
+        });
+      },
+    );
+
+    it('lee el estado previo de la recepción con FOR UPDATE, sin filtrar por estado', async () => {
+      const t = crearServicio(crearProtocolo(aprobadoV2, VERSION_V2), 2);
+
+      await completar(t.service);
+
+      expect(t.manager.query.mock.calls).toEqual([
+        [
+          'SELECT estado_id FROM recepcion.recepciones WHERE id = $1 FOR UPDATE',
+          [55],
+        ],
+      ]);
+    });
+
     it('en la v1 no activa ni abre la transacción y guarda el protocolo antes que la recepción', async () => {
       const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
 

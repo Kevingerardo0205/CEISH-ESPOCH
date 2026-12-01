@@ -568,7 +568,9 @@ describe('InheritEvaluatorsUseCase.notifyOmitted — aviso a la Secretaría (TSK
     expect(html).toContain('usuario inactivo o eliminado');
     expect(html).toContain('ZZ Dos (usuario 202)');
     expect(html).toContain('perfil de evaluación inactivo');
-    expect(html).toContain('Consulte a la Presidencia el reemplazo');
+    expect(html).toContain(
+      'Consulte a la Presidencia el reemplazo: la Presidencia lo designa y lo registra.',
+    );
   });
 
   it('deja constancia en el log con los usuarios omitidos', async () => {
@@ -619,6 +621,98 @@ describe('InheritEvaluatorsUseCase.notifyOmitted — aviso a la Secretaría (TSK
 
     await expect(
       useCase.notifyOmitted(protocolo, omitidos),
+    ).resolves.toBeUndefined();
+    expect(mailer.sendHtml).not.toHaveBeenCalled();
+  });
+});
+
+describe('InheritEvaluatorsUseCase.notifyIncompleteGroup — aviso a la Presidencia (TSK-015-N28-6c-2)', () => {
+  const protocolo = { protocolId: 7, protocolCode: 'CEISH-<ZZ>' };
+  const grupo = {
+    count: 1,
+    required: 4,
+    missingComposition: 'SOCIEDAD_CIVIL' as const,
+    complete: false,
+  };
+  const presidencia = [
+    { id: 1, institutionalEmail: 'pre1@zz.test' },
+    { id: 2, institutionalEmail: 'pre2@zz.test' },
+  ] as UserOrmEntity[];
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it('avisa solo a las cuentas activas de Presidencia con lo que falta', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockResolvedValue(presidencia);
+
+    await useCase.notifyIncompleteGroup(protocolo, grupo);
+
+    expect(users.find.mock.calls).toEqual([
+      [
+        {
+          where: { isActive: true, roles: { code: 'PRESIDENTE' } },
+          relations: ['roles'],
+          select: { id: true, institutionalEmail: true },
+        },
+      ],
+    ]);
+    expect(mailer.sendHtml.mock.calls.map(([email]) => email)).toEqual([
+      'pre1@zz.test',
+      'pre2@zz.test',
+    ]);
+    const [, asunto, html] = mailer.sendHtml.mock.calls[0];
+    expect(asunto).toBe(
+      'CEISH: falta completar evaluadores del protocolo CEISH-<ZZ>',
+    );
+    expect(html).toContain('CEISH-&lt;ZZ&gt;');
+    expect(html).toContain(
+      'falta completar evaluadores (1 de 4) · falta Sociedad civil',
+    );
+  });
+
+  it('sin código de protocolo usa S/C', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockResolvedValue(presidencia);
+
+    await useCase.notifyIncompleteGroup({ protocolId: 7 }, grupo);
+
+    expect(mailer.sendHtml.mock.calls[0][1]).toContain('protocolo S/C');
+  });
+
+  it('sin usuarios de Presidencia no envía y no falla', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockResolvedValue([]);
+
+    await expect(
+      useCase.notifyIncompleteGroup(protocolo, grupo),
+    ).resolves.toBeUndefined();
+    expect(mailer.sendHtml).not.toHaveBeenCalled();
+  });
+
+  it('un fallo de correo no se propaga y no impide avisar a los demás', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockResolvedValue(presidencia);
+    mailer.sendHtml.mockRejectedValueOnce(new Error('SMTP caído'));
+
+    await expect(
+      useCase.notifyIncompleteGroup(protocolo, grupo),
+    ).resolves.toBeUndefined();
+    expect(mailer.sendHtml).toHaveBeenCalledTimes(2);
+  });
+
+  it('un fallo al consultar destinatarios no se propaga', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockRejectedValue(new Error('sin conexión'));
+
+    await expect(
+      useCase.notifyIncompleteGroup(protocolo, grupo),
     ).resolves.toBeUndefined();
     expect(mailer.sendHtml).not.toHaveBeenCalled();
   });
