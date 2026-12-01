@@ -52,6 +52,8 @@ export const REPLENISHMENT_MESSAGES = {
   scheduled:
     'La versión ya está en una convocatoria y no admite reposición ni declaración.',
   tooFew: 'Se necesitan al menos 2 evaluadores elegibles.',
+  completeWaiting:
+    'Grupo completo; se activará cuando la recepción esté completa.',
 } as const;
 
 export type ReplenishmentExclusion =
@@ -386,10 +388,16 @@ export class ReplenishEvaluatorUseCase {
         activeCount: group.count,
         goal,
         required: group.required,
-        warnings:
-          activated || group.complete ? [] : [incompleteGroupPhrase(group)],
+        warnings: activated ? [] : [this.waitingWarning(group)],
       },
     };
+  }
+
+  /** Por qué la versión sigue sin activar: falta grupo, o está completo y falta la recepción. */
+  private waitingWarning(group: EvaluatorGroup): string {
+    return group.complete
+      ? REPLENISHMENT_MESSAGES.completeWaiting
+      : incompleteGroupPhrase(group);
   }
 
   /**
