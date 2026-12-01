@@ -77,6 +77,36 @@ describe('MailerNotificationAdapter (TSK-002-16)', () => {
     );
   });
 
+  // TSK-015-N28-6b (spec-003 RF-14.12 v1.7.9): asignación heredada sin perfil_id.
+  it.each([
+    [
+      'con perfil',
+      EvaluatorProfile.JURIDICO,
+      `<strong>CEISH-ZZ-1</strong> bajo el perfil de <strong>${EvaluatorProfile.JURIDICO}</strong>.</p>`,
+    ],
+    ['sin perfil', undefined, '<strong>CEISH-ZZ-1</strong>.</p>'],
+  ])(
+    '%s: la frase del perfil solo aparece si hay perfil',
+    async (_caso, perfil, esperado) => {
+      await adapter.handleEvaluatorAssignedEvent({
+        assignmentId: 'asg-103',
+        protocolId: 'prot-202',
+        evaluatorId: 'eval-305',
+        evaluatorEmail: 'evaluador@example.test',
+        protocolCode: 'CEISH-ZZ-1',
+        ...(perfil ? { evaluatorProfile: perfil } : {}),
+        isAssignedForAnnex10: false,
+        deadlineDate: null,
+      });
+
+      const [[{ html }]] = mailerServiceMock.sendMail.mock.calls as Array<
+        [{ html: string }]
+      >;
+      expect(html).toContain(esperado);
+      expect(html).not.toContain('undefined');
+    },
+  );
+
   it('should skip sending and log warning when evaluatorEmail is absent (TSK-002-N17)', async () => {
     const warnSpy = jest
       .spyOn(Logger.prototype, 'warn')
