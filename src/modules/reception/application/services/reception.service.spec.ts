@@ -90,7 +90,10 @@ function crearServicio(
   const receptionRepository = {
     findByProtocolId: jest.fn().mockResolvedValue(reception),
     findDocumentsByProtocolId: jest.fn().mockResolvedValue([]),
-    save: jest.fn().mockResolvedValue(reception),
+    save: jest.fn(() => {
+      pasos.push('guardar recepción');
+      return Promise.resolve(reception);
+    }),
     saveDocument: jest.fn().mockResolvedValue({ id: 99 }),
     generateCeishCode: jest.fn().mockResolvedValue('CEISH-1'),
     // TSK-015-N28-5: validateDocument busca el documento y registra la validación.
@@ -771,16 +774,28 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
       expect(t.receptionRepository.save).not.toHaveBeenCalled();
     });
 
-    it('en la v1 no activa ni abre la transacción', async () => {
+    it('en la v1 no activa ni abre la transacción y guarda el protocolo antes que la recepción', async () => {
       const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
 
       await completar(t.service);
 
+      expect(t.pasos).toEqual(['guardar protocolo', 'guardar recepción']);
       expect(t.receptionRepository.save).toHaveBeenCalledWith(
         expect.objectContaining({ statusId: 10 }),
       );
       expect(t.dataSource.transaction).not.toHaveBeenCalled();
       expect(t.inheritedEvaluators.activate).not.toHaveBeenCalled();
+    });
+
+    it('en la v1, si falla el guardado del protocolo, la recepción no se guarda', async () => {
+      const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
+      t.protocolRepository.save.mockRejectedValueOnce(
+        new Error('código duplicado'),
+      );
+
+      await expect(completar(t.service)).rejects.toThrow('código duplicado');
+
+      expect(t.receptionRepository.save).not.toHaveBeenCalled();
     });
 
     it('si la activación falla, el error sale, no hay avisos ni correos y el protocolo no se guarda', async () => {
