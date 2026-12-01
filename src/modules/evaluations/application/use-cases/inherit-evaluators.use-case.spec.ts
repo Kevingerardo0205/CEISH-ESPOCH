@@ -3,7 +3,7 @@ import { In } from 'typeorm';
 import { Logger } from '@nestjs/common';
 import { InheritEvaluatorsUseCase } from './inherit-evaluators.use-case';
 import type { EvaluatorCandidateRow } from '../../domain/ports/evaluation.repository.port';
-import type { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
+import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
 import type { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
 
@@ -85,13 +85,20 @@ function crearManager(filas: Fila[]) {
   const save = jest.fn((_entity: unknown, rows: object[]) =>
     Promise.resolve(rows.map((r, i) => ({ id: 500 + i, ...r }))),
   );
-  // Escritura fuera de la transacción: no debe usarse nunca.
-  const fueraDeTransaccion = jest.fn();
+  // Escritura fuera de la transacción: operativa para que usarla falle por aserción; nunca debe pasar.
+  const fueraDeTransaccion = jest.fn((_entity: unknown, rows: object[]) =>
+    Promise.resolve(rows.map((r, i) => ({ id: 900 + i, ...r }))),
+  );
+  const guardarSinEntidad = (rows: object[]) =>
+    fueraDeTransaccion(EvaluationAssignmentOrmEntity, rows);
   const manager = {
     find,
     create,
     save,
-    connection: { manager: { save: fueraDeTransaccion } },
+    connection: {
+      manager: { save: fueraDeTransaccion },
+      getRepository: () => ({ save: guardarSinEntidad }),
+    },
   } as unknown as EntityManager;
   const guardadas = (): Array<Record<string, unknown>> =>
     (save.mock.calls[0]?.[1] ?? []) as Array<Record<string, unknown>>;
@@ -325,6 +332,34 @@ describe('InheritEvaluatorsUseCase.execute — copia (TSK-015-N28-6a, RF-14.5)',
     expect(find).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenCalledTimes(1);
     expect(fueraDeTransaccion).not.toHaveBeenCalled();
+  });
+
+  it('la copia se guarda con el EntityManager recibido y no con un repositorio global', async () => {
+    const { manager, save, fueraDeTransaccion } = crearManager(cuatro);
+    // Repositorio global completo: la copia anterior a N28-6a escribía por aquí.
+    const repositorioGlobal = {
+      findEvaluatorCandidates: jest.fn().mockResolvedValue(todos),
+      saveAssignmentsTransaction: jest.fn((rows: object[]) =>
+        Promise.resolve(rows.map((r, i) => ({ id: 900 + i, ...r }))),
+      ),
+    };
+    const useCase = new InheritEvaluatorsUseCase(
+      repositorioGlobal,
+      { find: jest.fn() },
+      { sendHtml: jest.fn() },
+    );
+
+    const res = await useCase.execute(manager, PARAMS);
+
+    expect(repositorioGlobal.saveAssignmentsTransaction).not.toHaveBeenCalled();
+    expect(fueraDeTransaccion).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledWith(
+      EvaluationAssignmentOrmEntity,
+      expect.arrayContaining([
+        expect.objectContaining({ versionId: NUEVA, evaluatorId: 201 }),
+      ]),
+    );
+    expect(res.inherited.map((r) => r.id)).toEqual([500, 501, 502, 503]);
   });
 
   it('copiar no envía correos ni consulta destinatarios', async () => {
