@@ -26,6 +26,7 @@ import { AuditLogOrmEntity } from '../../../audit/infrastructure/database/audit-
 import { omitSecrets } from '../../../../shared/utils/omit-secrets';
 
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
+import { ACTIVATED_VERSION_STATES } from '../../domain/services/replenishment-rules';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
 import { ConvocatoriaStatus } from '../database/entities/convocatoria.orm-entity';
 import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
@@ -883,6 +884,31 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
       [versionId, ConvocatoriaStatus.CANCELADA],
     );
     return rows.length > 0;
+  }
+
+  async findWaitingProtocolIds(): Promise<number[]> {
+    // Mismos criterios que `isVersionScheduled` y que la «versión activada» de replenishment-rules.
+    const rows = await this.dataSource.query<Array<{ id: string | number }>>(
+      `SELECT p.id
+         FROM public.protocolos p
+         JOIN public.versiones_protocolo vp ON vp.id = p.version_actual_id
+        WHERE p.eliminado_en IS NULL
+          AND vp.numero_version > 1
+          AND NOT EXISTS (
+            SELECT 1 FROM evaluacion.asignaciones_evaluacion a
+             WHERE a.version_id = vp.id AND a.estado_id = ANY($1::int[]))
+          AND NOT EXISTS (
+            SELECT 1
+              FROM evaluacion.convocatoria_protocolos cp
+              JOIN evaluacion.convocatorias c ON c.id = cp.convocatoria_id
+             WHERE cp.version_id = vp.id AND cp.eliminado_en IS NULL AND c.estado <> $2)
+        ORDER BY p.id`,
+      [
+        ACTIVATED_VERSION_STATES.map((state) => +state),
+        ConvocatoriaStatus.CANCELADA,
+      ],
+    );
+    return rows.map((row) => Number(row.id));
   }
 
   async hasAssignmentInProtocol(

@@ -14,6 +14,8 @@ import {
 import { BusinessDayCalculator } from '../../../../shared/services/deadline-calculator.service';
 import { CalculateMeetingDatesService } from './calculate-meeting-dates.service';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
+import { incompleteGroupPhrase } from '../../domain/services/replenishment-rules';
+import { GetEvaluatorReplenishmentUseCase } from '../use-cases/get-evaluator-replenishment.use-case';
 
 export interface EligibleVersionAlert {
   versionId: number;
@@ -31,6 +33,7 @@ export class UnscheduledProtocolsAlertService {
     private readonly emailService: IEmailServicePort,
     private readonly userRepository: IUserRepository,
     private readonly systemParams: SystemParamsService,
+    private readonly replenishment: GetEvaluatorReplenishmentUseCase,
   ) {}
 
   @Cron('0 8 * * *', { timeZone: 'America/Guayaquil' })
@@ -51,8 +54,10 @@ export class UnscheduledProtocolsAlertService {
       SP_DIAS_ALERTA_NORMATIVO_SIN_CONVOCATORIA,
     );
 
-    const snapshots =
-      await this.meetingRepository.findAssignedVersionsWithoutScheduledMeeting();
+    const snapshots = this.withWaitingVersions(
+      await this.meetingRepository.findAssignedVersionsWithoutScheduledMeeting(),
+      await this.findWaitingGroupReasons(),
+    );
     if (!snapshots.length) {
       this.logger.log(
         'TSK-002-N03: sin protocolos sin convocatoria — sin alerta',
@@ -107,6 +112,63 @@ export class UnscheduledProtocolsAlertService {
     );
   }
 
+  /**
+   * TSK-015-N28-6c-3 (spec-003 RF-14.15): versiones en espera con la recepción en 10 y el grupo
+   * incompleto («Falta completar evaluadores»), con su motivo «falta completar evaluadores (n de m)»
+   * y lo que falte de la composición. Un fallo se registra y la alerta sigue sin ellas.
+   */
+  private async findWaitingGroupReasons(): Promise<
+    Array<{ versionId: number; protocolCode: string; reason: string }>
+  > {
+    try {
+      const waiting = await this.replenishment.listWaiting();
+      return waiting
+        .filter((version) => version.stage !== null)
+        .map((version) => ({
+          versionId: version.versionId,
+          protocolCode: version.protocolCode ?? String(version.protocolId),
+          reason: incompleteGroupPhrase({
+            count: version.activeCount,
+            required: version.required,
+            missingComposition: version.missingComposition,
+            complete: false,
+          }),
+        }));
+    } catch (error) {
+      this.logger.error(
+        'TSK-002-N03: no se pudieron listar las versiones en espera',
+        error,
+      );
+      return [];
+    }
+  }
+
+  /** Marca las versiones ya presentes y agrega las que no tienen filas activas (H8). */
+  private withWaitingVersions(
+    snapshots: UnscheduledVersionInfo[],
+    waiting: Array<{ versionId: number; protocolCode: string; reason: string }>,
+  ): UnscheduledVersionInfo[] {
+    const reasonByVersion = new Map(waiting.map((w) => [w.versionId, w]));
+    const merged = snapshots.map((snap) => ({
+      ...snap,
+      waitingGroupReason: reasonByVersion.get(snap.versionId)?.reason,
+    }));
+    const present = new Set(snapshots.map((snap) => snap.versionId));
+    for (const version of waiting) {
+      if (present.has(version.versionId)) continue;
+      merged.push({
+        versionId: version.versionId,
+        protocolCode: version.protocolCode,
+        reviewDeadline: null,
+        reviewDeadlineExpired: false,
+        reviewType: undefined,
+        receptionDate: undefined,
+        waitingGroupReason: version.reason,
+      });
+    }
+    return merged;
+  }
+
   evaluateEligibility(
     snapshots: UnscheduledVersionInfo[],
     now: Date,
@@ -116,6 +178,15 @@ export class UnscheduledProtocolsAlertService {
     const alerts: EligibleVersionAlert[] = [];
 
     for (const snap of snapshots) {
+      // TSK-015-N28-6c-3: una versión en espera alerta por lo que le falta al grupo, sin plazos.
+      if (snap.waitingGroupReason) {
+        alerts.push({
+          versionId: snap.versionId,
+          protocolCode: snap.protocolCode,
+          reason: snap.waitingGroupReason,
+        });
+        continue;
+      }
       const cond1 = this.checkCondition1(snap, now, diasMax);
       const cond2 = this.checkCondition2(
         snap.reviewType,

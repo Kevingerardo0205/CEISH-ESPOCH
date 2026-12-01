@@ -87,8 +87,23 @@ export interface ReplenishmentStatus {
   }>;
 }
 
+/** Fila de la lista de versiones en espera (TSK-015-N28-6c-3); campos de `ReplenishmentStatus`. */
+export interface WaitingVersionSummary {
+  protocolId: number;
+  protocolCode: string | null;
+  versionId: number;
+  versionNumber: number;
+  stage: typeof INCOMPLETE_GROUP_STAGE | null;
+  missingComposition: MissingComposition | null;
+  /** Filas elegibles en 5. */
+  activeCount: number;
+  goal: number;
+  required: number;
+}
+
 export type GetEvaluatorReplenishmentRepository = Pick<
   IEvaluationRepository,
+  | 'findWaitingProtocolIds'
   | 'findReplenishmentContext'
   | 'findAssignmentsByVersionId'
   | 'isVersionScheduled'
@@ -124,6 +139,55 @@ export class GetEvaluatorReplenishmentUseCase {
   ) {}
 
   public async execute(protocolId: number): Promise<ReplenishmentStatus> {
+    const derived = await this.derive(protocolId);
+    return {
+      ...derived.status,
+      candidates: await this.candidates(
+        protocolId,
+        derived.principalInvestigatorId,
+        derived.assignments,
+      ),
+    };
+  }
+
+  /**
+   * TSK-015-N28-6c-3: versiones en espera (vigente mayor que 1, sin activar ni agendar) con la
+   * misma etapa y composición del `GET` de estado, sin los candidatos (que son costosos). Lista de
+   * pendientes de la Presidencia y alerta de no agendados.
+   */
+  public async listWaiting(): Promise<WaitingVersionSummary[]> {
+    const protocolIds = await this.repository.findWaitingProtocolIds();
+    const summaries: WaitingVersionSummary[] = [];
+    // En serie: cada derivación consulta la base y no debe acaparar el pool.
+    for (const protocolId of protocolIds) {
+      const derived = await this.derive(protocolId);
+      if (!derived.waiting || derived.status.scheduled) continue;
+      summaries.push({
+        protocolId,
+        protocolCode: derived.protocolCode,
+        versionId: derived.status.versionId,
+        versionNumber: derived.status.versionNumber,
+        stage: derived.status.stage,
+        missingComposition: derived.status.missingComposition,
+        activeCount: derived.activeCount,
+        goal: derived.status.goal,
+        required: derived.status.required,
+      });
+    }
+    return summaries;
+  }
+
+  private async derive(protocolId: number): Promise<{
+    status: Omit<ReplenishmentStatus, 'candidates'>;
+    assignments: Awaited<
+      ReturnType<IEvaluationRepository['findAssignmentsByVersionId']>
+    >;
+    principalInvestigatorId: number | null;
+    protocolCode: string | null;
+    /** Filas elegibles en 5: la «n» de «n de m». */
+    activeCount: number;
+    waiting: boolean;
+  }> {
     const context = await this.repository.findReplenishmentContext(protocolId);
     if (!context) {
       throw new NotFoundException(PRECONDITION_MESSAGES.PROTOCOL_NOT_FOUND);
@@ -174,7 +238,7 @@ export class GetEvaluatorReplenishmentUseCase {
       ).length;
     }
 
-    return {
+    const status: Omit<ReplenishmentStatus, 'candidates'> = {
       protocolId,
       versionId,
       versionNumber,
@@ -198,14 +262,17 @@ export class GetEvaluatorReplenishmentUseCase {
         reason: o.reason,
         stage: o.stage,
       })),
-      candidates: await this.candidates(
-        protocolId,
-        context.principalInvestigatorId,
-        assignments,
-      ),
       assignments: rows.filter((r) =>
         ACTIVE_ASSIGNMENT_STATES.some((state) => +state === r.statusId),
       ),
+    };
+    return {
+      status,
+      assignments,
+      principalInvestigatorId: context.principalInvestigatorId,
+      protocolCode: context.protocolCode,
+      activeCount: group.count,
+      waiting,
     };
   }
 

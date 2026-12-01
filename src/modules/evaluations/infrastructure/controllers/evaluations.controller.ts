@@ -155,6 +155,18 @@ export class EvaluationsController {
     return this.evaluationsService.getProtocolsPendingPeerAssignment();
   }
 
+  // Ruta de dos segmentos: no choca con `protocols/:protocolId/replenishment` (tres).
+  @Get('protocols/pending-replenishment')
+  @Roles('SECRETARIA', 'PRESIDENTE')
+  @Permissions(Permission.EVALUATORS_ASSIGN)
+  @ApiOperation({
+    summary:
+      'Versiones en espera de completar su grupo de evaluadores (versión vigente mayor que 1, sin activar ni agendar): protocolo, versión, etapa, composición que falta, activos, meta y requeridos (spec-003 RF-14.15, TSK-015-N28-6c-3)',
+  })
+  async getProtocolsPendingReplenishment() {
+    return this.getEvaluatorReplenishmentUseCase.listWaiting();
+  }
+
   @Post('protocols/:id/assign-peer-evaluators')
   @Roles('PRESIDENTE')
   @Permissions(Permission.EVALUATORS_ASSIGN)

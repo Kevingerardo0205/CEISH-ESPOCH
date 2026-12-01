@@ -181,6 +181,11 @@ export abstract class IEvaluationRepository {
     versionId: number,
     transaction?: unknown,
   ): Promise<boolean>;
+  /**
+   * Protocolos cuya versión vigente es mayor que 1, no está activada (sin filas en 6, 7, 26 ni 27)
+   * ni agendada: las versiones en espera (TSK-015-N28-6c-3).
+   */
+  abstract findWaitingProtocolIds(): Promise<number[]>;
   /** ¿La persona tiene en alguna versión del protocolo una asignación en `statusId`? */
   abstract hasAssignmentInProtocol(
     protocolId: number,

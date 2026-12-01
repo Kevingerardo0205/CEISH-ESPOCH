@@ -65,6 +65,11 @@ export interface UnscheduledVersionInfo {
   reviewDeadlineExpired: boolean;
   reviewType: string | undefined;
   receptionDate: Date | undefined;
+  /**
+   * TSK-015-N28-6c-3: motivo «falta completar evaluadores (n de m)» de una versión en espera.
+   * Lo agrega el servicio de la alerta; el repositorio no lo llena.
+   */
+  waitingGroupReason?: string;
 }
 
 export interface CreateMeetingParams {
