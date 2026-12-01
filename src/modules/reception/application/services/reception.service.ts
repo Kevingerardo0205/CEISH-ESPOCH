@@ -98,13 +98,17 @@ export class ReceptionService {
   /**
    * Único punto que guarda una recepción en COMPLETO (10). TSK-015-N28-6b (RF-14.12): en una
    * versión mayor que 1, el guardado y la activación de los evaluadores heredados comparten una
-   * transacción; si falla, la recepción no queda en 10. Los avisos van después del commit.
+   * transacción que va antes del guardado del protocolo; si falla, la recepción no queda en 10.
+   * Los avisos van después del commit. En la v1 se conserva el orden anterior: protocolo y luego
+   * recepción. `guardarProtocolo` llega solo cuando hay un código CEISH nuevo que guardar.
    */
   private async guardarRecepcionCompleta(
     reception: ReceptionOrmEntity,
     protocol: { id: number; ceishCode?: string | null },
+    guardarProtocolo?: () => Promise<unknown>,
   ): Promise<ReceptionOrmEntity> {
     if ((reception.version.versionNumber ?? 1) <= 1) {
+      await guardarProtocolo?.();
       return this.receptionRepository.save(reception);
     }
     const { saved, notice } = await this.dataSource.transaction(
@@ -118,6 +122,7 @@ export class ReceptionService {
       }),
     );
     await notice.send();
+    await guardarProtocolo?.();
     return saved;
   }
 
@@ -376,11 +381,13 @@ export class ReceptionService {
           now.getFullYear(),
         );
       }
-      // La recepción (y la activación en v>1) se confirma antes de guardar el protocolo.
-      await this.guardarRecepcionCompleta(reception, protocol);
-      if (requiereCodigo) {
-        await this.protocolRepository.save(protocol);
-      }
+      await this.guardarRecepcionCompleta(
+        reception,
+        protocol,
+        requiereCodigo
+          ? () => this.protocolRepository.save(protocol)
+          : undefined,
+      );
 
       // CRÍTICO 4: Crear automáticamente la Versión 1 en versiones_protocolo
       const existingVersion = await this.versionRepository.findOne({
@@ -831,14 +838,11 @@ export class ReceptionService {
           now.getFullYear(),
         );
       }
-      // La recepción (y la activación en v>1) se confirma antes de guardar el protocolo.
-      saved = await this.guardarRecepcionCompleta(reception, {
-        id: protocolId,
-        ceishCode: protocolForCode?.ceishCode,
-      });
-      if (sinCodigo) {
-        await this.protocolRepository.save(sinCodigo);
-      }
+      saved = await this.guardarRecepcionCompleta(
+        reception,
+        { id: protocolId, ceishCode: protocolForCode?.ceishCode },
+        sinCodigo ? () => this.protocolRepository.save(sinCodigo) : undefined,
+      );
 
       // CRÍTICO 4: Crear automáticamente la Versión 1 en versiones_protocolo
       const existingVersion = await this.versionRepository.findOne({
