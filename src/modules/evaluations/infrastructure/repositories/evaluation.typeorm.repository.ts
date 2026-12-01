@@ -703,6 +703,16 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
         return await fail('VERSION_MISMATCH');
       }
 
+      // TSK-015-N28-6c-3 (spec-003 RF-14.15, P9): en una versión mayor que 1 los evaluadores no se
+      // asignan por esta ruta, se reponen; va antes de leer la recepción y las asignaciones.
+      const versionRows = (await queryRunner.query(
+        `SELECT v.numero_version FROM public.versiones_protocolo v WHERE v.id = $1`,
+        [versionId],
+      )) as Array<{ numero_version: number | string | null }>;
+      if (Number(versionRows[0]?.numero_version ?? 1) > 1) {
+        return await fail('REPLENISHMENT_REQUIRED');
+      }
+
       const reception = (await queryRunner.query(
         `SELECT 1 FROM recepcion.recepciones r
           WHERE r.version_id = $1 AND r.estado_id = $2

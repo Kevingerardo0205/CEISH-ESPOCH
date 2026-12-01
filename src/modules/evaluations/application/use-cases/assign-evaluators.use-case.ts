@@ -109,6 +109,8 @@ export const PRECONDITION_MESSAGES: Record<
   NO_ACTIVE_VERSION: 'El protocolo no tiene una versión activa para asignar.',
   VERSION_MISMATCH:
     'La versión indicada no es la versión activa del protocolo.',
+  REPLENISHMENT_REQUIRED:
+    'El protocolo está en una versión posterior a la primera; los evaluadores no se asignan por esta ruta. Use la reposición de evaluadores (POST /evaluations/protocols/:protocolId/replenishment).',
   RECEPTION_NOT_COMPLETE:
     'La recepción de la versión activa del protocolo no está completa.',
   TERMS_NOT_ACCEPTED:
