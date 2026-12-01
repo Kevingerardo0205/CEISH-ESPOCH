@@ -4,6 +4,8 @@
  * extra, composición y archivado, correos, auditoría, v3 con una fila más que el tope, rollback y
  * concurrencia reteniendo la fila del protocolo o de la recepción desde otra conexión.
  * Requiere la migración 2000000000007.
+ * TSK-015-N28-6c-3 (bloque final): 409 de las rutas de asignación, piso y composición de createMeeting,
+ * lista pending-replenishment y alerta de no agendados con la v2 en espera.
  * Datos ZZ_TEST_N28_6C2_ en ceish_test_db. Residuos = 0. Correo y almacenamiento simulados; la
  * auditoría es la real.
  */
@@ -51,6 +53,7 @@ import { ProtocolOrmEntity } from '../src/modules/protocols/infrastructure/datab
 import { AuditService } from '../src/modules/audit/application/services/audit.service';
 import { RequirementsService } from '../src/modules/protocols/application/services/requirements.service';
 import { StudyTypeCode } from '../src/modules/protocols/domain/enums/study-type.enum';
+import { UnscheduledProtocolsAlertService } from '../src/modules/evaluations/application/services/unscheduled-protocols-alert.service';
 import { EvaluationTypeOrmRepository } from '../src/modules/evaluations/infrastructure/repositories/evaluation.typeorm.repository';
 import {
   EvaluatorProfile,
@@ -163,6 +166,7 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
     sendRiskDiscrepancyAlert: jest.fn(),
     sendRiskLevelDesignated: jest.fn(),
     notifyPresidentNewProtocol: jest.fn(),
+    sendUnscheduledProtocolsAlert: jest.fn(),
   };
 
   const api = () => request(app.getHttpServer() as Server);
@@ -182,6 +186,8 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
     for (const sql of [
       `DELETE FROM recepcion.documentos WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM recepcion.recepciones WHERE version_id IN (${VERSIONES})`,
+      // 6c-3: una convocatoria creada por createMeeting (con otra numeración) se localiza por sus versiones.
+      `DELETE FROM evaluacion.convocatorias WHERE id IN (SELECT convocatoria_id FROM evaluacion.convocatoria_protocolos WHERE version_id IN (${VERSIONES}))`,
       // La cascada borra las filas de convocatoria_protocolos.
       `DELETE FROM evaluacion.convocatorias WHERE starts_with(numero_convocatoria, '${CONVOCATORIA}')`,
       `DELETE FROM sistema.notificaciones WHERE usuario_id IN (${USUARIOS})`,
@@ -223,6 +229,9 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
          UNION ALL
          SELECT 'evaluacion.convocatorias', count(*)::int
            FROM evaluacion.convocatorias WHERE starts_with(numero_convocatoria, '${CONVOCATORIA}')
+         UNION ALL
+         SELECT 'evaluacion.convocatoria_protocolos', count(*)::int
+           FROM evaluacion.convocatoria_protocolos WHERE version_id = ANY($1::int[])
          UNION ALL
          SELECT 'evaluacion.asignaciones_evaluacion', count(*)::int
            FROM evaluacion.asignaciones_evaluacion WHERE version_id = ANY($1::int[])
@@ -1601,5 +1610,469 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
       expect(await estados(v2Id)).toEqual([['J1', 5]]);
       expect(avisosPresidencia(nombre)).toHaveLength(1);
     }, 120_000);
+  });
+
+  describe('TSK-015-N28-6c-3 — rutas de asignación, createMeeting, lista y alerta', () => {
+    const REPONER =
+      'El protocolo está en una versión posterior a la primera; los evaluadores no se asignan por esta ruta. Use la reposición de evaluadores (POST /evaluations/protocols/:protocolId/replenishment).';
+    const URL_LISTA = '/api/evaluations/protocols/pending-replenishment';
+    const SIN_PERFIL = null;
+
+    const tipoRevision = async (
+      protocoloId: number,
+    ): Promise<string | null> => {
+      const [p] = await consulta<{ tipo_revision: string | null }>(
+        `SELECT tipo_revision FROM public.protocolos WHERE id = $1`,
+        [protocoloId],
+      );
+      return p.tipo_revision;
+    };
+
+    /** Recepción completa y términos aceptados: lo único que antes frenaba la asignación. */
+    async function listoParaAsignar(
+      protocoloId: number,
+      versionId: number,
+    ): Promise<void> {
+      await ponerRecepcion(versionId, COMPLETO);
+      await ds.query(
+        `UPDATE public.protocolos
+            SET sometimiento_tiempos_aceptado = true, tipo_revision = 'EXPEDITA'
+          WHERE id = $1`,
+        [protocoloId],
+      );
+    }
+
+    const cuerpoAsignar = (protocoloId: number) => ({
+      protocolId: protocoloId,
+      reviewType: 'PLENO',
+      evaluators: [persona('S1'), persona('J3')],
+    });
+    const asignarPorRuta = (
+      ruta: 'assign' | 'assign-peer-evaluators',
+      id: number,
+    ) =>
+      ruta === 'assign'
+        ? api()
+            .post('/api/evaluations/assign')
+            .set(auth('PRE'))
+            .send(cuerpoAsignar(id))
+        : api()
+            .post(`/api/evaluations/protocols/${id}/assign-peer-evaluators`)
+            .set(auth('PRE'))
+            .send(cuerpoAsignar(id));
+
+    describe('rutas de asignación en versión mayor que 1', () => {
+      it.each([
+        ['assign', 'sin filas'],
+        ['assign-peer-evaluators', 'sin filas'],
+        ['assign', 'con filas en 5'],
+        ['assign-peer-evaluators', 'con filas en 5'],
+      ] as const)(
+        'POST %s sobre una v2 %s: 409, sin escribir filas ni tipo_revision',
+        async (ruta, caso) => {
+          const nombre = `asig-${ruta}-${caso}`.replace(/ /g, '-');
+          const { protocoloId, v2Id } = await enVersion2(nombre, ['J1', 'J2']);
+          if (caso === 'sin filas') {
+            await ds.query(
+              `DELETE FROM evaluacion.asignaciones_evaluacion WHERE version_id = $1`,
+              [v2Id],
+            );
+          }
+          await listoParaAsignar(protocoloId, v2Id);
+          const antes = await foto(protocoloId);
+          sendHtml.mockClear();
+
+          const res = await asignarPorRuta(ruta, protocoloId);
+
+          expect([res.status, mensaje(res)]).toEqual([409, REPONER]);
+          expect(await foto(protocoloId)).toEqual(antes);
+          expect(await tipoRevision(protocoloId)).toBe('EXPEDITA');
+          expect(sendHtml).not.toHaveBeenCalled();
+        },
+        60_000,
+      );
+
+      it.each(['assign', 'assign-peer-evaluators'] as const)(
+        'POST %s sobre la versión 1 sigue asignando (6c-3 no cambia la v1)',
+        async (ruta) => {
+          const { protocoloId, v1Id } = await protocolo(`asig-v1-${ruta}`, []);
+          await listoParaAsignar(protocoloId, v1Id);
+          // Sin filas previas: la v1 de este caso nunca tuvo evaluadores.
+
+          const res = await asignarPorRuta(ruta, protocoloId);
+
+          expect(res.status).toBe(201);
+          expect([...(await estados(v1Id))].sort()).toEqual([
+            ['J3', 6],
+            ['S1', 6],
+          ]);
+          expect(await tipoRevision(protocoloId)).toBe('PLENO');
+        },
+        60_000,
+      );
+    });
+
+    describe('createMeeting: piso de 2 y composición', () => {
+      const AGENDA = {
+        sessionType: 'ORDINARIA',
+        meetingDate: '2027-03-15T14:00:00.000Z',
+      };
+      const agendar = (versiones: number[]) =>
+        api()
+          .post('/api/evaluations/meetings')
+          .set(auth('SEC'))
+          .send({ ...AGENDA, protocolVersionIds: versiones });
+
+      const VENCIDA = () => new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+      const VIGENTE = () => new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+
+      /**
+       * v2 con exactamente esas filas, todas con `fecha_limite_revision` (vencida o vigente): así
+       * el 409 de plazo no interviene y se prueba el piso. `null` en el perfil = fila sin perfil.
+       */
+      async function conFilas(
+        nombre: string,
+        lista: Array<[string, number, boolean]>,
+        plazo: Date = VENCIDA(),
+      ): Promise<{ protocoloId: number; v2Id: number }> {
+        const { protocoloId, v2Id } = await enVersion2(nombre, ['J1', 'J2']);
+        await ds.query(
+          `DELETE FROM evaluacion.asignaciones_evaluacion WHERE version_id = $1`,
+          [v2Id],
+        );
+        for (const [clave, estado, conPerfil] of lista) {
+          await ds.query(
+            `INSERT INTO evaluacion.asignaciones_evaluacion
+               (version_id, evaluador_id, estado_id, perfil_id, es_asignado_anexo_10,
+                fecha_limite_revision)
+             VALUES ($1, $2, $3, $4, false, $5)`,
+            [
+              v2Id,
+              evaluadores[clave].id,
+              estado,
+              conPerfil ? perfiles[clave].id : SIN_PERFIL,
+              plazo,
+            ],
+          );
+        }
+        return { protocoloId, v2Id };
+      }
+
+      const lineaPiso = (nombre: string, k: number) =>
+        `El protocolo ${codigoDe(nombre)} (versión 2) tiene ${k} evaluador(es) con asignación vigente; se requieren al menos 2 para agendarlo.`;
+      const lineaComposicion = (nombre: string, falta: string) =>
+        `El protocolo ${codigoDe(nombre)} (versión 2) no cumple la composición de evaluadores: ${falta}.`;
+      const SC = 'falta Sociedad civil';
+      const NO_SC = 'falta una persona que no sea de Sociedad civil';
+
+      async function esperarRechazoAgenda(
+        protocoloId: number,
+        versiones: number[],
+        texto: string,
+      ): Promise<void> {
+        const antes = await foto(protocoloId);
+        const res = await agendar(versiones);
+        expect([res.status, mensaje(res)]).toEqual([
+          409,
+          `GRUPO_EVALUADORES_INCOMPLETO: ${texto}`,
+        ]);
+        expect(await foto(protocoloId)).toEqual(antes);
+        const [{ n }] = await consulta<{ n: number }>(
+          `SELECT count(*)::int AS n FROM evaluacion.convocatoria_protocolos
+            WHERE version_id = ANY($1::int[])`,
+          [versiones],
+        );
+        expect(n).toBe(0);
+      }
+
+      it('1 fila en 6 de Sociedad civil: piso y falta quien no lo sea', async () => {
+        const nombre = 'piso-1-sc';
+        const { protocoloId, v2Id } = await conFilas(nombre, [['S1', 6, true]]);
+
+        await esperarRechazoAgenda(
+          protocoloId,
+          [v2Id],
+          `${lineaPiso(nombre, 1)} ${lineaComposicion(nombre, NO_SC)}`,
+        );
+      }, 60_000);
+
+      it('1 fila en 6 que no es de Sociedad civil: piso y falta Sociedad civil', async () => {
+        const nombre = 'piso-1-j';
+        const { protocoloId, v2Id } = await conFilas(nombre, [['J1', 6, true]]);
+
+        await esperarRechazoAgenda(
+          protocoloId,
+          [v2Id],
+          `${lineaPiso(nombre, 1)} ${lineaComposicion(nombre, SC)}`,
+        );
+      }, 60_000);
+
+      it('las filas en 5 no cuentan: 0 en 6/7 con 2 en 5 (plazo vencido) → piso con 0', async () => {
+        const nombre = 'piso-solo-5';
+        const { protocoloId, v2Id } = await conFilas(nombre, [
+          ['J1', 5, true],
+          ['S1', 5, true],
+        ]);
+
+        await esperarRechazoAgenda(
+          protocoloId,
+          [v2Id],
+          `${lineaPiso(nombre, 0)} ${lineaComposicion(nombre, SC)}`,
+        );
+      }, 60_000);
+
+      it('1 en 6 y 1 en 5: cuenta 1 (el 5 no suma)', async () => {
+        const nombre = 'piso-6-y-5';
+        const { protocoloId, v2Id } = await conFilas(nombre, [
+          ['S1', 6, true],
+          ['J1', 5, true],
+        ]);
+
+        await esperarRechazoAgenda(
+          protocoloId,
+          [v2Id],
+          `${lineaPiso(nombre, 1)} ${lineaComposicion(nombre, NO_SC)}`,
+        );
+      }, 60_000);
+
+      it('2 filas en 6 y 7 sin Sociedad civil: solo composición', async () => {
+        const nombre = 'comp-sin-sc';
+        const { protocoloId, v2Id } = await conFilas(nombre, [
+          ['J1', 6, true],
+          ['J2', 7, true],
+        ]);
+
+        await esperarRechazoAgenda(
+          protocoloId,
+          [v2Id],
+          lineaComposicion(nombre, SC),
+        );
+      }, 60_000);
+
+      it('una fila sin perfil cuenta como persona y no como Sociedad civil', async () => {
+        const nombre = 'comp-sin-perfil';
+        const { protocoloId, v2Id } = await conFilas(nombre, [
+          ['J1', 6, true],
+          ['J2', 6, false],
+        ]);
+
+        await esperarRechazoAgenda(
+          protocoloId,
+          [v2Id],
+          lineaComposicion(nombre, SC),
+        );
+      }, 60_000);
+
+      it('el plazo va primero: con el plazo vigente responde el 409 de plazo, no el del piso', async () => {
+        const { protocoloId, v2Id } = await conFilas(
+          'plazo-primero',
+          [['J1', 6, true]],
+          VIGENTE(),
+        );
+        const antes = await foto(protocoloId);
+
+        const res = await agendar([v2Id]);
+
+        expect(res.status).toBe(409);
+        expect(mensaje(res)).toMatch(/^PLAZO_EVALUACION_NO_VENCIDO: /);
+        expect(mensaje(res)).not.toContain('GRUPO_EVALUADORES_INCOMPLETO');
+        expect(await foto(protocoloId)).toEqual(antes);
+      }, 60_000);
+
+      it('una línea por versión; la versión 1 con 1 sola fila no entra en el 409 (el piso no la alcanza)', async () => {
+        const v2 = 'lineas-v2';
+        const otra = 'lineas-v2b';
+        const { protocoloId, v2Id } = await conFilas(v2, [['J1', 6, true]]);
+        const segunda = await conFilas(otra, [
+          ['S2', 6, true],
+          ['S3', 7, true],
+        ]);
+        // Versión 1 con 1 fila en 7 y el plazo vencido: no cumpliría el piso si se le aplicara.
+        const v1 = await protocolo('lineas-v1', ['J3']);
+        await ds.query(
+          `UPDATE evaluacion.asignaciones_evaluacion
+              SET fecha_limite_revision = $2 WHERE version_id = $1`,
+          [v1.v1Id, VENCIDA()],
+        );
+
+        const res = await agendar([v1.v1Id, v2Id, segunda.v2Id]);
+
+        expect([res.status, mensaje(res).split('\n')]).toEqual([
+          409,
+          [
+            `GRUPO_EVALUADORES_INCOMPLETO: ${lineaPiso(v2, 1)} ${lineaComposicion(v2, SC)}`,
+            lineaComposicion(otra, NO_SC),
+          ],
+        ]);
+        expect((await estados(v1.v1Id)).length).toBe(1);
+        expect(await foto(protocoloId)).toBeDefined();
+      }, 90_000);
+    });
+
+    describe('GET pending-replenishment y alerta de no agendados', () => {
+      type FilaLista = {
+        protocolId: number;
+        protocolCode: string | null;
+        versionId: number;
+        versionNumber: number;
+        stage: string | null;
+        missingComposition: string | null;
+        activeCount: number;
+        goal: number;
+        required: number;
+      };
+      const pedirLista = (quien: string) =>
+        api().get(URL_LISTA).set(auth(quien));
+      const listaDe = async (quien = 'PRE'): Promise<FilaLista[]> => {
+        const res = await pedirLista(quien);
+        expect(res.status).toBe(200);
+        return datos<FilaLista[]>(res);
+      };
+      const fila = async (protocoloId: number) =>
+        (await listaDe()).find((f) => f.protocolId === protocoloId);
+
+      it.each([
+        ['PRE', 200],
+        ['SEC', 200],
+        ['INV', 403],
+        ['J1', 403],
+      ])('con %s responde %i', async (quien, status) => {
+        expect((await pedirLista(quien)).status).toBe(status);
+      });
+
+      it('sin token responde 401', async () => {
+        expect((await api().get(URL_LISTA)).status).toBe(401);
+      });
+
+      it('la ruta no la captura protocols/:protocolId/...: devuelve un arreglo', async () => {
+        const res = await pedirLista('PRE');
+
+        expect(res.status).toBe(200);
+        expect(Array.isArray(datos<unknown>(res))).toBe(true);
+      });
+
+      it('una v2 con filas en 5 y la recepción fuera de 10 aparece con stage nulo', async () => {
+        const { protocoloId, v2Id } = await enVersion2('lista-filas', [
+          'J1',
+          'J2',
+        ]);
+
+        expect(await fila(protocoloId)).toEqual({
+          protocolId: protocoloId,
+          protocolCode: codigoDe('lista-filas'),
+          versionId: v2Id,
+          versionNumber: 2,
+          stage: null,
+          missingComposition: 'SOCIEDAD_CIVIL',
+          activeCount: 2,
+          goal: 2,
+          required: 2,
+        });
+      }, 60_000);
+
+      it('con la recepción en 10 trae la etapa y coincide con el GET de estado', async () => {
+        const { protocoloId, v2Id } = await enVersion2('lista-etapa', [
+          'J1',
+          'J2',
+        ]);
+        await ponerRecepcion(v2Id, COMPLETO);
+
+        const enLista = await fila(protocoloId);
+        const detalle = await estado(protocoloId);
+
+        expect(enLista?.stage).toBe(ETAPA);
+        expect(enLista).toMatchObject({
+          stage: detalle.stage,
+          missingComposition: detalle.missingComposition,
+          goal: detalle.goal,
+          required: detalle.required,
+        });
+      }, 60_000);
+
+      it('una v2 sin filas (todos omitidos) aparece con activeCount 0', async () => {
+        const { protocoloId } = await conInactivos(['INA', 'INS'], () =>
+          enVersion2('lista-sin-filas', ['INA', 'INS']),
+        );
+
+        expect(await fila(protocoloId)).toMatchObject({
+          versionNumber: 2,
+          activeCount: 0,
+          goal: 2,
+          required: 2,
+          missingComposition: 'SOCIEDAD_CIVIL',
+        });
+      }, 60_000);
+
+      it('deja de aparecer al activarse (fila en 6), al agendarse y no aparece la v1', async () => {
+        const activada = await enVersion2('lista-activada', ['J1', 'S1']);
+        expect(await fila(activada.protocoloId)).toBeDefined();
+        await ds.query(
+          `UPDATE evaluacion.asignaciones_evaluacion SET estado_id = 6 WHERE version_id = $1`,
+          [activada.v2Id],
+        );
+        expect(await fila(activada.protocoloId)).toBeUndefined();
+
+        const agendada = await enVersion2('lista-agendada', ['J1', 'S1']);
+        expect(await fila(agendada.protocoloId)).toBeDefined();
+        const [conv] = await consulta<{ id: string }>(
+          `INSERT INTO evaluacion.convocatorias (numero_convocatoria, fecha_reunion, estado)
+           VALUES ($1, now() + interval '10 days', 'PROGRAMADA') RETURNING id`,
+          [`${CONVOCATORIA}-L1`],
+        );
+        await ds.query(
+          `INSERT INTO evaluacion.convocatoria_protocolos
+             (convocatoria_id, protocolo_id, version_id, fecha_plazo_normativo, orden)
+           VALUES ($1, $2, $3, CURRENT_DATE + 30, 1)`,
+          [conv.id, agendada.protocoloId, agendada.v2Id],
+        );
+        expect(await fila(agendada.protocoloId)).toBeUndefined();
+
+        const v1 = await protocolo('lista-v1', ['J1', 'S1']);
+        expect(await fila(v1.protocoloId)).toBeUndefined();
+      }, 90_000);
+
+      it('la alerta de no agendados incluye la v2 en espera con la recepción en 10 (con y sin filas) y excluye el resto', async () => {
+        const sinFilas = await conInactivos(['INA', 'INS'], () =>
+          enVersion2('alerta-sin-filas', ['INA', 'INS']),
+        );
+        await ponerRecepcion(sinFilas.v2Id, COMPLETO);
+        const conFilas2 = await enVersion2('alerta-con-filas', ['J1', 'J2']);
+        await ponerRecepcion(conFilas2.v2Id, COMPLETO);
+        const recepcionNo10 = await enVersion2('alerta-recepcion-9', [
+          'J1',
+          'J2',
+        ]);
+        const activada = await enVersion2('alerta-activada', ['J1', 'S1']);
+        await ponerRecepcion(activada.v2Id, COMPLETO);
+        await ds.query(
+          `UPDATE evaluacion.asignaciones_evaluacion
+              SET estado_id = 6, fecha_limite_revision = now() + interval '5 days'
+            WHERE version_id = $1`,
+          [activada.v2Id],
+        );
+        correo.sendUnscheduledProtocolsAlert.mockClear();
+
+        await app
+          .get(UnscheduledProtocolsAlertService, { strict: false })
+          .checkAndNotify(new Date());
+
+        const avisadas = correo.sendUnscheduledProtocolsAlert.mock.calls
+          .filter(([destino]) => destino === presidenta.email)
+          .flatMap(
+            ([, , lista]) => lista as Array<{ code: string; reason: string }>,
+          );
+        const porCodigo = (nombre: string) =>
+          avisadas.find((a) => a.code === codigoDe(nombre));
+        expect(porCodigo('alerta-sin-filas')?.reason).toBe(
+          'falta completar evaluadores (0 de 2) · falta Sociedad civil',
+        );
+        expect(porCodigo('alerta-con-filas')?.reason).toBe(
+          'falta completar evaluadores (2 de 2) · falta Sociedad civil',
+        );
+        expect(porCodigo('alerta-recepcion-9')).toBeUndefined();
+        expect(porCodigo('alerta-activada')).toBeUndefined();
+        expect(recepcionNo10.protocoloId).toBeGreaterThan(0);
+      }, 120_000);
+    });
   });
 });
