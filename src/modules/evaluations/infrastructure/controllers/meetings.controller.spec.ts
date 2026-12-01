@@ -61,6 +61,7 @@ describe('MeetingsController (T017 / RF-09)', () => {
       updatePlace: jest.fn(),
       deletePlace: jest.fn(),
       findAssignedEvaluatorsForVersions: jest.fn().mockResolvedValue([]),
+      findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
     };
 
     pdfGeneratorMock = {

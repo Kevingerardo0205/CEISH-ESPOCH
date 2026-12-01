@@ -50,6 +50,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       updatePlace: jest.fn(),
       deletePlace: jest.fn(),
       findAssignedEvaluatorsForVersions: jest.fn().mockResolvedValue([]),
+      findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
     };
     pdfGeneratorMock = {
       generateAgendaPdf: jest.fn().mockResolvedValue({

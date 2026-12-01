@@ -70,6 +70,8 @@ interface Opciones {
   personas?: EvaluatorCandidateRow[];
   conCoi?: number[];
   criticos?: number[];
+  /** Protocolos que devuelve `findWaitingProtocolIds` (por defecto, el del caso). */
+  esperando?: number[];
 }
 
 function crear(opciones: Opciones = {}) {
@@ -95,6 +97,9 @@ function crear(opciones: Opciones = {}) {
   for (const p of personas) porId.set(p.userId, p);
 
   const repo = {
+    findWaitingProtocolIds: jest
+      .fn()
+      .mockResolvedValue(opciones.esperando ?? [PROTOCOLO]),
     findReplenishmentContext: jest.fn().mockResolvedValue(contexto),
     findAssignmentsByVersionId: jest
       .fn()
@@ -140,7 +145,11 @@ function crear(opciones: Opciones = {}) {
     eligibility,
     conflicts,
   );
-  return { consultar: () => useCase.execute(PROTOCOLO), repo };
+  return {
+    consultar: () => useCase.execute(PROTOCOLO),
+    listarEnEspera: () => useCase.listWaiting(),
+    repo,
+  };
 }
 
 describe('GetEvaluatorReplenishmentUseCase — errores', () => {
