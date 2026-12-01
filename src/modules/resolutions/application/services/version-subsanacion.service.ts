@@ -6,6 +6,8 @@ import { ProtocolVersionOrmEntity } from '../../../evaluations/infrastructure/da
 import { ReceptionOrmEntity } from '../../../reception/infrastructure/database/reception.entity.orm';
 import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
 import { RequirementStatus } from '../../../protocols/domain/enums/requirement-status.enum';
+import { InheritEvaluatorsUseCase } from '../../../evaluations/application/use-cases/inherit-evaluators.use-case';
+import type { OmittedEvaluator } from '../../../evaluations/application/use-cases/inherit-evaluators.use-case';
 
 /**
  * TSK-015-N13 (spec-003 RF-14.1, RF-17.5): crea la versión de subsanación (v2.0) tras un dictamen
@@ -20,6 +22,8 @@ import { RequirementStatus } from '../../../protocols/domain/enums/requirement-s
  *    checklist, copiadas de la versión anterior. APROBADO y NO_APLICA conservan estado, observaciones
  *    y páginas; el resto pasa a NO_PRESENTADO con observaciones NULL y 0 páginas. La versión anterior
  *    no recibe UPDATE ni DELETE. Sin filas en la versión anterior, no se copia nada.
+ * 5. Evaluadores heredados (TSK-015-N28-6a, RF-14.5 v1.7.7): último paso, en la misma transacción.
+ *    Devuelve los omitidos; el llamador avisa a la Secretaría con `notifyOmitted` tras su commit.
  */
 /**
  * TSK-015-N28-4 (RF-14.3, RF-14.4 v1.7.4): solicitud ya validada por CartasFirmadasService, lista para
@@ -32,7 +36,18 @@ export type SolicitudResuelta =
 
 @Injectable()
 export class VersionSubsanacionService {
-  constructor(private readonly deadlineService: ProtocolDeadlineService) {}
+  constructor(
+    private readonly deadlineService: ProtocolDeadlineService,
+    private readonly inheritEvaluators: InheritEvaluatorsUseCase,
+  ) {}
+
+  /** Aviso de evaluadores omitidos a la Secretaría; solo después del commit del llamador. */
+  notifyOmitted(
+    protocol: { protocolId: number; protocolCode?: string | null },
+    omitted: OmittedEvaluator[],
+  ): Promise<void> {
+    return this.inheritEvaluators.notifyOmitted(protocol, omitted);
+  }
 
   async crearSiguiente(
     manager: EntityManager,
@@ -44,7 +59,7 @@ export class VersionSubsanacionService {
       /** TSK-015-N28-4: solicitudes de la carta M2; opcional (el llamador legacy no las pasa). */
       solicitudes?: SolicitudResuelta[];
     },
-  ): Promise<void> {
+  ): Promise<OmittedEvaluator[]> {
     const { protocolId, protocolOrm, versionNumber, userId, solicitudes } =
       params;
     const nextVersionNumber = (versionNumber || 1) + 1;
@@ -130,6 +145,14 @@ export class VersionSubsanacionService {
         versionId: savedVersion.id,
       });
     }
+
+    // 7. Evaluadores heredados en estado 5 (TSK-015-N28-6a, RF-14.5 v1.7.7).
+    if (versionAnteriorId === null) return [];
+    const { omitted } = await this.inheritEvaluators.execute(manager, {
+      previousVersionId: versionAnteriorId,
+      newVersionId: savedVersion.id,
+    });
+    return omitted;
   }
 
   /**

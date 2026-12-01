@@ -48,12 +48,52 @@ function crearProtocolo(
   };
 }
 
-function crearServicio(protocolo: ReturnType<typeof crearProtocolo>) {
-  const reception = { statusId: 9, hasMissingItems: false };
+function crearServicio(
+  protocolo: ReturnType<typeof crearProtocolo>,
+  versionNumber = 1,
+) {
+  const reception = {
+    statusId: 9,
+    hasMissingItems: false,
+    versionId: versionNumber > 1 ? VERSION_V2 : VERSION_V1,
+    version: { versionNumber },
+  };
+  // TSK-015-N28-6b: orden de los pasos de la recepción completa.
+  const pasos: string[] = [];
+  const manager = {
+    save: jest.fn((_entidad: unknown, guardada: unknown) => {
+      pasos.push('guardar recepción en la transacción');
+      return Promise.resolve(guardada);
+    }),
+  };
+  const dataSource = {
+    transaction: jest.fn(
+      async (trabajo: (m: typeof manager) => Promise<unknown>) => {
+        const resultado = await trabajo(manager);
+        pasos.push('commit');
+        return resultado;
+      },
+    ),
+  };
+  const notice = {
+    send: jest.fn(() => {
+      pasos.push('avisos');
+      return Promise.resolve();
+    }),
+  };
+  const inheritedEvaluators = {
+    activate: jest.fn<Promise<typeof notice>, [unknown, unknown]>(() => {
+      pasos.push('activar');
+      return Promise.resolve(notice);
+    }),
+  };
   const receptionRepository = {
     findByProtocolId: jest.fn().mockResolvedValue(reception),
     findDocumentsByProtocolId: jest.fn().mockResolvedValue([]),
-    save: jest.fn().mockResolvedValue(reception),
+    save: jest.fn(() => {
+      pasos.push('guardar recepción');
+      return Promise.resolve(reception);
+    }),
     saveDocument: jest.fn().mockResolvedValue({ id: 99 }),
     generateCeishCode: jest.fn().mockResolvedValue('CEISH-1'),
     // TSK-015-N28-5: validateDocument busca el documento y registra la validación.
@@ -62,7 +102,10 @@ function crearServicio(protocolo: ReturnType<typeof crearProtocolo>) {
   };
   const protocolRepository = {
     findById: jest.fn().mockResolvedValue(protocolo),
-    save: jest.fn(),
+    save: jest.fn(() => {
+      pasos.push('guardar protocolo');
+      return Promise.resolve();
+    }),
     // TSK-015-N28-4 (RF-14.8): sin solicitudes pendientes por defecto.
     findSolicitudesSinDocumento: jest.fn().mockResolvedValue([]),
   };
@@ -97,7 +140,8 @@ function crearServicio(protocolo: ReturnType<typeof crearProtocolo>) {
       findOne: jest.fn().mockResolvedValue({ id: 1 }),
       save: jest.fn(),
     } as never,
-    {} as never,
+    dataSource as never,
+    inheritedEvaluators,
   );
   return {
     service,
@@ -105,6 +149,12 @@ function crearServicio(protocolo: ReturnType<typeof crearProtocolo>) {
     protocolRepository,
     requirementRepository,
     reception,
+    emailService,
+    dataSource,
+    manager,
+    inheritedEvaluators,
+    notice,
+    pasos,
   };
 }
 
@@ -680,5 +730,106 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
       );
       expect(receptionRepository.saveValidation).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * TSK-015-N28-6b (RF-14.12 v1.7.7): al quedar completa (10) la recepción de una versión mayor que 1,
+ * por cualquiera de las dos vías, el guardado y la activación de los heredados comparten transacción.
+ */
+describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28-6b)', () => {
+  const aprobadoV2 = [fila(2, VERSION_V2, RequirementStatus.APROBADO)];
+  const aprobadoV1 = [fila(1, VERSION_V1, RequirementStatus.APROBADO)];
+  const rechazadoV2 = [fila(2, VERSION_V2, RequirementStatus.RECHAZADO)];
+
+  const vias: Array<[string, (s: ReceptionService) => Promise<unknown>]> = [
+    ['finalizarRevision', (s) => s.finalizarRevision(PROTOCOLO_ID)],
+    ['verificarRequisitos', (s) => s.verificarRequisitos(PROTOCOLO_ID, true)],
+  ];
+
+  describe.each(vias)('%s', (_via, completar) => {
+    it('en la v2 guarda la recepción y activa en la misma transacción, y avisa después del commit', async () => {
+      const t = crearServicio(crearProtocolo(aprobadoV2, VERSION_V2), 2);
+
+      await completar(t.service);
+
+      expect(t.pasos).toEqual([
+        'guardar recepción en la transacción',
+        'activar',
+        'commit',
+        'avisos',
+        'guardar protocolo',
+      ]);
+      expect(t.manager.save).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ statusId: 10 }),
+      );
+      expect(t.inheritedEvaluators.activate).toHaveBeenCalledTimes(1);
+      expect(t.inheritedEvaluators.activate.mock.calls[0][0]).toBe(t.manager);
+      expect(t.inheritedEvaluators.activate.mock.calls[0][1]).toEqual({
+        protocolId: PROTOCOLO_ID,
+        versionId: VERSION_V2,
+        protocolCode: 'CEISH-1',
+      });
+      expect(t.receptionRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('en la v1 no activa ni abre la transacción y guarda el protocolo antes que la recepción', async () => {
+      const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
+
+      await completar(t.service);
+
+      expect(t.pasos).toEqual(['guardar protocolo', 'guardar recepción']);
+      expect(t.receptionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ statusId: 10 }),
+      );
+      expect(t.dataSource.transaction).not.toHaveBeenCalled();
+      expect(t.inheritedEvaluators.activate).not.toHaveBeenCalled();
+    });
+
+    it('en la v1, si falla el guardado del protocolo, la recepción no se guarda', async () => {
+      const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
+      t.protocolRepository.save.mockRejectedValueOnce(
+        new Error('código duplicado'),
+      );
+
+      await expect(completar(t.service)).rejects.toThrow('código duplicado');
+
+      expect(t.receptionRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('si la activación falla, el error sale, no hay avisos ni correos y el protocolo no se guarda', async () => {
+      const t = crearServicio(crearProtocolo(aprobadoV2, VERSION_V2), 2);
+      t.inheritedEvaluators.activate.mockRejectedValueOnce(
+        new Error('fallo de activación'),
+      );
+
+      await expect(completar(t.service)).rejects.toThrow('fallo de activación');
+
+      expect(t.pasos).toEqual(['guardar recepción en la transacción']);
+      expect(t.notice.send).not.toHaveBeenCalled();
+      expect(t.protocolRepository.save).not.toHaveBeenCalled();
+      expect(t.emailService.sendReceptionComplete).not.toHaveBeenCalled();
+      expect(t.emailService.notifyPresidentNewProtocol).not.toHaveBeenCalled();
+    });
+  });
+
+  it('finalizarRevision de la v2 que queda INCOMPLETO (11) no activa', async () => {
+    const t = crearServicio(crearProtocolo(rechazadoV2, VERSION_V2), 2);
+
+    await t.service.finalizarRevision(PROTOCOLO_ID);
+
+    expect(t.reception.statusId).toBe(11);
+    expect(t.inheritedEvaluators.activate).not.toHaveBeenCalled();
+  });
+
+  it('verificarRequisitos de la v2 con isComplete false (11) no activa', async () => {
+    const t = crearServicio(crearProtocolo(rechazadoV2, VERSION_V2), 2);
+
+    await t.service.verificarRequisitos(PROTOCOLO_ID, false, 'Falta uno');
+
+    expect(t.reception.statusId).toBe(11);
+    expect(t.receptionRepository.save).toHaveBeenCalledTimes(1);
+    expect(t.inheritedEvaluators.activate).not.toHaveBeenCalled();
   });
 });

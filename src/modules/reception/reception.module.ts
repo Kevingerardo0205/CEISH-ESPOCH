@@ -12,6 +12,7 @@ import { ReceptionTypeOrmRepository } from './infrastructure/repositories/recept
 import { ProtocolsModule } from '../protocols/protocols.module';
 import { forwardRef } from '@nestjs/common';
 import { StorageAccessModule } from '../storage-access/storage-access.module';
+import { InheritedEvaluatorsActivationModule } from '../evaluations/inherited-evaluators-activation.module';
 
 @Module({
   imports: [
@@ -24,6 +25,8 @@ import { StorageAccessModule } from '../storage-access/storage-access.module';
     ]),
     forwardRef(() => ProtocolsModule),
     forwardRef(() => StorageAccessModule),
+    // TSK-015-N28-6b: activación de los evaluadores heredados (módulo hoja, sin ciclo).
+    InheritedEvaluatorsActivationModule,
   ],
 
   controllers: [ReceptionController],

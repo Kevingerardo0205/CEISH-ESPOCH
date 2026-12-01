@@ -33,6 +33,7 @@ import {
   SolicitudResuelta,
   VersionSubsanacionService,
 } from './version-subsanacion.service';
+import type { OmittedEvaluator } from '../../../evaluations/application/use-cases/inherit-evaluators.use-case';
 import {
   ANEXOS_CARTA,
   AnexoCarta,
@@ -258,6 +259,9 @@ export class CartasFirmadasService {
     let fila: Fila;
     let resultado: ResultadoPleno;
     let anexo: AnexoCarta;
+    // TSK-015-N28-6a: evaluadores que no se heredan a la v2.0; se avisa tras el commit.
+    let omitidos: OmittedEvaluator[] = [];
+    let codigoCeish: string | undefined;
     try {
       // Bloqueo de la convocatoria-protocolo y del protocolo, en el mismo orden siempre.
       await qr.query(
@@ -343,6 +347,7 @@ export class CartasFirmadasService {
       const protocolOrm = await qr.manager.findOneByOrFail(ProtocolOrmEntity, {
         id: ctxInicial.protocoloId,
       });
+      codigoCeish = protocolOrm.ceishCode;
       const tipo = tipoResolucionParaResultado(resultado);
       await this.resultadoResolucion.aplicar(qr.manager, {
         protocolOrm,
@@ -354,7 +359,7 @@ export class CartasFirmadasService {
           `SELECT numero_version FROM public.versiones_protocolo WHERE id = $1`,
           [ctxInicial.versionId],
         )) as Fila[];
-        await this.versionSubsanacion.crearSiguiente(qr.manager, {
+        omitidos = await this.versionSubsanacion.crearSiguiente(qr.manager, {
           protocolId: ctxInicial.protocoloId,
           protocolOrm,
           versionNumber: evaluada.numero_version as number,
@@ -384,6 +389,10 @@ export class CartasFirmadasService {
       await qr.release();
     }
 
+    await this.versionSubsanacion.notifyOmitted(
+      { protocolId: ctxInicial.protocoloId, protocolCode: codigoCeish },
+      omitidos,
+    );
     await this.notificarCarta(
       ctxInicial.protocoloId,
       dto.claveArchivo,

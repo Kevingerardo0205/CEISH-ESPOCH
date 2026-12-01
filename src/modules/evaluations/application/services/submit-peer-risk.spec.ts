@@ -1,6 +1,10 @@
 import { DataSource, In } from 'typeorm';
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  NotFoundException,
+  ConflictException,
+} from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { EvaluationsService } from './evaluations.service';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
@@ -217,6 +221,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       evaluatorId: 10,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       actualSubmissionDate: undefined,
       recommendation: undefined,
       evaluationReport: undefined,
@@ -269,6 +274,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       evaluatorId: 20,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       version: {
         id: 100,
         protocolId: 50,
@@ -337,6 +343,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       evaluatorId: 20,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       version: {
         id: 100,
         protocolId: 50,
@@ -415,6 +422,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       evaluatorId: 10,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       version: {
         id: 100,
         protocolId: 50,
@@ -425,6 +433,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       evaluatorId: 20,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       version: {
         id: 100,
         protocolId: 50,
@@ -526,6 +535,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       evaluatorId: 20,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       version: {
         id: 100,
         protocolId: 50,
@@ -598,6 +608,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       evaluatorId: 20,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       version: {
         id: 100,
         protocolId: 50,
@@ -658,6 +669,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       evaluatorId: 10,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       version: {
         id: 100,
         protocolId: 50,
@@ -712,6 +724,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       evaluatorId: 20,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       version: {
         id: 100,
         protocolId: 50,
@@ -786,12 +799,126 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
     userRepoFindSpy.mockRestore();
   });
 
+  describe('TSK-015-N28-6a: estados de la asignación (RF-14.13)', () => {
+    const conEstado = (
+      statusId: AssignmentStatus,
+      isAssignedForAnnex10 = true,
+    ): Partial<EvaluationAssignmentOrmEntity> => ({
+      id: 401,
+      evaluatorId: 41,
+      versionId: 100,
+      statusId,
+      isAssignedForAnnex10,
+      version: {
+        id: 100,
+        protocolId: 50,
+      } as unknown as ProtocolVersionOrmEntity,
+    });
+    const NO_ACTIVA =
+      'La asignación todavía no está activa: la versión del protocolo no ha ingresado a evaluación.';
+    const REASIGNADA =
+      'Esta asignación ha sido reasignada y ya no está vigente.';
+
+    it.each([
+      [AssignmentStatus.SUGGESTED, new ConflictException(NO_ACTIVA)],
+      [
+        AssignmentStatus.ARCHIVED,
+        new ConflictException('La asignación no está vigente.'),
+      ],
+      [
+        AssignmentStatus.REASIGNED_VENCIMIENTO,
+        new BadRequestException(REASIGNADA),
+      ],
+      [AssignmentStatus.REASIGNED_COI, new BadRequestException(REASIGNADA)],
+    ])(
+      'rechaza el estado %s sin registrar la propuesta',
+      async (statusId, esperado) => {
+        mockEvalAssignmentRepo.findOne.mockResolvedValue(conEstado(statusId));
+
+        await expect(
+          service.submitPeerRiskLevel(401, 41, { riskLevelId: 2 }),
+        ).rejects.toThrow(esperado);
+        expect(mockRiskProposalRepo.create).not.toHaveBeenCalled();
+        expect(mockRiskProposalRepo.save).not.toHaveBeenCalled();
+        expect(mockEvalAssignmentRepo.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('la comprobación de estado precede a la del Anexo 10', async () => {
+      mockEvalAssignmentRepo.findOne.mockResolvedValue(
+        conEstado(AssignmentStatus.SUGGESTED, false),
+      );
+
+      await expect(
+        service.submitPeerRiskLevel(401, 41, { riskLevelId: 2 }),
+      ).rejects.toThrow(new ConflictException(NO_ACTIVA));
+    });
+
+    it('la comprobación de propiedad sigue primero', async () => {
+      mockEvalAssignmentRepo.findOne.mockResolvedValue(
+        conEstado(AssignmentStatus.SUGGESTED),
+      );
+
+      await expect(
+        service.submitPeerRiskLevel(401, 999, { riskLevelId: 2 }),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'No tiene permisos para responder esta asignación.',
+        ),
+      );
+    });
+
+    it.each([AssignmentStatus.ASSIGNED, AssignmentStatus.COMPLETED])(
+      'acepta el estado %s y registra la propuesta',
+      async (statusId) => {
+        mockEvalAssignmentRepo.findOne.mockResolvedValue(conEstado(statusId));
+        mockRiskProposalRepo.findOne.mockResolvedValue(null);
+        mockRiskLevelRepo.findOne.mockResolvedValue({ id: 2, isActive: true });
+        mockQueryBuilder.getMany.mockResolvedValue([
+          { id: 401, versionId: 100, isAssignedForAnnex10: true },
+          { id: 402, versionId: 100, isAssignedForAnnex10: true },
+        ]);
+        mockEvalAssignmentRepo.find.mockResolvedValue([]);
+
+        await expect(
+          service.submitPeerRiskLevel(401, 41, { riskLevelId: 2 }),
+        ).resolves.toEqual({
+          message: 'Propuesta de nivel de riesgo enviada exitosamente.',
+        });
+        expect(mockRiskProposalRepo.save).toHaveBeenCalled();
+      },
+    );
+
+    it('my-pending no incluye las asignaciones en estado 5', async () => {
+      const filas = [
+        { id: 501, evaluatorId: 41, statusId: AssignmentStatus.SUGGESTED },
+        { id: 502, evaluatorId: 41, statusId: AssignmentStatus.ASSIGNED },
+      ];
+      // El mock aplica el filtro de estados, como lo haría la base.
+      mockEvalAssignmentRepo.find.mockImplementation(
+        (options: { where: { statusId: { value: unknown } } }) => {
+          const admitidos = [options.where.statusId.value].flat();
+          return Promise.resolve(
+            filas.filter((x) => admitidos.includes(x.statusId)),
+          );
+        },
+      );
+      mockRiskProposalRepo.findOne.mockResolvedValue(null);
+      mockPeerRiskRepo.find.mockResolvedValue([]);
+
+      const res = await service.getMyPendingPeerAssignments(41);
+
+      expect(res.map((x) => x.id)).toEqual([502]);
+    });
+  });
+
   describe('TSK-002-N52: submit-risk sin convocatoria (deroga el guard de N48, RF-12.7 (4b))', () => {
     const canonicalAssignment48: Partial<EvaluationAssignmentOrmEntity> = {
       id: 301,
       evaluatorId: 901,
       versionId: 100,
       isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
       version: {
         id: 100,
         protocolId: 50,

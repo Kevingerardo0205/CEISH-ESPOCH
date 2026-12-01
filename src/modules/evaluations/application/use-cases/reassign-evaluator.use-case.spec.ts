@@ -504,6 +504,64 @@ describe('ReassignEvaluatorUseCase (TSK-002-10)', () => {
     ).not.toHaveBeenCalled();
   });
 
+  describe('TSK-015-N28-6a: solo se reasigna una asignación en estado 6 (RF-14.13)', () => {
+    const dto: ReassignEvaluatorDto = {
+      currentAssignmentId: 101,
+      replacementEvaluatorId: 25,
+      replacementEvaluatorProfile: EvaluatorProfile.JURIDICO,
+      reason: ReassignmentReason.VENCIMIENTO,
+      reasonDescription: 'Motivo de prueba.',
+    };
+
+    it.each([
+      [
+        AssignmentStatus.SUGGESTED,
+        'La asignación todavía no está activa: la versión del protocolo no ha ingresado a evaluación.',
+      ],
+      [AssignmentStatus.ARCHIVED, 'La asignación no está vigente.'],
+      [
+        AssignmentStatus.REASIGNED_VENCIMIENTO,
+        'La asignación no está vigente.',
+      ],
+      [AssignmentStatus.REASIGNED_COI, 'La asignación no está vigente.'],
+    ])(
+      'el estado %s responde 409 sin persistir ni avisar',
+      async (statusId, mensaje) => {
+        repositoryMock.findAssignmentById.mockResolvedValue({
+          ...ormEntityMock,
+          statusId,
+        });
+
+        await expect(useCase.execute(dto, 1)).rejects.toThrow(
+          new ConflictException(mensaje),
+        );
+        expect(
+          repositoryMock.executeReassignmentTransaction,
+        ).not.toHaveBeenCalled();
+        expect(eventEmitterMock.emit).not.toHaveBeenCalled();
+      },
+    );
+
+    it('también con la entidad de dominio en estado 5', async () => {
+      repositoryMock.findAssignmentById.mockResolvedValue(
+        new EvaluationAssignmentEntity({
+          id: 101,
+          protocolId: 10,
+          evaluatorId: 15,
+          evaluatorProfile: EvaluatorProfile.JURIDICO,
+          isAssignedForAnnex10: false,
+          deadlineDate: null,
+          status: AssignmentStatus.SUGGESTED,
+        }),
+      );
+
+      await expect(useCase.execute(dto, 1)).rejects.toThrow(ConflictException);
+      expect(
+        repositoryMock.executeReassignmentTransaction,
+      ).not.toHaveBeenCalled();
+    });
+  });
+
   it('should throw NotFoundException if assignment not found', async () => {
     repositoryMock.findAssignmentById.mockResolvedValue(null);
 

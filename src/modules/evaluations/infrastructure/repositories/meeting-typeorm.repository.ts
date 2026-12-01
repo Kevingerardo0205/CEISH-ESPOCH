@@ -387,7 +387,8 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
          rd.review_deadline                       AS "reviewDeadline",
          ${REVIEW_DEADLINE_EXPIRED_SQL}           AS "reviewDeadlineExpired",
          p.tipo_revision::text                    AS "reviewType",
-         r.fecha_recepcion                        AS "receptionDate"
+         -- TSK-015-N28-6a (RF-14.13): solo alimenta la condición 2 de la alerta.
+         CASE WHEN r.estado_id = $2 THEN r.fecha_recepcion END AS "receptionDate"
        FROM (${VERSION_REVIEW_DEADLINE_SQL}) rd
        JOIN public.versiones_protocolo pv ON pv.id = rd.version_id
        JOIN public.protocolos p           ON p.id  = pv.protocolo_id
@@ -401,7 +402,7 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
            WHERE c.estado <> $1
              AND cp.version_id = rd.version_id
          )`,
-      [ConvocatoriaStatus.CANCELADA],
+      [ConvocatoriaStatus.CANCELADA, ProtocolStatus.COMPLETO],
     );
     return rows.map((row) => ({
       versionId: Number(row.versionId),

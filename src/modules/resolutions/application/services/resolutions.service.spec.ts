@@ -106,3 +106,85 @@ describe('TSK-015-N17 — ResolutionsService.findByProtocolIdForReader', () => {
     expect(protocolRepository.findById).not.toHaveBeenCalled();
   });
 });
+
+describe('TSK-015-N28-6a — createResolution tipo 2: aviso de evaluadores omitidos', () => {
+  const omitidos = [{ evaluatorId: 9, reason: 'USUARIO_INACTIVO' }];
+
+  function montar() {
+    const queryRunner = {
+      connect: jest.fn(),
+      startTransaction: jest.fn(),
+      commitTransaction: jest.fn().mockResolvedValue(undefined),
+      rollbackTransaction: jest.fn(),
+      release: jest.fn(),
+      manager: {
+        findOne: jest.fn().mockResolvedValue({ id: 7 }),
+        create: jest.fn((_entity: unknown, data: object) => data),
+        save: jest.fn((_entity: unknown, data: object) =>
+          Promise.resolve(data),
+        ),
+      },
+    };
+    const versionSubsanacion = {
+      crearSiguiente: jest.fn().mockResolvedValue(omitidos),
+      notifyOmitted: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new ResolutionsService(
+      {} as never,
+      {
+        findById: jest
+          .fn()
+          .mockResolvedValue({ id: 7, ceishCode: 'CEISH-ZZ-001' }),
+      } as never,
+      {
+        findVersionByProtocolId: jest
+          .fn()
+          .mockResolvedValue({ id: 11, versionNumber: 1 }),
+        findAssignmentsByVersionId: jest
+          .fn()
+          .mockResolvedValue([{ id: 1, statusId: 7 }]),
+        findEvaluationByAssignmentId: jest
+          .fn()
+          .mockResolvedValue({ result: 2 }),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { createQueryRunner: () => queryRunner } as never,
+      versionSubsanacion as never,
+      { aplicar: jest.fn() },
+    );
+    return { service, queryRunner, versionSubsanacion };
+  }
+
+  it('avisa después del commit, con el protocolo y los omitidos', async () => {
+    const { service, queryRunner, versionSubsanacion } = montar();
+
+    await service.createResolution({ protocolId: 7 }, 3);
+
+    expect(versionSubsanacion.notifyOmitted).toHaveBeenCalledWith(
+      { protocolId: 7, protocolCode: 'CEISH-ZZ-001' },
+      omitidos,
+    );
+    expect(
+      versionSubsanacion.notifyOmitted.mock.invocationCallOrder[0],
+    ).toBeGreaterThan(
+      queryRunner.commitTransaction.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('si el commit falla no avisa', async () => {
+    const { service, queryRunner, versionSubsanacion } = montar();
+    queryRunner.commitTransaction.mockRejectedValue(
+      new Error('fallo del commit'),
+    );
+
+    await expect(
+      service.createResolution({ protocolId: 7 }, 3),
+    ).rejects.toThrow('fallo del commit');
+    expect(queryRunner.rollbackTransaction).toHaveBeenCalled();
+    expect(versionSubsanacion.notifyOmitted).not.toHaveBeenCalled();
+  });
+});
