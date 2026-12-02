@@ -320,4 +320,117 @@ describe('EvaluationTypeOrmRepository (TSK-002-08)', () => {
       expect(assignmentRepoMock.delete).toHaveBeenCalledWith(5);
     });
   });
+
+  describe('createAssignmentsForActiveVersion — versión mayor que 1 (TSK-015-N28-6c-3)', () => {
+    const params = {
+      protocolId: 7,
+      reviewType: 'PLENO' as any,
+      assignedByUserId: 3,
+      evaluators: [
+        { evaluatorId: 11, profileId: 1, isAssignedForAnnex10: true },
+        { evaluatorId: 12, profileId: 2, isAssignedForAnnex10: false },
+      ],
+      computeReviewDeadline: (d: Date) => d,
+    };
+    const lock = [
+      {
+        id: 7,
+        version_actual_id: 20,
+        sometimiento_tiempos_aceptado: true,
+        now: new Date('2026-12-01T10:00:00Z'),
+      },
+    ];
+    const sqls = (): string[] =>
+      queryRunnerMock.query.mock.calls.map((c) => String(c[0]));
+
+    it('v2 → REPLENISHMENT_REQUIRED justo después de leer la versión: no lee recepción ni asignaciones, no escribe y revierte', async () => {
+      queryRunnerMock.query
+        .mockResolvedValueOnce(lock)
+        .mockResolvedValueOnce([{ numero_version: 2 }]);
+
+      const result = await repository.createAssignmentsForActiveVersion(params);
+
+      expect(result).toEqual({ ok: false, reason: 'REPLENISHMENT_REQUIRED' });
+      expect(queryRunnerMock.query).toHaveBeenCalledTimes(2);
+      expect(sqls()[0]).toContain('FOR UPDATE');
+      expect(sqls()[1]).toContain('numero_version');
+      expect(sqls().join('\n')).not.toContain('recepcion.recepciones');
+      expect(sqls().join('\n')).not.toContain('UPDATE public.protocolos');
+      expect(queryRunnerMock.manager.save).not.toHaveBeenCalled();
+      expect(queryRunnerMock.rollbackTransaction).toHaveBeenCalledTimes(1);
+      expect(queryRunnerMock.commitTransaction).not.toHaveBeenCalled();
+    });
+
+    it('el número de versión llega como texto de la base: "3" también es mayor que 1', async () => {
+      queryRunnerMock.query
+        .mockResolvedValueOnce(lock)
+        .mockResolvedValueOnce([{ numero_version: '3' }]);
+
+      await expect(
+        repository.createAssignmentsForActiveVersion(params),
+      ).resolves.toEqual({ ok: false, reason: 'REPLENISHMENT_REQUIRED' });
+    });
+
+    it('un VERSION_MISMATCH se decide antes de leer el número de versión', async () => {
+      queryRunnerMock.query.mockResolvedValueOnce(lock);
+
+      const result = await repository.createAssignmentsForActiveVersion({
+        ...params,
+        expectedVersionId: 99,
+      });
+
+      expect(result).toEqual({ ok: false, reason: 'VERSION_MISMATCH' });
+      expect(queryRunnerMock.query).toHaveBeenCalledTimes(1);
+    });
+
+    it('v1 → sigue: comprueba la recepción, guarda las filas y escribe tipo_revision', async () => {
+      queryRunnerMock.query
+        .mockResolvedValueOnce(lock)
+        .mockResolvedValueOnce([{ numero_version: 1 }])
+        .mockResolvedValueOnce([{}]) // recepción COMPLETO
+        .mockResolvedValueOnce([]) // sin filas en 5 ni 6
+        .mockResolvedValueOnce([]) // sin convocatoria vigente
+        .mockResolvedValueOnce(undefined); // UPDATE tipo_revision
+
+      const result = await repository.createAssignmentsForActiveVersion(params);
+
+      expect(result.ok).toBe(true);
+      expect(sqls().some((s) => s.includes('recepcion.recepciones'))).toBe(
+        true,
+      );
+      expect(sqls().some((s) => s.includes('UPDATE public.protocolos'))).toBe(
+        true,
+      );
+      expect(queryRunnerMock.manager.save).toHaveBeenCalledTimes(1);
+      expect(queryRunnerMock.commitTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('sin fila de versión se trata como v1 (no bloquea)', async () => {
+      queryRunnerMock.query
+        .mockResolvedValueOnce(lock)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]); // recepción incompleta
+
+      const result = await repository.createAssignmentsForActiveVersion(params);
+
+      expect(result).toEqual({ ok: false, reason: 'RECEPTION_NOT_COMPLETE' });
+    });
+  });
+
+  describe('findWaitingProtocolIds (TSK-015-N28-6c-3)', () => {
+    it('busca versiones vigentes > 1 sin filas en 6, 7, 26 ni 27 y sin convocatoria no cancelada', async () => {
+      const query = jest.fn().mockResolvedValue([{ id: '7' }, { id: 9 }]);
+      (dataSourceMock as any).query = query;
+
+      const ids = await repository.findWaitingProtocolIds();
+
+      expect(ids).toEqual([7, 9]);
+      const [sql, args] = query.mock.calls[0];
+      expect(sql).toContain('vp.numero_version > 1');
+      expect(sql).toContain('p.version_actual_id');
+      expect(sql).toContain('a.estado_id = ANY($1::int[])');
+      expect(sql).toContain('cp.eliminado_en IS NULL AND c.estado <> $2');
+      expect(args).toEqual([[6, 7, 26, 27], 'CANCELADA']);
+    });
+  });
 });

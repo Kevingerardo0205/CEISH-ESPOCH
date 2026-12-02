@@ -10,7 +10,14 @@ import type {
   IMeetingRepositoryPort,
   AssignedEvaluatorInfo,
   ReviewDeadlinePendingVersion,
+  VersionEvaluatorGroup,
 } from '../../domain/ports/meeting-repository.port';
+import {
+  MIN_ASSIGNED_EVALUATORS,
+  QuotaEvaluatorValidatorService,
+} from '../../domain/services/quota-evaluator-validator.service';
+import { MISSING_COMPOSITION_PHRASES } from '../../domain/services/replenishment-rules';
+import { toEvaluatorProfile } from '../../../../shared/enums/evaluator-enums';
 import type { MeetingEntity } from '../../domain/entities/meeting.entity';
 import type { IMeetingPdfGeneratorPort } from '../../domain/ports/meeting-pdf-generator.port';
 import {
@@ -40,6 +47,33 @@ function describeReviewDeadlinePending(
   }
   const deadline = toDayMonthYear(toCalendarDateString(version.reviewDeadline));
   return `El plazo de evaluación de los pares vence el ${deadline} (hora de Ecuador); el protocolo ${version.protocolCode} se podrá agendar desde el día siguiente.`;
+}
+
+/**
+ * Una línea del 409 GRUPO_EVALUADORES_INCOMPLETO por versión mayor que 1 (TSK-015-N28-6c-3,
+ * spec-003 RF-14.15), o null si cumple: al menos 2 asignaciones en 6 o 7 y la composición de
+ * RF-12.1 c. Una fila sin perfil cuenta como persona y no como Sociedad civil. No promete
+ * reposición: una versión que llega aquí ya está activada.
+ */
+function describeEvaluatorGroupShortfall(
+  group: VersionEvaluatorGroup,
+): string | null {
+  const subject = `El protocolo ${group.protocolCode} (versión ${group.versionNumber})`;
+  const sentences: string[] = [];
+  if (group.profileNames.length < MIN_ASSIGNED_EVALUATORS) {
+    sentences.push(
+      `${subject} tiene ${group.profileNames.length} evaluador(es) con asignación vigente; se requieren al menos ${MIN_ASSIGNED_EVALUATORS} para agendarlo.`,
+    );
+  }
+  const missing = QuotaEvaluatorValidatorService.missingComposition(
+    group.profileNames.map((name) => toEvaluatorProfile(name)),
+  );
+  if (missing) {
+    sentences.push(
+      `${subject} no cumple la composición de evaluadores: ${MISSING_COMPOSITION_PHRASES[missing]}.`,
+    );
+  }
+  return sentences.length > 0 ? sentences.join(' ') : null;
 }
 
 interface IEvaluatorEventEmitter {
@@ -130,6 +164,21 @@ export class CreateMeetingUseCase {
       if (pending.length > 0) {
         throw new ConflictException(
           `PLAZO_EVALUACION_NO_VENCIDO: ${pending.map(describeReviewDeadlinePending).join('\n')}`,
+        );
+      }
+
+      // 4a. TSK-015-N28-6c-3 (RF-14.15): después del plazo, las versiones mayores que 1 deben
+      // tener al menos 2 asignaciones en 6 o 7 y la composición de RF-12.1 c. La v1 no cambia.
+      const groups =
+        await this.meetingRepository.findEvaluatorGroupsForVersions(
+          params.protocolVersionIds!,
+        );
+      const shortfalls = groups
+        .map(describeEvaluatorGroupShortfall)
+        .filter((line): line is string => line !== null);
+      if (shortfalls.length > 0) {
+        throw new ConflictException(
+          `GRUPO_EVALUADORES_INCOMPLETO: ${shortfalls.join('\n')}`,
         );
       }
     }

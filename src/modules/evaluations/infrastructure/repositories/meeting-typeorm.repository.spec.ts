@@ -534,6 +534,84 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
   });
 });
 
+describe('MeetingTypeOrmRepository.findEvaluatorGroupsForVersions (TSK-015-N28-6c-3)', () => {
+  const crear = (rows: unknown[]) => {
+    const query = jest
+      .fn<Promise<unknown[]>, [string, unknown[]]>()
+      .mockResolvedValue(rows);
+    return {
+      query,
+      repo: new MeetingTypeOrmRepository({ query } as unknown as DataSource),
+    };
+  };
+
+  it('sin versiones no consulta', async () => {
+    const t = crear([]);
+
+    await expect(t.repo.findEvaluatorGroupsForVersions([])).resolves.toEqual(
+      [],
+    );
+    expect(t.query).not.toHaveBeenCalled();
+  });
+
+  it('solo versiones mayores que 1 y solo filas en 6 y 7 (el 5 no cuenta)', async () => {
+    const t = crear([]);
+
+    await t.repo.findEvaluatorGroupsForVersions([201, 202]);
+
+    const [sql, params] = t.query.mock.calls[0];
+    expect(sql).toContain('vp.numero_version > 1');
+    expect(sql).toContain('a.estado_id = ANY($2::int[])');
+    expect(params).toEqual([
+      [201, 202],
+      [6, 7],
+    ]);
+  });
+
+  it('agrupa por versión: una entrada por asignación, null si no tiene perfil, vacío sin asignaciones', async () => {
+    const t = crear([
+      {
+        protocolVersionId: '201',
+        protocolCode: 'CEISH-201',
+        versionNumber: '2',
+        assignmentId: '1',
+        profileName: 'Jurídico',
+      },
+      {
+        protocolVersionId: '201',
+        protocolCode: 'CEISH-201',
+        versionNumber: '2',
+        assignmentId: '2',
+        profileName: null,
+      },
+      {
+        protocolVersionId: 202,
+        protocolCode: 'CEISH-202',
+        versionNumber: 3,
+        assignmentId: null,
+        profileName: null,
+      },
+    ]);
+
+    await expect(
+      t.repo.findEvaluatorGroupsForVersions([201, 202]),
+    ).resolves.toEqual([
+      {
+        protocolVersionId: 201,
+        protocolCode: 'CEISH-201',
+        versionNumber: 2,
+        profileNames: ['Jurídico', null],
+      },
+      {
+        protocolVersionId: 202,
+        protocolCode: 'CEISH-202',
+        versionNumber: 3,
+        profileNames: [],
+      },
+    ]);
+  });
+});
+
 describe('MeetingTypeOrmRepository.findAssignedVersionsWithoutScheduledMeeting (TSK-015-N28-6a)', () => {
   it('entrega la fecha de recepción solo con recepción en 10, sin filtrar versiones por la recepción', async () => {
     const query = jest

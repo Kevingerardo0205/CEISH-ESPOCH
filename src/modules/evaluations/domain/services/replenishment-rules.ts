@@ -23,7 +23,7 @@ export const ACTIVATED_VERSION_STATES: readonly AssignmentStatus[] = [
   AssignmentStatus.REASIGNED_COI,
 ];
 
-const MISSING_COMPOSITION_PHRASES: Record<MissingComposition, string> = {
+export const MISSING_COMPOSITION_PHRASES: Record<MissingComposition, string> = {
   SOCIEDAD_CIVIL: 'falta Sociedad civil',
   NO_SOCIEDAD_CIVIL: 'falta una persona que no sea de Sociedad civil',
 };

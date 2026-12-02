@@ -13,6 +13,7 @@ import {
   NormativeDeadlineInput,
   UnscheduledVersionInfo,
   AssignedEvaluatorInfo,
+  VersionEvaluatorGroup,
 } from '../../domain/ports/meeting-repository.port';
 import {
   MeetingEntity,
@@ -347,6 +348,54 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       hasActiveAssignments: row.hasActiveAssignments === true,
       reviewDeadline: row.reviewDeadline ? new Date(row.reviewDeadline) : null,
     }));
+  }
+
+  async findEvaluatorGroupsForVersions(
+    protocolVersionIds: number[],
+  ): Promise<VersionEvaluatorGroup[]> {
+    if (!protocolVersionIds.length) return [];
+    // TSK-015-N28-6c-3: solo versiones mayores que 1 y solo filas en 6 y 7 (no cuentan 5, 8, 26 ni 27).
+    const rows: Array<{
+      protocolVersionId: string | number;
+      protocolCode: string;
+      versionNumber: string | number;
+      assignmentId: string | number | null;
+      profileName: string | null;
+    }> = await this.dataSource.query(
+      `SELECT vp.id AS "protocolVersionId",
+              COALESCE(p.codigo_ceish, p.id::text) AS "protocolCode",
+              vp.numero_version AS "versionNumber",
+              a.id AS "assignmentId",
+              pe.nombre AS "profileName"
+         FROM public.versiones_protocolo vp
+         JOIN public.protocolos p ON p.id = vp.protocolo_id
+         LEFT JOIN evaluacion.asignaciones_evaluacion a
+                ON a.version_id = vp.id AND a.estado_id = ANY($2::int[])
+         LEFT JOIN catalogos.perfiles_evaluador pe ON pe.id = a.perfil_id
+        WHERE vp.id = ANY($1)
+          AND vp.numero_version > 1
+        ORDER BY array_position($1, vp.id), a.id`,
+      [
+        protocolVersionIds,
+        [AssignmentStatus.ASSIGNED, AssignmentStatus.COMPLETED],
+      ],
+    );
+    const byVersion = new Map<number, VersionEvaluatorGroup>();
+    for (const row of rows) {
+      const versionId = Number(row.protocolVersionId);
+      let group = byVersion.get(versionId);
+      if (!group) {
+        group = {
+          protocolVersionId: versionId,
+          protocolCode: String(row.protocolCode),
+          versionNumber: Number(row.versionNumber),
+          profileNames: [],
+        };
+        byVersion.set(versionId, group);
+      }
+      if (row.assignmentId !== null) group.profileNames.push(row.profileName);
+    }
+    return Array.from(byVersion.values());
   }
 
   async findNormativeDeadlineInputs(
