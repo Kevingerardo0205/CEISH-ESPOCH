@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { NotFoundException } from '@nestjs/common';
 import { SubmitEvaluationUseCase } from './submit-evaluation.use-case';
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
-import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
+import type { ActiveAssignmentWithResult } from '../../domain/ports/evaluation.repository.port';
 
 const PROTOCOL_ID = 169;
 const VERSION_ID = 141;
@@ -11,12 +11,16 @@ const VERSION_ID = 141;
 function makeAssignment(
   id: number,
   statusId: AssignmentStatus,
-): EvaluationAssignmentOrmEntity {
+  resultadoId: number | null = statusId === AssignmentStatus.COMPLETED
+    ? 1
+    : null,
+): ActiveAssignmentWithResult {
   return {
     id,
     statusId,
     versionId: VERSION_ID,
-  } as EvaluationAssignmentOrmEntity;
+    resultadoId,
+  } as ActiveAssignmentWithResult;
 }
 
 const COMPLETED_4 = [
@@ -78,7 +82,7 @@ describe('SubmitEvaluationUseCase (TSK-002-N33)', () => {
     ).not.toHaveBeenCalled();
   });
 
-  it('CS-U-03: solo 3 asignaciones activas COMPLETED → false', async () => {
+  it('CS-U-03: 3 asignaciones activas, todas COMPLETED con dictamen → true (sin número fijo, TSK-015-N28-6h)', async () => {
     evalRepoMock.findActiveAssignmentsByVersionId.mockResolvedValue([
       makeAssignment(81, AssignmentStatus.COMPLETED),
       makeAssignment(83, AssignmentStatus.COMPLETED),
@@ -88,7 +92,7 @@ describe('SubmitEvaluationUseCase (TSK-002-N33)', () => {
     const result =
       await useCase.isCompletion100PercentByProtocolId(PROTOCOL_ID);
 
-    expect(result).toBe(false);
+    expect(result).toBe(true);
   });
 
   it('CS-U-04: más de 4 asignaciones activas → false', async () => {
@@ -142,6 +146,74 @@ describe('SubmitEvaluationUseCase (TSK-002-N33)', () => {
       await useCase.isCompletion100PercentByProtocolId(PROTOCOL_ID);
 
     expect(result).toBe(false);
+  });
+
+  describe('regla de calcularResultadoPleno (TSK-015-N28-6h)', () => {
+    it('CS-U-08: 2 asignaciones COMPLETED con dictámenes 1 y 3 → true', async () => {
+      evalRepoMock.findActiveAssignmentsByVersionId.mockResolvedValue([
+        makeAssignment(81, AssignmentStatus.COMPLETED, 1),
+        makeAssignment(83, AssignmentStatus.COMPLETED, 3),
+      ]);
+
+      expect(
+        await useCase.isCompletion100PercentByProtocolId(PROTOCOL_ID),
+      ).toBe(true);
+    });
+
+    it('CS-U-09: 5 asignaciones COMPLETED con dictamen → true', async () => {
+      evalRepoMock.findActiveAssignmentsByVersionId.mockResolvedValue([
+        makeAssignment(81, AssignmentStatus.COMPLETED, 1),
+        makeAssignment(83, AssignmentStatus.COMPLETED, 2),
+        makeAssignment(84, AssignmentStatus.COMPLETED, 3),
+        makeAssignment(85, AssignmentStatus.COMPLETED, 1),
+        makeAssignment(86, AssignmentStatus.COMPLETED, 2),
+      ]);
+
+      expect(
+        await useCase.isCompletion100PercentByProtocolId(PROTOCOL_ID),
+      ).toBe(true);
+    });
+
+    it('CS-U-10: COMPLETED sin dictamen (resultadoId null) → false', async () => {
+      evalRepoMock.findActiveAssignmentsByVersionId.mockResolvedValue([
+        makeAssignment(81, AssignmentStatus.COMPLETED, 1),
+        makeAssignment(83, AssignmentStatus.COMPLETED, null),
+      ]);
+
+      expect(
+        await useCase.isCompletion100PercentByProtocolId(PROTOCOL_ID),
+      ).toBe(false);
+    });
+
+    it('CS-U-11: dictamen fuera de 1/2/3 → false', async () => {
+      evalRepoMock.findActiveAssignmentsByVersionId.mockResolvedValue([
+        makeAssignment(81, AssignmentStatus.COMPLETED, 9),
+      ]);
+
+      expect(
+        await useCase.isCompletion100PercentByProtocolId(PROTOCOL_ID),
+      ).toBe(false);
+    });
+
+    it('CS-U-12: sin asignaciones activas → false', async () => {
+      evalRepoMock.findActiveAssignmentsByVersionId.mockResolvedValue([]);
+
+      expect(
+        await useCase.isCompletion100PercentByProtocolId(PROTOCOL_ID),
+      ).toBe(false);
+    });
+
+    it('CS-U-13: una asignación en SUGGESTED (5) bloquea aunque las demás estén completas → false', async () => {
+      evalRepoMock.findActiveAssignmentsByVersionId.mockResolvedValue([
+        makeAssignment(81, AssignmentStatus.COMPLETED, 1),
+        makeAssignment(83, AssignmentStatus.COMPLETED, 1),
+        makeAssignment(84, AssignmentStatus.SUGGESTED),
+      ]);
+
+      expect(
+        await useCase.isCompletion100PercentByProtocolId(PROTOCOL_ID),
+      ).toBe(false);
+    });
   });
 
   describe('finalizeIfComplete (TSK-002-N34)', () => {

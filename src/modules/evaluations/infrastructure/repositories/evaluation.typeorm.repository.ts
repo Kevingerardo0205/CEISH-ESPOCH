@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import {
+  ActiveAssignmentWithResult,
   ActiveVersionRow,
   CreateAssignmentsForActiveVersionParams,
   CreateAssignmentsResult,
@@ -94,10 +95,15 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
     return transaction ? (transaction as EntityManager) : this.dataSource;
   }
 
+  /**
+   * Asignaciones activas (5, 6, 7) de la versión con `resultadoId`: el dictamen del último registro de
+   * `evaluacion.evaluaciones` de cada asignación, o null si no hay ninguno (TSK-015-N28-6h).
+   * Dos consultas y no un join: con un join, una asignación con varios registros se duplicaría.
+   */
   async findActiveAssignmentsByVersionId(
     versionId: number,
-  ): Promise<EvaluationAssignmentOrmEntity[]> {
-    return this.assignmentRepo.find({
+  ): Promise<ActiveAssignmentWithResult[]> {
+    const assignments = await this.assignmentRepo.find({
       where: {
         versionId,
         statusId: In([
@@ -108,6 +114,26 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
       },
       relations: ['evaluator', 'profile', 'version', 'version.protocol'],
     });
+    if (assignments.length === 0) return [];
+
+    const evaluaciones = await this.evaluationRepo.find({
+      where: { assignmentId: In(assignments.map((a) => a.id)) },
+      order: { id: 'DESC' },
+    });
+    const resultadoPorAsignacion = new Map<number, number | null>();
+    for (const evaluacion of evaluaciones) {
+      if (!resultadoPorAsignacion.has(evaluacion.assignmentId)) {
+        resultadoPorAsignacion.set(
+          evaluacion.assignmentId,
+          evaluacion.result ?? null,
+        );
+      }
+    }
+    return assignments.map((a) =>
+      Object.assign(a, {
+        resultadoId: resultadoPorAsignacion.get(a.id) ?? null,
+      }),
+    );
   }
 
   async filterVersionIdsInActiveConvocatoria(

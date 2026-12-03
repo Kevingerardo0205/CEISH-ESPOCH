@@ -74,6 +74,7 @@ describe('EvaluationTypeOrmRepository (TSK-002-08)', () => {
 
     evaluationRepoMock = {
       findOne: jest.fn(),
+      find: jest.fn(),
       save: jest.fn(),
       query: jest.fn(),
     } as any;
@@ -276,6 +277,11 @@ describe('EvaluationTypeOrmRepository (TSK-002-08)', () => {
       ] as EvaluationAssignmentOrmEntity[];
 
       assignmentRepoMock.find.mockResolvedValueOnce(activeAssignments);
+      // Orden DESC por id: el primer registro de cada asignación es el último dictamen (TSK-015-N28-6h).
+      (evaluationRepoMock.find as jest.Mock).mockResolvedValueOnce([
+        { id: 9, assignmentId: 2, result: 2 },
+        { id: 5, assignmentId: 2, result: 3 },
+      ]);
 
       const result = await repository.findActiveAssignmentsByVersionId(10);
 
@@ -287,7 +293,19 @@ describe('EvaluationTypeOrmRepository (TSK-002-08)', () => {
           relations: ['evaluator', 'profile', 'version', 'version.protocol'],
         }),
       );
-      expect(result).toEqual(activeAssignments);
+      expect(result).toEqual([
+        expect.objectContaining({ id: 1, resultadoId: null }),
+        expect.objectContaining({ id: 2, resultadoId: 2 }),
+      ]);
+    });
+
+    it('should return no assignments and skip the evaluations query when there are none', async () => {
+      assignmentRepoMock.find.mockResolvedValueOnce([]);
+
+      const result = await repository.findActiveAssignmentsByVersionId(10);
+
+      expect(result).toEqual([]);
+      expect(evaluationRepoMock.find).not.toHaveBeenCalled();
     });
   });
 

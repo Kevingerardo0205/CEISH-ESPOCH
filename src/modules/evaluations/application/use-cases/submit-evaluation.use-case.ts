@@ -1,12 +1,12 @@
 import { NotFoundException } from '@nestjs/common';
-import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
-import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
+import { ActiveAssignmentWithResult } from '../../domain/ports/evaluation.repository.port';
+import { calcularResultadoPleno } from '../../domain/services/calcular-resultado-pleno';
 import { IProtocolRepository } from '../../../protocols/domain/ports/protocol.repository.port';
 
 export interface ISubmitEvaluationRepository {
   findActiveAssignmentsByVersionId(
     versionId: number,
-  ): Promise<EvaluationAssignmentOrmEntity[]>;
+  ): Promise<ActiveAssignmentWithResult[]>;
 }
 
 export class SubmitEvaluationUseCase {
@@ -17,8 +17,9 @@ export class SubmitEvaluationUseCase {
 
   /**
    * Verifica si el protocolo cumple el 100% de completitud para emitir resolución [RF-12.4].
-   * Condiciones: isRiskLevelDesignated = true Y las 4 asignaciones activas de versionActualId
-   * están todas en COMPLETED. Asignaciones REASIGNADO_COI/REASIGNADO_VENCIMIENTO no cuentan.
+   * Condiciones: isRiskLevelDesignated = true, versionActualId definido y calcularResultadoPleno
+   * da CALCULADO sobre las asignaciones activas (5, 6, 7) de esa versión: todas en COMPLETED con
+   * dictamen válido y al menos una. Sin número fijo de evaluadores (TSK-015-N28-6h).
    */
   public async isCompletion100PercentByProtocolId(
     protocolId: number,
@@ -43,11 +44,17 @@ export class SubmitEvaluationUseCase {
         protocol.versionActualId,
       );
 
-    if (assignments.length !== 4) {
+    if (assignments.length === 0) {
       return false;
     }
 
-    return assignments.every((a) => a.statusId === +AssignmentStatus.COMPLETED);
+    const calculo = calcularResultadoPleno(
+      assignments.map((a) => ({
+        estadoId: a.statusId,
+        resultadoId: a.resultadoId,
+      })),
+    );
+    return calculo.estado === 'CALCULADO';
   }
 
   /**

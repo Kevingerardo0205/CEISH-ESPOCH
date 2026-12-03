@@ -176,7 +176,13 @@ describe('Evaluations Assignment Workflow (e2e integration)', () => {
           return Promise.resolve(
             inMemoryAssignments
               .filter((a) => a.protocolId === versionId && ACTIVE.has(a.status))
-              .map((a) => ({ id: a.id, statusId: a.status, versionId })),
+              // TSK-015-N28-6h: una asignación COMPLETED tiene dictamen (resultadoId 1); las demás, null.
+              .map((a) => ({
+                id: a.id,
+                statusId: a.status,
+                versionId,
+                resultadoId: a.status === AssignmentStatus.COMPLETED ? 1 : null,
+              })),
           );
         }),
       findActiveConvocatoriaDeadline: jest.fn().mockResolvedValue(null),

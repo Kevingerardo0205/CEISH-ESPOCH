@@ -6,6 +6,14 @@ import { EvaluationResponseDetailOrmEntity } from '../../infrastructure/database
 import { AssignmentHistoryOrmEntity } from '../../infrastructure/database/entities/assignment-history.orm-entity';
 import { ReviewType } from '../../../protocols/domain/enums/review-type.enum';
 
+/**
+ * Asignación activa con el dictamen de su último registro en `evaluacion.evaluaciones`
+ * (resultadoId 1/2/3, o null si no hay dictamen). TSK-015-N28-6h.
+ */
+export type ActiveAssignmentWithResult = EvaluationAssignmentOrmEntity & {
+  resultadoId: number | null;
+};
+
 export interface ReassignmentHistoryRawRow {
   id: number;
   assignmentId: number;
@@ -37,7 +45,7 @@ export abstract class IEvaluationRepository {
   ): Promise<EvaluationAssignmentOrmEntity[]>;
   abstract findActiveAssignmentsByVersionId(
     versionId: number,
-  ): Promise<EvaluationAssignmentOrmEntity[]>;
+  ): Promise<ActiveAssignmentWithResult[]>;
   abstract findAssignmentsByEvaluatorId(
     evaluatorId: number,
   ): Promise<EvaluationAssignmentOrmEntity[]>;

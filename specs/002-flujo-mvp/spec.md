@@ -108,7 +108,7 @@ Definir la especificación completa del módulo de Asignación, Restricción de 
 
   a. **Nivel designado** (`isRiskLevelDesignated = true`): acuerdo automático (RF-12.2d) o designación en pleno (RF-12.2f). Este campo es la evidencia de que el Anexo 10 fue procesado. Propuestas individuales archivadas (`isCurrent = false`) no invalidan el requisito una vez que el nivel está designado.
 
-  b. **100% de dictámenes entregados**: `findActiveAssignmentsByVersionId(versionActualId)` devuelve las asignaciones activas con `statusId ∈ {SUGGESTED=5, ASSIGNED=6, COMPLETED=7}` y todas deben estar en estado `COMPLETED` (statusId=7). Asignaciones con `statusId = REASIGNADO_COI=27` o `REASIGNADO_VENCIMIENTO=26` no cuentan. El número total de asignaciones activas puede ser cualquiera ≥ 2 (RF-12.1 c; ya no se exige exactamente 4). — Reemplaza a: «≥ `minimo_evaluadores`» (CS-02) — reunión 06/11/2026
+  b. **100% de dictámenes entregados**: `findActiveAssignmentsByVersionId(versionActualId)` devuelve las asignaciones activas con `statusId ∈ {SUGGESTED=5, ASSIGNED=6, COMPLETED=7}` y todas deben estar en estado `COMPLETED` (statusId=7). Asignaciones con `statusId = REASIGNADO_COI=27` o `REASIGNADO_VENCIMIENTO=26` no cuentan. Sin número fijo de evaluadores (RF-14.15, RF-17.1; ya no se exige exactamente 4 ni un mínimo: la regla la da `calcularResultadoPleno`). — Reemplaza a: «≥ `minimo_evaluadores`» (CS-02) — reunión 06/11/2026
 
   #### Contrato del endpoint `GET /evaluations/completion-status/:protocolId`
 
@@ -118,8 +118,8 @@ Definir la especificación completa del módulo de Asignación, Restricción de 
     2. Verifica `protocol.isRiskLevelDesignated === true`; devuelve `false` si no.
     3. Verifica `protocol.versionActualId` definido; devuelve `false` si no.
     4. Llama a `evaluationRepository.findActiveAssignmentsByVersionId(protocol.versionActualId)`.
-    5. Verifica `length === 4` y `every(a => statusId === COMPLETED)`.
-  - `ISubmitEvaluationRepository` expone solo `findActiveAssignmentsByVersionId(versionId: number)`.
+    5. Devuelve `false` si no hay asignaciones activas; si las hay, devuelve `calcularResultadoPleno(...).estado === 'CALCULADO'` sobre `{ estadoId, resultadoId }` de cada asignación activa (todas en COMPLETED con dictamen válido 1/2/3). Sin número fijo de evaluadores (TSK-015-N28-6h, spec-003 RF-17.1 y RF-14.15).
+  - `ISubmitEvaluationRepository` expone solo `findActiveAssignmentsByVersionId(versionId: number)`, que devuelve además `resultadoId` (dictamen del último registro en `evaluacion.evaluaciones`, o null).
   - `IProtocolRepository` se inyecta directamente (ya exportado por `ProtocolsModule`, disponible en `EvaluationsModule` via `forwardRef`).
 
   #### Llamadores identificados
