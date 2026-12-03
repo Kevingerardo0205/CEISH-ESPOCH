@@ -99,6 +99,7 @@ import { IStorageService } from '../../../../shared/storage/domain/ports/storage
 import { DocxGeneratorService } from '../../../../shared/utils/docx-generator.service';
 import { EvaluatorProfile } from '../../../../shared/enums/evaluator-enums';
 import { RandomRiskSelectorService } from '../../domain/services/random-risk-selector.service';
+import { calcularResultadoPleno } from '../../domain/services/calcular-resultado-pleno';
 import { RiskProposalOrmEntity } from '../../infrastructure/database/entities/risk-proposal.orm-entity';
 import { endOfDayGuayaquil } from '../../../../shared/services/deadline-calculator.service';
 import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
@@ -779,12 +780,17 @@ export class EvaluationsService {
       await this.evaluationRepository.findActiveAssignmentsByVersionId(
         assignment.versionId,
       );
-    const pending = activeAssignments.filter(
-      (a) => a.statusId !== +AssignmentStatus.COMPLETED,
+    // TSK-015-N28-6h: EVALUADO solo cuando calcularResultadoPleno da CALCULADO (sin número fijo de
+    // evaluadores; sin asignaciones activas no avanza; una asignación en 5 bloquea).
+    const calculo = calcularResultadoPleno(
+      activeAssignments.map((a) => ({
+        estadoId: a.statusId,
+        resultadoId: a.resultadoId,
+      })),
     );
 
-    if (pending.length === 0) {
-      // Todas las evaluaciones están listas (2/2 o 5/5)
+    if (calculo.estado === 'CALCULADO') {
+      // Todas las evaluaciones activas están entregadas con dictamen válido
       // El protocolo pasa a 'EVALUADO' (ID: 14)
       await this.protocolRepository.update(assignment.version.protocolId, {
         statusId: 14,
