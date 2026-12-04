@@ -23,7 +23,8 @@ import type { OmittedEvaluator } from '../../../evaluations/application/use-case
  *    y páginas; el resto pasa a NO_PRESENTADO con observaciones NULL y 0 páginas. La versión anterior
  *    no recibe UPDATE ni DELETE. Sin filas en la versión anterior, no se copia nada.
  * 5. Evaluadores heredados (TSK-015-N28-6a, RF-14.5 v1.7.7): último paso, en la misma transacción.
- *    Devuelve los omitidos; el llamador avisa a la Secretaría con `notifyOmitted` tras su commit.
+ *    Devuelve los omitidos y la cuenta heredada; el llamador avisa a la Secretaría con `notifyOmitted`
+ *    y, si la cuenta es menor que 2, a la Presidencia con `notifyFloor`, tras su commit.
  */
 /**
  * TSK-015-N28-4 (RF-14.3, RF-14.4 v1.7.4): solicitud ya validada por CartasFirmadasService, lista para
@@ -33,6 +34,16 @@ import type { OmittedEvaluator } from '../../../evaluations/application/use-case
 export type SolicitudResuelta =
   | { tipo: 'CORREGIR'; clave: string }
   | { tipo: 'AGREGAR'; codigo: string; nombre: string };
+
+/**
+ * Resultado de `crearSiguiente` cuando hubo herencia (TSK-015-N28-6c-3b): los omitidos para la
+ * Secretaría, el número de la versión creada y las filas copiadas en estado 5 para el piso.
+ */
+export interface VersionSiguienteResultado {
+  omitted: OmittedEvaluator[];
+  versionNumber: number;
+  inheritedCount: number;
+}
 
 @Injectable()
 export class VersionSubsanacionService {
@@ -49,6 +60,23 @@ export class VersionSubsanacionService {
     return this.inheritEvaluators.notifyOmitted(protocol, omitted);
   }
 
+  /** Aviso del piso a la Presidencia; solo después del commit del llamador (TSK-015-N28-6c-3b). */
+  notifyFloor(
+    protocol: { protocolId: number; protocolCode?: string | null },
+    versionNumber: number,
+    inheritedCount: number,
+  ): Promise<void> {
+    return this.inheritEvaluators.notifyFloor(
+      protocol,
+      versionNumber,
+      inheritedCount,
+    );
+  }
+
+  /**
+   * Crea la v2.0 dentro de la transacción del llamador. Devuelve `null` si no hubo herencia (sin
+   * versión anterior de la que copiar); en ese caso el llamador no avisa del piso.
+   */
   async crearSiguiente(
     manager: EntityManager,
     params: {
@@ -59,7 +87,7 @@ export class VersionSubsanacionService {
       /** TSK-015-N28-4: solicitudes de la carta M2; opcional (el llamador legacy no las pasa). */
       solicitudes?: SolicitudResuelta[];
     },
-  ): Promise<OmittedEvaluator[]> {
+  ): Promise<VersionSiguienteResultado | null> {
     const { protocolId, protocolOrm, versionNumber, userId, solicitudes } =
       params;
     const nextVersionNumber = (versionNumber || 1) + 1;
@@ -147,12 +175,19 @@ export class VersionSubsanacionService {
     }
 
     // 7. Evaluadores heredados en estado 5 (TSK-015-N28-6a, RF-14.5 v1.7.7).
-    if (versionAnteriorId === null) return [];
-    const { omitted } = await this.inheritEvaluators.execute(manager, {
-      previousVersionId: versionAnteriorId,
-      newVersionId: savedVersion.id,
-    });
-    return omitted;
+    if (versionAnteriorId === null) return null;
+    const { omitted, inherited } = await this.inheritEvaluators.execute(
+      manager,
+      {
+        previousVersionId: versionAnteriorId,
+        newVersionId: savedVersion.id,
+      },
+    );
+    return {
+      omitted,
+      versionNumber: nextVersionNumber,
+      inheritedCount: inherited.length,
+    };
   }
 
   /**

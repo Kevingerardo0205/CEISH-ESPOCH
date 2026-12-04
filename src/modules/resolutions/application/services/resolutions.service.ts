@@ -20,8 +20,10 @@ import { ProtocolDeadlineService } from '../../../protocols/application/services
 import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
 import { DocumentTemplateOrmEntity } from '../../../documents/infrastructure/database/document-template.entity.orm';
 import { Permission } from '../../../../shared/enums/permission.enum';
-import { VersionSubsanacionService } from './version-subsanacion.service';
-import type { OmittedEvaluator } from '../../../evaluations/application/use-cases/inherit-evaluators.use-case';
+import {
+  VersionSiguienteResultado,
+  VersionSubsanacionService,
+} from './version-subsanacion.service';
 import {
   ResultadoResolucionService,
   TipoResolucion,
@@ -173,8 +175,8 @@ export class ResolutionsService {
     await queryRunner.startTransaction();
 
     let saved: unknown;
-    // TSK-015-N28-6a: evaluadores que no se heredan a la v2.0; se avisa tras el commit.
-    let omitted: OmittedEvaluator[] = [];
+    // TSK-015-N28-6a / 6c-3b: herencia de la v2.0; se avisa (omitidos y piso) tras el commit.
+    let creada: VersionSiguienteResultado | null = null;
 
     try {
       const protocolOrm = await queryRunner.manager.findOne(ProtocolOrmEntity, {
@@ -213,7 +215,7 @@ export class ResolutionsService {
         tipo: resolutionTypeId as TipoResolucion,
       });
       if (resolutionTypeId === 2) {
-        omitted = await this.versionSubsanacion.crearSiguiente(
+        creada = await this.versionSubsanacion.crearSiguiente(
           queryRunner.manager,
           {
             protocolId: dto.protocolId,
@@ -240,10 +242,21 @@ export class ResolutionsService {
       await queryRunner.release();
     }
 
+    const protocoloAviso = {
+      protocolId: protocol.id,
+      protocolCode: protocol.ceishCode,
+    };
     await this.versionSubsanacion.notifyOmitted(
-      { protocolId: protocol.id, protocolCode: protocol.ceishCode },
-      omitted,
+      protocoloAviso,
+      creada?.omitted ?? [],
     );
+    if (creada) {
+      await this.versionSubsanacion.notifyFloor(
+        protocoloAviso,
+        creada.versionNumber,
+        creada.inheritedCount,
+      );
+    }
 
     // Resolver el pdfBuffer si se subió a través del path de almacenamiento
     let resolutionPdfBuffer = pdfBuffer;

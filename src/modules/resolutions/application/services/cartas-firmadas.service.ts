@@ -31,9 +31,9 @@ import {
 } from './resultado-resolucion.service';
 import {
   SolicitudResuelta,
+  VersionSiguienteResultado,
   VersionSubsanacionService,
 } from './version-subsanacion.service';
-import type { OmittedEvaluator } from '../../../evaluations/application/use-cases/inherit-evaluators.use-case';
 import {
   ANEXOS_CARTA,
   AnexoCarta,
@@ -259,8 +259,8 @@ export class CartasFirmadasService {
     let fila: Fila;
     let resultado: ResultadoPleno;
     let anexo: AnexoCarta;
-    // TSK-015-N28-6a: evaluadores que no se heredan a la v2.0; se avisa tras el commit.
-    let omitidos: OmittedEvaluator[] = [];
+    // TSK-015-N28-6a / 6c-3b: herencia de la v2.0; se avisa (omitidos y piso) tras el commit.
+    let creada: VersionSiguienteResultado | null = null;
     let codigoCeish: string | undefined;
     try {
       // Bloqueo de la convocatoria-protocolo y del protocolo, en el mismo orden siempre.
@@ -359,7 +359,7 @@ export class CartasFirmadasService {
           `SELECT numero_version FROM public.versiones_protocolo WHERE id = $1`,
           [ctxInicial.versionId],
         )) as Fila[];
-        omitidos = await this.versionSubsanacion.crearSiguiente(qr.manager, {
+        creada = await this.versionSubsanacion.crearSiguiente(qr.manager, {
           protocolId: ctxInicial.protocoloId,
           protocolOrm,
           versionNumber: evaluada.numero_version as number,
@@ -389,10 +389,21 @@ export class CartasFirmadasService {
       await qr.release();
     }
 
+    const protocoloAviso = {
+      protocolId: ctxInicial.protocoloId,
+      protocolCode: codigoCeish,
+    };
     await this.versionSubsanacion.notifyOmitted(
-      { protocolId: ctxInicial.protocoloId, protocolCode: codigoCeish },
-      omitidos,
+      protocoloAviso,
+      creada?.omitted ?? [],
     );
+    if (creada) {
+      await this.versionSubsanacion.notifyFloor(
+        protocoloAviso,
+        creada.versionNumber,
+        creada.inheritedCount,
+      );
+    }
     await this.notificarCarta(
       ctxInicial.protocoloId,
       dto.claveArchivo,

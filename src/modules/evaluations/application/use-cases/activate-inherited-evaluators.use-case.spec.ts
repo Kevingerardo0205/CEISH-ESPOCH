@@ -128,6 +128,9 @@ function crear(
   const notifyIncompleteGroup = jest
     .spyOn(herencia, 'notifyIncompleteGroup')
     .mockResolvedValue(undefined);
+  const notifyFloor = jest
+    .spyOn(herencia, 'notifyFloor')
+    .mockResolvedValue(undefined);
   const eventEmitter = { emit: jest.fn() };
   const systemParams = { get: jest.fn().mockReturnValue(PLAZO) };
   const useCase = new ActivateInheritedEvaluatorsUseCase(
@@ -158,6 +161,7 @@ function crear(
     eventEmitter,
     notifyOmitted,
     notifyIncompleteGroup,
+    notifyFloor,
     systemParams,
     sentencias,
     archivadas,
@@ -187,6 +191,15 @@ describe('ActivateInheritedEvaluatorsUseCase (TSK-015-N28-6b)', () => {
     expect(t.eventEmitter.emit).not.toHaveBeenCalled();
     expect(t.notifyOmitted).not.toHaveBeenCalled();
     expect(t.notifyIncompleteGroup).not.toHaveBeenCalled();
+  });
+
+  it('la activación nunca avisa del piso: el piso solo se avisa tras la copia (TSK-015-N28-6c-3b)', async () => {
+    const t = crear([]);
+
+    const aviso = await t.activar();
+    await aviso.send();
+
+    expect(t.notifyFloor).not.toHaveBeenCalled();
   });
 
   it('una versión sin activar y sin filas en 5 queda en «0 de 2» y avisa a la Presidencia', async () => {
