@@ -118,8 +118,9 @@ function servicio(handler: Handler, storage = almacenamiento({})) {
   const { ds, query, qr } = fakeDataSource(handler);
   const email = { sendResolutionEmail: jest.fn().mockResolvedValue(undefined) };
   const vs = {
-    crearSiguiente: jest.fn().mockResolvedValue([]),
+    crearSiguiente: jest.fn().mockResolvedValue(null),
     notifyOmitted: jest.fn().mockResolvedValue(undefined),
+    notifyFloor: jest.fn().mockResolvedValue(undefined),
   };
   const svc = new CartasFirmadasService(
     ds,
@@ -1325,7 +1326,11 @@ describe('CartasFirmadasService — aviso de evaluadores omitidos (TSK-015-N28-6
       version: 1,
       ceishCode: 'CEISH-ZZ-001',
     });
-    piezas.vs.crearSiguiente.mockResolvedValue(omitidos);
+    piezas.vs.crearSiguiente.mockResolvedValue({
+      omitted: omitidos,
+      versionNumber: 2,
+      inheritedCount: 3,
+    });
     return piezas;
   }
 
@@ -1352,6 +1357,7 @@ describe('CartasFirmadasService — aviso de evaluadores omitidos (TSK-015-N28-6
     );
     expect(qr.rollbackTransaction).toHaveBeenCalled();
     expect(vs.notifyOmitted).not.toHaveBeenCalled();
+    expect(vs.notifyFloor).not.toHaveBeenCalled();
   });
 
   it('si la creación de la v2.0 revierte no avisa', async () => {
@@ -1362,5 +1368,44 @@ describe('CartasFirmadasService — aviso de evaluadores omitidos (TSK-015-N28-6
       'fallo de la v2.0',
     );
     expect(vs.notifyOmitted).not.toHaveBeenCalled();
+    expect(vs.notifyFloor).not.toHaveBeenCalled();
+  });
+
+  describe('aviso del piso (TSK-015-N28-6c-3b)', () => {
+    it.each([
+      [0, 'sin heredados'],
+      [1, 'con 1 heredado'],
+      [2, 'con 2 heredados (el propio método no avisa)'],
+    ])(
+      'llama al piso tras el commit con la cuenta, %i (%s)',
+      async (inheritedCount) => {
+        const { svc, qr, vs } = preparado();
+        vs.crearSiguiente.mockResolvedValue({
+          omitted: [],
+          versionNumber: 2,
+          inheritedCount,
+        });
+
+        await svc.registrar('conv', CP, carta, 7);
+
+        expect(vs.notifyFloor).toHaveBeenCalledWith(
+          { protocolId: 5, protocolCode: 'CEISH-ZZ-001' },
+          2,
+          inheritedCount,
+        );
+        expect(vs.notifyFloor.mock.invocationCallOrder[0]).toBeGreaterThan(
+          qr.commitTransaction.mock.invocationCallOrder[0],
+        );
+      },
+    );
+
+    it('sin versión creada (herencia nula) no llama al piso', async () => {
+      const { svc, vs } = preparado();
+      vs.crearSiguiente.mockResolvedValue(null);
+
+      await svc.registrar('conv', CP, carta, 7);
+
+      expect(vs.notifyFloor).not.toHaveBeenCalled();
+    });
   });
 });

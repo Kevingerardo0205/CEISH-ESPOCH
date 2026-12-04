@@ -717,3 +717,98 @@ describe('InheritEvaluatorsUseCase.notifyIncompleteGroup — aviso a la Presiden
     expect(mailer.sendHtml).not.toHaveBeenCalled();
   });
 });
+
+describe('InheritEvaluatorsUseCase.notifyFloor — aviso del piso a la Presidencia (TSK-015-N28-6c-3b)', () => {
+  const protocolo = { protocolId: 7, protocolCode: 'CEISH-<ZZ>' };
+  const presidencia = [
+    { id: 1, institutionalEmail: 'pre1@zz.test' },
+    { id: 2, institutionalEmail: 'pre2@zz.test' },
+  ] as UserOrmEntity[];
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it.each([0, 1])(
+    'con %i heredado(s) avisa solo a las cuentas activas de Presidencia',
+    async (inheritedCount) => {
+      const { useCase, users, mailer } = crear();
+      users.find.mockResolvedValue(presidencia);
+
+      await useCase.notifyFloor(protocolo, 2, inheritedCount);
+
+      expect(users.find.mock.calls).toEqual([
+        [
+          {
+            where: { isActive: true, roles: { code: 'PRESIDENTE' } },
+            relations: ['roles'],
+            select: { id: true, institutionalEmail: true },
+          },
+        ],
+      ]);
+      expect(mailer.sendHtml.mock.calls.map(([email]) => email)).toEqual([
+        'pre1@zz.test',
+        'pre2@zz.test',
+      ]);
+    },
+  );
+
+  it('el correo dice la versión, el código, la cuenta y el mínimo', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockResolvedValue(presidencia);
+
+    await useCase.notifyFloor(protocolo, 2, 1);
+
+    const [, asunto, html] = mailer.sendHtml.mock.calls[0];
+    expect(asunto).toBe(
+      'CEISH: pocos evaluadores heredados en la nueva versión del protocolo CEISH-<ZZ>',
+    );
+    expect(html).toContain('La versión 2 del protocolo');
+    expect(html).toContain('CEISH-&lt;ZZ&gt;');
+    expect(html).toContain('quedó con 1 evaluador(es) heredado(s)');
+    expect(html).toContain('por debajo del mínimo de 2');
+    expect(html).toContain(
+      'Revise la asignación antes de activar la convocatoria.',
+    );
+  });
+
+  it('con 2 o más heredados no consulta ni envía', async () => {
+    const { useCase, users, mailer } = crear();
+
+    await useCase.notifyFloor(protocolo, 2, 2);
+    await useCase.notifyFloor(protocolo, 2, 4);
+
+    expect(users.find).not.toHaveBeenCalled();
+    expect(mailer.sendHtml).not.toHaveBeenCalled();
+  });
+
+  it('sin usuarios de Presidencia no envía y no falla', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockResolvedValue([]);
+
+    await expect(useCase.notifyFloor(protocolo, 2, 0)).resolves.toBeUndefined();
+    expect(mailer.sendHtml).not.toHaveBeenCalled();
+  });
+
+  it('un fallo de correo no se propaga y no impide avisar a los demás', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockResolvedValue(presidencia);
+    mailer.sendHtml.mockRejectedValueOnce(new Error('SMTP caído'));
+
+    await expect(useCase.notifyFloor(protocolo, 2, 0)).resolves.toBeUndefined();
+    expect(mailer.sendHtml).toHaveBeenCalledTimes(2);
+  });
+
+  it('un fallo al consultar destinatarios no se propaga', async () => {
+    const { useCase, users, mailer } = crear();
+    users.find.mockRejectedValue(new Error('sin conexión'));
+
+    await expect(useCase.notifyFloor(protocolo, 2, 0)).resolves.toBeUndefined();
+    expect(mailer.sendHtml).not.toHaveBeenCalled();
+  });
+});

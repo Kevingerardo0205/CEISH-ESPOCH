@@ -31,6 +31,7 @@ function crearHerencia() {
       .fn<Promise<unknown>, [unknown, unknown]>()
       .mockResolvedValue({ inherited: [], omitted: [] }),
     notifyOmitted: jest.fn().mockResolvedValue(undefined),
+    notifyFloor: jest.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -161,7 +162,7 @@ describe('VersionSubsanacionService.crearSiguiente — snapshot por versión (TS
         versionNumber: 1,
         userId: 3,
       }),
-    ).resolves.toEqual([]);
+    ).resolves.toBeNull();
 
     expect(query).not.toHaveBeenCalled();
   });
@@ -524,8 +525,37 @@ describe('VersionSubsanacionService.crearSiguiente — evaluadores heredados (TS
       previousVersionId: VERSION_ANTERIOR_ID,
       newVersionId: VERSION_NUEVA_ID,
     });
-    expect(res).toEqual(omitidos);
+    expect(res).toEqual({
+      omitted: omitidos,
+      versionNumber: 2,
+      inheritedCount: 0,
+    });
     expect(herencia.notifyOmitted).not.toHaveBeenCalled();
+  });
+
+  it('devuelve la cuenta de filas heredadas en estado 5 y el número de la versión nueva', async () => {
+    const herencia = crearHerencia();
+    herencia.execute.mockResolvedValue({
+      inherited: [{ id: 1 }, { id: 2 }],
+      omitted: [],
+    });
+    const { manager } = crearManager();
+
+    const res = await crearServicio(herencia).crearSiguiente(
+      manager,
+      params(VERSION_ANTERIOR_ID),
+    );
+
+    expect(res).toEqual({ omitted: [], versionNumber: 2, inheritedCount: 2 });
+  });
+
+  it('notifyFloor delega en el caso de uso de herencia con la versión y la cuenta', async () => {
+    const herencia = crearHerencia();
+    const protocolo = { protocolId: PROTOCOLO_ID, protocolCode: 'ZZ' };
+
+    await crearServicio(herencia).notifyFloor(protocolo, 2, 1);
+
+    expect(herencia.notifyFloor).toHaveBeenCalledWith(protocolo, 2, 1);
   });
 
   it('la herencia es el último paso: después del checklist, las solicitudes y las filas espejo', async () => {
@@ -545,13 +575,13 @@ describe('VersionSubsanacionService.crearSiguiente — evaluadores heredados (TS
     expect(orden).toBeGreaterThan(Math.max(...save.mock.invocationCallOrder));
   });
 
-  it('sin versión anterior no hereda y devuelve una lista vacía', async () => {
+  it('sin versión anterior no hereda y devuelve nulo (sin aviso del piso)', async () => {
     const herencia = crearHerencia();
     const { manager } = crearManager();
 
     await expect(
       crearServicio(herencia).crearSiguiente(manager, params(undefined)),
-    ).resolves.toEqual([]);
+    ).resolves.toBeNull();
     expect(herencia.execute).not.toHaveBeenCalled();
   });
 

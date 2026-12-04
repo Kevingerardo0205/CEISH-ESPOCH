@@ -38,6 +38,9 @@ export interface InheritEvaluatorsResult {
   omitted: OmittedEvaluator[];
 }
 
+/** Piso de la copia (RF-14.15): por debajo de este número de heredados se avisa a la Presidencia. */
+const FLOOR_MIN_INHERITED = 2;
+
 const OMISSION_REASON_TEXT: Record<OmittedEvaluatorReason, string> = {
   USUARIO_INACTIVO: 'usuario inactivo o eliminado',
   SIN_ROL_EVALUADOR: 'sin el rol de evaluador vigente',
@@ -239,6 +242,51 @@ export class InheritEvaluatorsUseCase {
     } catch (err: unknown) {
       this.logger.warn(
         `[N28-6c] Error al preparar el aviso de grupo incompleto: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * TSK-015-N28-6c-3b (spec-003 RF-14.15, «Aviso del piso»): aviso «pocos evaluadores heredados», solo
+   * a la Presidencia, cuando la copia deja menos de 2 evaluadores en estado 5. Una vez por copia; se
+   * llama después del commit del llamador. Best-effort: nunca lanza.
+   */
+  public async notifyFloor(
+    protocol: { protocolId: number; protocolCode?: string | null },
+    versionNumber: number,
+    inheritedCount: number,
+  ): Promise<void> {
+    if (inheritedCount >= FLOOR_MIN_INHERITED) return;
+    const code = protocol.protocolCode || 'S/C';
+    this.logger.warn(
+      `[N28-6c-3b] Protocolo ${protocol.protocolId} (${code}) versión ${versionNumber}: ${inheritedCount} evaluador(es) heredado(s), por debajo del mínimo de ${FLOOR_MIN_INHERITED}.`,
+    );
+    try {
+      const presidents = await this.users.find(
+        this.activeUsersWithRole(RoleCode.PRESIDENTE),
+      );
+      if (presidents.length === 0) {
+        this.logger.warn(
+          '[N28-6c-3b] Sin usuarios con rol PRESIDENTE para avisar del piso de evaluadores.',
+        );
+        return;
+      }
+      const subject = `CEISH: pocos evaluadores heredados en la nueva versión del protocolo ${code}`;
+      const html =
+        `<p>La versión ${versionNumber} del protocolo <b>${escapeHtml(code)}</b> quedó con ${inheritedCount} evaluador(es) heredado(s), por debajo del mínimo de ${FLOOR_MIN_INHERITED}. ` +
+        'Revise la asignación antes de activar la convocatoria.</p>';
+      for (const president of presidents) {
+        await this.mailer
+          .sendHtml(president.institutionalEmail, subject, html)
+          .catch((err: unknown) =>
+            this.logger.warn(
+              `[N28-6c-3b] Error al avisar a la Presidencia (usuario ${president.id}): ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `[N28-6c-3b] Error al preparar el aviso del piso de evaluadores: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

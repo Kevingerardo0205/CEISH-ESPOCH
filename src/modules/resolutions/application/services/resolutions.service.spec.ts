@@ -110,7 +110,13 @@ describe('TSK-015-N17 — ResolutionsService.findByProtocolIdForReader', () => {
 describe('TSK-015-N28-6a — createResolution tipo 2: aviso de evaluadores omitidos', () => {
   const omitidos = [{ evaluatorId: 9, reason: 'USUARIO_INACTIVO' }];
 
-  function montar() {
+  function montar(
+    creada: unknown = {
+      omitted: omitidos,
+      versionNumber: 2,
+      inheritedCount: 1,
+    },
+  ) {
     const queryRunner = {
       connect: jest.fn(),
       startTransaction: jest.fn(),
@@ -126,8 +132,9 @@ describe('TSK-015-N28-6a — createResolution tipo 2: aviso de evaluadores omiti
       },
     };
     const versionSubsanacion = {
-      crearSiguiente: jest.fn().mockResolvedValue(omitidos),
+      crearSiguiente: jest.fn().mockResolvedValue(creada),
       notifyOmitted: jest.fn().mockResolvedValue(undefined),
+      notifyFloor: jest.fn().mockResolvedValue(undefined),
     };
     const service = new ResolutionsService(
       {} as never,
@@ -186,5 +193,37 @@ describe('TSK-015-N28-6a — createResolution tipo 2: aviso de evaluadores omiti
     ).rejects.toThrow('fallo del commit');
     expect(queryRunner.rollbackTransaction).toHaveBeenCalled();
     expect(versionSubsanacion.notifyOmitted).not.toHaveBeenCalled();
+    expect(versionSubsanacion.notifyFloor).not.toHaveBeenCalled();
+  });
+
+  describe('TSK-015-N28-6c-3b — aviso del piso', () => {
+    it('avisa del piso después del commit, con la versión creada y la cuenta heredada', async () => {
+      const { service, queryRunner, versionSubsanacion } = montar({
+        omitted: [],
+        versionNumber: 2,
+        inheritedCount: 1,
+      });
+
+      await service.createResolution({ protocolId: 7 }, 3);
+
+      expect(versionSubsanacion.notifyFloor).toHaveBeenCalledWith(
+        { protocolId: 7, protocolCode: 'CEISH-ZZ-001' },
+        2,
+        1,
+      );
+      expect(
+        versionSubsanacion.notifyFloor.mock.invocationCallOrder[0],
+      ).toBeGreaterThan(
+        queryRunner.commitTransaction.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('sin herencia (crearSiguiente nulo) no llama al piso', async () => {
+      const { service, versionSubsanacion } = montar(null);
+
+      await service.createResolution({ protocolId: 7 }, 3);
+
+      expect(versionSubsanacion.notifyFloor).not.toHaveBeenCalled();
+    });
   });
 });
