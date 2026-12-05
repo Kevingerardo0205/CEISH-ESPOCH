@@ -804,8 +804,8 @@ Especificar las reglas operativas, funcionales y de integridad para:
 | 14 | ¿La numeración RF-16 queda reservada para renovaciones y RF-17 para la resolución del pleno? | RF-17 | CERRADO 24/11/2026: sí |
 | 15 | Solicitud M2: ¿se exige al menos una solicitud (corregir o agregar) al subir la carta `APROBADO_CON_CONDICION`? Provisional (v1.7.4): regla en una sola constante | RF-14.3 | PROVISIONAL (Secretaría) |
 | 16 | ¿La Secretaría pide siempre los mismos documentos o solo los que cambiaron? | RF-14.2 a RF-14.4 | PENDIENTE (Secretaría) |
-| 17 | ¿Acepta que la marca del evaluador (TSK-015-N29) proponga las solicitudes que la Secretaría confirma o ajusta? | RF-14.2, N29 | PENDIENTE (Secretaría) |
-| 18 | Carta de respuesta: ¿archivo, respuestas por observación dentro del sistema, o se elimina? | N29 | PENDIENTE (Secretaría) |
+| 17 | ¿Acepta que la marca del evaluador (TSK-015-N29) proponga las solicitudes que la Secretaría confirma o ajusta? | RF-14.2, N29 | DESCARTADA 05/12/2026 (N29, decisión de la usuaria) |
+| 18 | Carta de respuesta: ¿archivo, respuestas por observación dentro del sistema, o se elimina? | N29 | DESCARTADA 05/12/2026 (N29, decisión de la usuaria) |
 | 19 | Evaluador de la versión anterior inactivo o reasignado: ¿qué pasa en la v2.0? | RF-14.5 | CERRADO 30/11/2026 (usuaria): se omite el no elegible y se avisa a la Secretaría; la reposición es N28-6c (RF-14.15, v1.7.12) |
 | 20 | v2.0 con solo modificaciones menores (PET 4.2.2, expedita): ¿pasa por convocatoria? | RF-14 | PENDIENTE |
 | 21 | Plazo documental: ¿30 días (BD y Secretaría) o 15 días laborables (PET 4.1.4, SRS, UC-02)? | RF-14.6, RF-07.1 | PENDIENTE |
