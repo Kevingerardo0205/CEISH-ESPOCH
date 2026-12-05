@@ -1254,6 +1254,27 @@
 - **Dependencias**: TSK-015-N28 (columnas) y TSK-015-N27 (cálculo del resultado).
 - **Hecho cuando**: la usuaria aprueba el diseño (tabla, regla de obligatoriedad, opción «general» y carta de respuesta) y se abre la tarea de implementación.
 
+### Task TSK-015-DT03 - [ ] PENDIENTE (DT-03, gravedad alta, seguridad; rama fix/DT-03-clave-almacenamiento)
+- **ID Único**: `TSK-015-DT03`
+- **Requisito Relacionado**: `RF-17.6`, subsección «Acceso a archivos por clave», reglas de registro y de descarga por id (spec-003 v1.7.19). Origen: `deuda-tecnica.md`, DT-03.
+- **Descripción**: la subida acepta cualquier clave de almacenamiento. `ReceptionService.uploadDocument` guarda `dto.path` sin comprobar a qué protocolo pertenece, y `assertCanReadDocument` solo mira el protocolo de la fila; así un investigador registra la clave de otro protocolo y obtiene su URL de descarga.
+- **Decisiones de la usuaria (05/12/2026)**:
+  1. Guarda en `ReceptionService.uploadDocument`, después de cargar el protocolo; cubre las tres vías (investigador, Secretaría y carga masiva).
+  2. `path` vacío → `400`. `parseStorageKey(path)` debe dar `REQUISITO` con el mismo `protocolId`; si trae versión, debe ser la versión activa. Si no → `400` «La clave del archivo no corresponde a este protocolo.», sin guardar nada.
+  3. Carga masiva: un documento inválido rechaza el lote completo sin guardar nada.
+  4. Descarga (`assertCanReadDocument`): sin `parseStorageKey`; se extrae el id con una expresión que acepta `protocols/N/…` y `/uploads/protocols/N/…`. Id distinto del protocolo de la fila → `404`. Sin ese formato (legacy sin `/`, `http…`) → como hoy.
+  5. Datos de `ceish_db` medidos por la usuaria (05/12/2026), `recepcion.documentos.ruta`: 255 con formato requisito, 216 legacy sin `/`, 62 `/uploads/protocols/N/…`, 13 `protocols/N/vN.N/requirements/…`, 0 con ruta de otro protocolo.
+  6. Fuera de alcance: `reportPath` de los evaluadores (DT-09), el `catch {}` de `reception.controller.ts:270-295` (DT-10) y la rama de co-investigador (N22b-2).
+- **Archivos afectados**:
+  - `src/shared/storage/domain/storage-key.ts` — `CREAR` (autorizado por la usuaria, rompe el ciclo reception ↔ storage-access). Recibe `parseStorageKey`, sus tipos (`StorageKeyRule`, `ParsedStorageKey`) y sus constantes, sin importar módulos de `src/modules`. Motivo medido: importar `parseStorageKey` desde la política en `reception.service.ts` cierra el ciclo `protocols.service → reception.service → storage-key-access.policy → protocols.service` y Nest no arranca («Nest can't resolve dependencies of the StorageKeyAccessPolicy (?, …)»).
+  - `src/modules/reception/application/services/reception.service.ts` — `MODIFICAR` (guarda en `uploadDocument`; validación previa en `uploadMultipleDocuments`; importa desde `storage-key.ts`).
+  - `src/modules/storage-access/application/storage-key-access.policy.ts` — `MODIFICAR` (reexporta `parseStorageKey` y sus tipos desde `storage-key.ts`, sin cambiar a quienes la importan; refuerzo de `assertCanReadDocument`).
+  - `src/modules/reception/application/services/reception.service.spec.ts` y `src/modules/storage-access/application/storage-key-access.policy.spec.ts` — `MODIFICAR` (pruebas).
+  - `test/ciclo-v2-completo.e2e-spec.ts` (DT-03 pasa a `it`; fixture `:570`), `test/storage-access.e2e-spec.ts` (fila con clave ajena → 404) — `MODIFICAR`.
+  - Fixtures de ruta: `test/protocol-created-audit.e2e-spec.ts`, `test/protocol-thesis.e2e-spec.ts`, `test/reception-checklist-version.e2e-spec.ts`, `test/resolutions-requisitos-heredados-v2.e2e-spec.ts` — `MODIFICAR` (solo la ruta; lo que verifican no cambia).
+- **Tests**: unitarias (clave de otro protocolo, `docEvaluacion` del mismo protocolo, `zz-test/…` y versión distinta → 400 sin guardar; requisito propio en v1 y v2 → se acepta; carga masiva con un documento ajeno → 400 sin guardar nada; descarga con ruta de otro protocolo → 404; `/uploads/…`, `vN.N` y legacy → permitida). E2E: DT-03 en verde y la fila con clave ajena en `storage-access`. Mutaciones: quitar la comparación de `protocolId`, aceptar cualquier regla, quitar el refuerzo de la descarga.
+- **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`) y DT-03 queda corregida en `deuda-tecnica.md`.
+
 ### Task TSK-015-N21 - [ ] PENDIENTE (frontend, repo aparte)
 - **ID Único**: `TSK-015-N21`
 - **Requisito Relacionado**: `RF-17.7` (spec-003 v1.6.4), tras TSK-015-N11.

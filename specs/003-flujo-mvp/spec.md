@@ -2,7 +2,7 @@
 
 **Código de Especificación:** `specs/003-flujo-mvp/spec.md`  
 **Proyecto:** CEISH-ESPOCH Backend  
-**Versión:** 1.7.17  
+**Versión:** 1.7.19  
 **Estado:** Aprobado  
 **Historial:** 2026-10-10 — v1.4.0: alineado con decisiones de Secretaría/Tutor (ver Pendientes por confirmar)  
 **Historial:** 2026-10-10 — v1.4.1: RF-ALR renovación cambia a `alerta_renovacion_offsets_dias` [90, 60, 15]; HU-015 EARS 3 usa el parámetro  
@@ -38,6 +38,7 @@
 **Historial:** 2026-12-01 — v1.7.16: notas del Paso 0 de código de TSK-015-N28-6c-2, con las decisiones de la usuaria del 01/12/2026. Auditoría de la declaración, opción B (`@Audit` más una fila `EVALUATOR_GROUP_DECLARED` dentro de la transacción); campo aditivo `required` en el `POST` y el `GET` de reposición; hallazgos 33 a 35 en RF-14.14 (`registro_id` NULL en rutas con `:protocolId`, perfil de evaluador sin columna `codigo` y filas sin `perfil_id` heredadas). Solo documentación; no cambia ningún comportamiento.  
 **Historial:** 2026-12-01 — v1.7.17: decisiones de la usuaria del 01/12/2026 sobre la implementación de TSK-015-N28-6c-2. Con G igual o mayor que el tope se admite el cupo extra (corrige «no supera el tope en más de 1»); solo las filas elegibles cuentan para la etapa, `missingComposition`, el tope, G, el último cupo y «completo»; `required` = el mayor entre la meta y 2 y `goal` = meta; textos de `warnings`; `GET` sobre la v1 con 200 y campos nulos, y 409 sin versión vigente; acciones de auditoría de la reposición. Solo documentación.  
 **Historial:** 2026-12-01 — v1.7.18: decisiones de la usuaria del 01/12/2026 sobre TSK-015-N28-6c-3, tras su Paso 0. Cierra los dos puntos pendientes: lista de pendientes de la Presidencia (opción B, endpoint nuevo `GET /evaluations/protocols/pending-replenishment`, sin tocar `pending-peer-assignment`) y texto del 409 de `createMeeting` por piso o composición; orden en `createMeeting` (plazo primero); 409 `REPLENISHMENT_REQUIRED` en las rutas de asignación; alerta de no agendados con las versiones en espera; el aviso del piso tras la copia pasa a N28-6c-3b; `createCall` y `triggerCorrectionFlow` no se tocan (tarea para retirarlos); `active-assignments` (H7) se registra como N28-6j. Solo documentación.  
+**Historial:** 2026-12-05 — v1.7.19: decisiones de la usuaria del 05/12/2026 sobre DT-03 (TSK-015-DT03). En RF-17.6 «Acceso a archivos por clave» se añade la **regla de registro**: el registro de un documento de recepción (`POST /protocols/:id/upload-document`, `POST /reception/protocol/:id/document` y la carga masiva) exige una clave `REQUISITO` del mismo protocolo y, si la clave trae versión, la versión activa; si no, `400` «La clave del archivo no corresponde a este protocolo.» sin guardar nada (en la carga masiva se rechaza el lote completo). La descarga de un documento por id (`GET /reception/document/:id/{view,download-url}`) responde `404` si la ruta guardada nombra otro protocolo (`protocols/N/…` o `/uploads/protocols/N/…`); las rutas legacy sin `/` y las `http…` no cambian. Datos medidos por la usuaria en `ceish_db` (05/12/2026): 0 documentos con ruta de otro protocolo. Corrige la cabecera **Versión**, que había quedado en 1.7.17.  
 
 ---
 
@@ -588,6 +589,12 @@ Especificar las reglas operativas, funcionales y de integridad para:
     - `investigators/{id}/cv/…`: solo el propio investigador.
     - `templates/…`: requiere `CONFIG_PLANTILLAS`.
     - Cualquier otra subruta de `protocols/{id}/`, `evaluations/anexo9/…` y los prefijos desconocidos: `404`.
+  - **Registro de un documento de recepción por clave (v1.7.19, TSK-015-DT03, DT-03)**: `ReceptionService.uploadDocument` cubre las tres vías (`POST /protocols/:id/upload-document`, `POST /reception/protocol/:id/document` y `POST /reception/protocol/:id/documents/bulk`). Después de cargar el protocolo:
+    - Clave (`path`) vacía: `400` «La ruta/clave (path) del archivo es obligatoria».
+    - `parseStorageKey(path)` debe dar la regla `REQUISITO` (`protocols/{id}/requirements/…` o `protocols/{id}/v{n}/requirements/…`) con `id` igual al protocolo del registro. Si trae versión (`v{n}`), `n` debe ser la versión activa del protocolo. Cualquier otro caso (otro protocolo, `docEvaluacion`, prefijo desconocido, clave mal formada, versión distinta): `400` «La clave del archivo no corresponde a este protocolo.», sin guardar el documento ni cambiar el checklist.
+    - Carga masiva: se validan todas las claves antes de guardar; una clave inválida rechaza el lote completo y no se guarda ningún documento.
+    - El formato que genera hoy el frontend (`v${n}/` con `n` entero) es válido. El formato histórico `v2.0/` no es válido para registros nuevos.
+  - **Descarga de un documento de recepción por id (v1.7.19, TSK-015-DT03)**: además de la regla del protocolo de la fila (RF-02.10), `GET /reception/document/:id/view` y `.../download-url` responden `404` «Documento no encontrado.» si la ruta guardada nombra otro protocolo: `protocols/{N}/…` o `/uploads/protocols/{N}/…` con `N` distinto del protocolo de la fila. Las rutas legacy (sin `/`) y las `http…` siguen como antes. Las rutas `protocols/{N}/v{n}.{m}/…` y `/uploads/protocols/{N}/…` del mismo protocolo se siguen descargando.
   - **Códigos de respuesta**:
     - `400`: clave vacía, de más de 1024 caracteres, con `..`, `\`, barra inicial, segmentos vacíos o caracteres de control; prefijo `draft/`; subruta `protocols/{id}/v{n}/` mal formada. En escritura, además, tipo de contenido no permitido.
     - `401`: sin sesión.
