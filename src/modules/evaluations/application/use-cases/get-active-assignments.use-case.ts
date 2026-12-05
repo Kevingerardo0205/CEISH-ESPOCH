@@ -4,13 +4,14 @@ import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/eva
 import { ActiveVersionRow } from '../../domain/ports/evaluation.repository.port';
 import { toEvaluatorProfile } from '../../../../shared/enums/evaluator-enums';
 
-// Deuda técnica: toda la asignación (assign-evaluators.use-case.ts:127-143,
-// evaluations.service.ts:856-858, EvaluatorAssignmentAdapterService) está fijada
+// TSK-015-N28-6j: lee la versión activa del protocolo (o la v1 si no hay).
+// Deuda técnica: la escritura (assign-evaluators.use-case.ts:127-143,
+// evaluations.service.ts:856-858, EvaluatorAssignmentAdapterService) sigue fijada
 // a numero_version=1. Si se habilitan evaluaciones de versiones posteriores,
 // escritor y lector deben cambiarse juntos.
 
 export interface IActiveAssignmentsQueryRepository {
-  findProtocolWithVersion1(
+  findProtocolWithActiveVersion(
     protocolId: number,
   ): Promise<ActiveVersionRow | null>;
   findActiveAssignmentsByVersionId(
@@ -60,7 +61,7 @@ export class GetActiveAssignmentsUseCase {
 
   async execute(protocolId: number): Promise<ActiveAssignmentsDto> {
     const protocolRow =
-      await this.repository.findProtocolWithVersion1(protocolId);
+      await this.repository.findProtocolWithActiveVersion(protocolId);
     if (!protocolRow) {
       throw new NotFoundException(
         `El protocolo con ID ${protocolId} no existe.`,

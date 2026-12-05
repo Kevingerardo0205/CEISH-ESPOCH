@@ -564,7 +564,9 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
     return rows[0]?.exists === true;
   }
 
-  async findProtocolWithVersion1(
+  // TSK-015-N28-6j: lee la versión activa (protocolos.version_actual_id); si el
+  // protocolo no tiene versión activa, usa la versión 1 como antes.
+  async findProtocolWithActiveVersion(
     protocolId: number,
   ): Promise<ActiveVersionRow | null> {
     const rows = await this.dataSource.query<
@@ -579,7 +581,12 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
               vp.numero_version       AS version_number
          FROM public.protocolos p
          LEFT JOIN public.versiones_protocolo vp
-               ON vp.protocolo_id = p.id AND vp.numero_version = 1
+               ON vp.id = COALESCE(
+                    p.version_actual_id,
+                    (SELECT v1.id
+                       FROM public.versiones_protocolo v1
+                      WHERE v1.protocolo_id = p.id AND v1.numero_version = 1)
+                  )
         WHERE p.id = $1`,
       [protocolId],
     );

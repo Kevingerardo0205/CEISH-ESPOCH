@@ -395,7 +395,7 @@ export class EvaluationsController {
   @Permissions(Permission.EVALUATORS_ASSIGN)
   @ApiOperation({
     summary:
-      'Listar asignaciones activas (estados SUGGESTED/ASSIGNED/COMPLETED) de la versión 1 de un protocolo [RF-12.4]',
+      'Listar asignaciones activas (estados SUGGESTED/ASSIGNED/COMPLETED) de la versión activa de un protocolo (o la 1 si no tiene) [RF-12.4]',
   })
   async getActiveAssignments(
     @Param('protocolId', ParseIntPipe) protocolId: number,
