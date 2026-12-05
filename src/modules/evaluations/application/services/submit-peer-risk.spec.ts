@@ -337,7 +337,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
     expect(mockProtocolOrmRepo.save).toHaveBeenCalled();
   });
 
-  it('debe marcar DISCREPANCIA_RIESGO (status 16) y archivar propuestas anteriores como es_vigente = false', async () => {
+  it('con el riesgo ya designado (versión 1) retorna 409 sin modificar nada', async () => {
     const canonicalAssignment: Partial<EvaluationAssignmentOrmEntity> = {
       id: 2,
       evaluatorId: 20,
@@ -347,46 +347,83 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       version: {
         id: 100,
         protocolId: 50,
+        protocol: { id: 50, isRiskLevelDesignated: true },
       } as unknown as ProtocolVersionOrmEntity,
     };
-
     mockEvalAssignmentRepo.findOne.mockResolvedValue(canonicalAssignment);
-    mockRiskLevelRepo.findOne.mockResolvedValue({
-      id: 3,
-      name: 'Mayor que el mínimo',
-      isActive: true,
-    });
 
-    mockEvalAssignmentRepo.find.mockResolvedValueOnce([
-      { id: 1, versionId: 100, isAssignedForAnnex10: true },
-      { id: 2, versionId: 100, isAssignedForAnnex10: true },
-    ]);
+    await expect(
+      service.submitPeerRiskLevel(2, 20, { riskLevelId: 3 }),
+    ).rejects.toThrow(ConflictException);
 
-    const p1Prop = { assignmentId: 1, riskLevelId: 2, isCurrent: true };
-    const p2Prop = { assignmentId: 2, riskLevelId: 3, isCurrent: true };
+    expect(mockEvalAssignmentRepo.createQueryBuilder).not.toHaveBeenCalled();
+    expect(mockRiskProposalRepo.save).not.toHaveBeenCalled();
+    expect(mockRiskLevelRepo.findOne).not.toHaveBeenCalled();
+    expect(mockProtocolOrmRepo.save).not.toHaveBeenCalled();
+  });
 
-    mockRiskProposalRepo.findOne
-      .mockResolvedValueOnce(null) // existingCurrent check
-      .mockResolvedValueOnce(p1Prop)
-      .mockResolvedValueOnce(p2Prop);
-
-    const mockProtocol: Partial<ProtocolOrmEntity> = {
-      id: 50,
-      statusId: 13,
-      isRiskLevelDesignated: true,
+  it('con el riesgo ya designado en una versión mayor que 1 (canónico) retorna 409 y no guarda propuesta', async () => {
+    const canonicalAssignment: Partial<EvaluationAssignmentOrmEntity> = {
+      id: 7,
+      evaluatorId: 20,
+      versionId: 200,
+      isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
+      version: {
+        id: 200,
+        protocolId: 50,
+        protocol: { id: 50, isRiskLevelDesignated: true },
+      } as unknown as ProtocolVersionOrmEntity,
     };
-    mockProtocolOrmRepo.findOne.mockResolvedValue(mockProtocol);
+    mockEvalAssignmentRepo.findOne.mockResolvedValue(canonicalAssignment);
 
-    const res = await service.submitPeerRiskLevel(2, 20, {
-      riskLevelId: 3,
+    await expect(
+      service.submitPeerRiskLevel(7, 20, { riskLevelId: 3 }),
+    ).rejects.toThrow(ConflictException);
+
+    expect(mockRiskProposalRepo.save).not.toHaveBeenCalled();
+    expect(mockProtocolOrmRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('con el riesgo ya designado en el camino legacy retorna 409 sin guardar propuesta', async () => {
+    mockEvalAssignmentRepo.findOne.mockResolvedValue(null);
+    mockPeerRiskRepo.findOne.mockResolvedValue({
+      id: 99,
+      evaluatorId: 10,
+      protocolId: 50,
+      submittedAt: null,
+      protocol: { id: 50, isRiskLevelDesignated: true },
     });
 
-    expect(res.message).toContain('Se ha detectado una discrepancia');
-    expect(mockProtocol.statusId).toBe(16); // DISCREPANCIA_RIESGO
-    expect(mockProtocol.isRiskLevelDesignated).toBe(false);
-    expect(p1Prop.isCurrent).toBe(false);
-    expect(p2Prop.isCurrent).toBe(false);
-    expect(mockRiskProposalRepo.save).toHaveBeenCalledWith([p1Prop, p2Prop]);
+    await expect(
+      service.submitPeerRiskLevel(99, 10, { riskLevelId: 2 }),
+    ).rejects.toThrow(ConflictException);
+
+    expect(mockPeerRiskRepo.save).not.toHaveBeenCalled();
+    expect(mockRiskLevelRepo.findOne).not.toHaveBeenCalled();
+  });
+
+  it('con el riesgo sin designar (canónico) continúa el flujo normal', async () => {
+    const canonicalAssignment: Partial<EvaluationAssignmentOrmEntity> = {
+      id: 2,
+      evaluatorId: 20,
+      versionId: 100,
+      isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
+      version: {
+        id: 100,
+        protocolId: 50,
+        protocol: { id: 50, isRiskLevelDesignated: false },
+      } as unknown as ProtocolVersionOrmEntity,
+    };
+    mockEvalAssignmentRepo.findOne.mockResolvedValue(canonicalAssignment);
+    mockRiskProposalRepo.findOne.mockResolvedValueOnce(null);
+    mockRiskLevelRepo.findOne.mockResolvedValue({ id: 3, isActive: true });
+
+    const res = await service.submitPeerRiskLevel(2, 20, { riskLevelId: 3 });
+
+    expect(res.message).toBeDefined();
+    expect(mockRiskProposalRepo.save).toHaveBeenCalled();
   });
 
   it('debe soportar fallback legacy cuando el ID pertenece a asignaciones_pares_riesgo', async () => {

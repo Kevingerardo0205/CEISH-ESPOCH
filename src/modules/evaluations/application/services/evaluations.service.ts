@@ -1211,6 +1211,12 @@ export class EvaluationsService {
             'No tiene permisos para responder esta asignación.',
           );
         }
+        // TSK-002-N28-6g (H1): con el riesgo ya designado, una propuesta no modifica nada (409 sin escritura).
+        if (canonicalAssignment.version?.protocol?.isRiskLevelDesignated) {
+          throw new ConflictException(
+            'El nivel de riesgo ya fue designado en la versión 1 y no puede modificarse.',
+          );
+        }
         // TSK-002-N52: RF-12.7 (4) y (4b) derogados; el evaluador trabaja su asignación desde que se asigna, sin esperar la convocatoria (antes guard N48).
 
         if (
@@ -1524,6 +1530,12 @@ export class EvaluationsService {
         );
       }
 
+      // TSK-002-N28-6g (H1): mismo criterio que el camino canónico; con el riesgo designado no se guarda nada.
+      if (assignment.protocol?.isRiskLevelDesignated) {
+        throw new ConflictException(
+          'El nivel de riesgo ya fue designado en la versión 1 y no puede modificarse.',
+        );
+      }
       // TSK-002-N52: RF-12.7 (4) y (4b) derogados; el evaluador trabaja su asignación desde que se asigna, sin esperar la convocatoria (antes guard N48 legacy).
 
       if (assignment.submittedAt) {
