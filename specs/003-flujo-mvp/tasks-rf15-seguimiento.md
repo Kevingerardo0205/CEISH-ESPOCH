@@ -898,7 +898,7 @@
   - Pendiente: N27-8 (frontend, repo aparte). Limpieza: `ventana-resultado-pleno.ts` queda sin uso en producción (solo su spec); se retira en tarea aparte.
 - **Tests afectados**: unitarias `registrar-resultado-pleno.use-case.spec.ts`, `ventana-resultado-pleno.spec.ts`, `cartas-firmadas.service.spec.ts`, `carta-firmada-rules.spec.ts`, `resolutions.service.spec.ts`, `meetings.controller.spec.ts:433-442`, `convocatoria-protocolo.orm-entity.spec.ts`. E2E: `meetings-resultado-pleno`, `cartas-firmadas`, `resolutions-contexto`, `resolutions-permisos`, `resolutions-legacy-v1-v3`, `resolutions-legacy-v2`. `storage-access` no verificado.
 
-### Task TSK-015-N28 - [ ] PENDIENTE (fase 1; spec-003 v1.7.0; migración aditiva que aplica la usuaria en ceish_db)
+### Task TSK-015-N28 - [ ] PENDIENTE (fase 1; spec-003 v1.7.0; migración aditiva que aplica la usuaria en ceish_db) — falta N28-7 (frontend)
 - **ID Único**: `TSK-015-N28` (subtareas N28-1 a N28-8; cada una puede ir en commit propio con su ID)
 - **Requisito Relacionado**: `RF-14.2` a `RF-14.8` (spec-003 v1.7.0). Verificación previa en `RF-14.9`.
 - **Criterio EARS**: `EARS RF-14.2` a `EARS RF-14.4` (v1.7.0): solicitudes solo en M1 y M2, snapshot por versión sin modificar la versión anterior.
@@ -1157,7 +1157,14 @@
       2. **Correos y avisos dentro de la petición (hallazgo 11; tabla completa en la spec)**: en `finalize` y `verify` con versión > 1 se espera `notice.send()` tras el commit (`reception.service.ts:124`): 1 consulta por evaluador activado (`assign-evaluators.use-case.ts:78`) y, si hay omitidos, el envío a cada usuario de Secretaría (`inherit-evaluators.use-case.ts:173-181`). El correo de cada evaluador no se espera (`inherited-evaluators-activation.module.ts:32`) y no se genera ningún PDF por evaluador. Solo `finalize` genera un PDF por petición completa y espera los correos al investigador y a la Presidencia (`reception.service.ts:407-437`), o el de recepción incompleta (`:457-465`). Tiempos: NO EJECUTADO.
       3. **`fixed-roles-matrix` 400 intermitente (hallazgo 12)**: medición entregada por la usuaria (no ejecutada en esta tarea): un 400 una vez en una corrida completa de 662 pruebas; no reproducido en 3 corridas aisladas (82/82) ni en otras 2 corridas completas. Según la salida de la corrida entregada por la usuaria (no ejecutada en esta tarea), falló `TSK-001.1b` › `updateUserRoles` › «permite reasignar SECRETARIA a la misma titular»: `expect(res.status).toBe(200)` recibió 400 en `fixed-roles-matrix.e2e-spec.ts:1348`. La prueba modifica `usuarios_roles.fecha_fin` del usuario 30 antes de la petición (`:1335-1338`) y lo restaura después (`:1350-1353`). Falta el cuerpo de la respuesta 400. **Hipótesis SIN CONFIRMAR**: uso simultáneo de `ceish_test_db` durante las mediciones. Distinto del 403 de `reassign` registrado en las notas de N28-6a y N28-6b; sin relación demostrada.
   - **N28-7 — frontend (repo aparte)**: `isSubsanacionMode` reconoce el estado 21; aviso con el Anexo 15 descargable y el plazo; listbox en M1 y M2; estados «Solicitado: corregir», «Solicitado: nuevo» y «Sin cambios (de la v1)». Ruta del repo por confirmar.
-  - **N28-8 — e2e del ciclo completo**: condición → solicitudes → v2.0 → entrega → validación → convocatoria con los mismos evaluadores (o repuestos, RF-14.15). Datos `ZZ_TEST_` y 0 residuos. **Depende de N28-6c (6c-1 a 6c-3) y, como prerrequisito duro, de N28-6h** (v1.7.12).
+  - **N28-8 — e2e del ciclo completo [x] (hecha 05/12/2026; `test/ciclo-v2-completo.e2e-spec.ts`)**:
+    - **Corrida**: 2 corridas seguidas, cada una con 51 pruebas en verde y 2 `it.todo`. Las 51 incluyen 9 `it.failing`, cada una con un bug o deuda documentado. Residuos `ZZ_TEST_N28_8_` = 0 en ambas.
+    - **Verificación**:
+      - tsc: solo los 2 errores preexistentes.
+      - `npm test`: 88 suites y 1322 pruebas.
+      - E2E vecinos (herencia, reposición, active-assignments): 127 de 127.
+    - **Hallazgos**: DT-01 a DT-08 y los enlaces a la deuda ya registrada, en [`deuda-tecnica.md`](deuda-tecnica.md). No se corrigió código.
+    - **Especificación original**: condición → solicitudes → v2.0 → entrega → validación → convocatoria con los mismos evaluadores (o repuestos, RF-14.15). Datos `ZZ_TEST_` y 0 residuos. **Depende de N28-6c (6c-1 a 6c-3) y, como prerrequisito duro, de N28-6h** (v1.7.12).
 - **Archivos afectados**: (lista de partida; confirmar en el Paso 0 de código)
   - `src/migrations/<timestamp>-ProtocoloRequisitosVersion.ts` — CREAR (N28-1; única migración nueva; la aplica la usuaria)
   - `src/modules/reception/application/services/reception.service.ts` — MODIFICAR (N28-1: `iniciarRecepcion` transaccional, escribe `version_id`, RF-14.11; constructor recibe `DataSource`)
