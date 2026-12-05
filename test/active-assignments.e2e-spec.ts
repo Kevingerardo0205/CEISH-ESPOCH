@@ -484,6 +484,64 @@ describe('Active Assignments E2E (ceish_test_db)', () => {
     },
   );
 
+  // TSK-015-N28-6j (parámetro version) — PROTO_V2: v1 con ASG_V1_OF_V2, v2 activa con ASG_V2_ONLY
+  it('AA-11 (N28-6j): ?version=1 devuelve las asignaciones de la v1 y no las de la v2', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=1`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(res.status).toBe(200);
+    expect(res.body.versionId).toBe(VER_V2_V1);
+    expect(res.body.versionNumber).toBe(1);
+    const ids: number[] = res.body.assignments.map((a: any) => a.assignmentId);
+    expect(ids).toContain(ASG_V1_OF_V2);
+    expect(ids).not.toContain(ASG_V2_ONLY);
+  });
+
+  it('AA-12 (N28-6j): ?version=2 devuelve las asignaciones de la v2 y no las de la v1', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=2`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(res.status).toBe(200);
+    expect(res.body.versionId).toBe(VER_V2_V2);
+    expect(res.body.versionNumber).toBe(2);
+    const ids: number[] = res.body.assignments.map((a: any) => a.assignmentId);
+    expect(ids).toContain(ASG_V2_ONLY);
+    expect(ids).not.toContain(ASG_V1_OF_V2);
+  });
+
+  it('AA-13 (N28-6j): ?version=9 (inexistente) responde 404 en español', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=9`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(res.status).toBe(404);
+    expect(JSON.stringify(res.body)).toContain('no existe en el protocolo');
+  });
+
+  it('AA-14 (N28-6j): version inválido (0, texto) responde 400', async () => {
+    const zero = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=0`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(zero.status).toBe(400);
+    const text = await request(app.getHttpServer())
+      .get(
+        `/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=abc`,
+      )
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(text.status).toBe(400);
+  });
+
+  it('AA-15 (N28-6j): availableVersions es [1, 2] en PROTO_V2, con o sin parámetro', async () => {
+    const sin = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(sin.status).toBe(200);
+    expect(sin.body.availableVersions).toEqual([1, 2]);
+    const con = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=1`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(con.body.availableVersions).toEqual([1, 2]);
+  });
+
   it('AA-10: el endpoint declara roles SECRETARIA y PRESIDENTE y permiso EVALUATORS_ASSIGN (metadata Reflector)', () => {
     const reflector = new Reflector();
     // eslint-disable-next-line @typescript-eslint/unbound-method

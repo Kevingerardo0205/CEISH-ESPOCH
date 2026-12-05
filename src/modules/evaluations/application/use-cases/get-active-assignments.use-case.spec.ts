@@ -30,6 +30,8 @@ describe('GetActiveAssignmentsUseCase', () => {
   beforeEach(() => {
     repo = {
       findProtocolWithActiveVersion: jest.fn(),
+      findVersionByProtocolId: jest.fn(),
+      findVersionNumbersByProtocolId: jest.fn().mockResolvedValue([]),
       findActiveAssignmentsByVersionId: jest.fn(),
     };
     useCase = new GetActiveAssignmentsUseCase(repo);
@@ -223,5 +225,86 @@ describe('GetActiveAssignmentsUseCase', () => {
     expect(repo.findActiveAssignmentsByVersionId).toHaveBeenCalledWith(100);
     expect(result.versionNumber).toBe(1);
     expect(result.assignments.map((a) => a.assignmentId)).toEqual([11]);
+  });
+
+  // TSK-015-N28-6j (parámetro version)
+  describe('con parámetro version', () => {
+    it('sin parámetro usa la versión activa y no resuelve otra versión', async () => {
+      repo.findProtocolWithActiveVersion.mockResolvedValue({
+        ceishCode: 'CEISH-2026-V2',
+        versionId: 300,
+        versionNumber: 2,
+      });
+      repo.findActiveAssignmentsByVersionId.mockResolvedValue([]);
+
+      const result = await useCase.execute(8);
+      expect(repo.findVersionByProtocolId).not.toHaveBeenCalled();
+      expect(repo.findActiveAssignmentsByVersionId).toHaveBeenCalledWith(300);
+      expect(result.versionNumber).toBe(2);
+    });
+
+    it('version=1 con la v2 activa devuelve las asignaciones de la v1', async () => {
+      repo.findProtocolWithActiveVersion.mockResolvedValue({
+        ceishCode: 'CEISH-2026-V2',
+        versionId: 300,
+        versionNumber: 2,
+      });
+      repo.findVersionByProtocolId.mockResolvedValue({ id: 100 });
+      repo.findActiveAssignmentsByVersionId.mockResolvedValue([
+        makeAssignment({ id: 31, statusId: 6 }),
+      ]);
+
+      const result = await useCase.execute(8, 1);
+      expect(repo.findVersionByProtocolId).toHaveBeenCalledWith(8, 1);
+      expect(repo.findActiveAssignmentsByVersionId).toHaveBeenCalledWith(100);
+      expect(repo.findActiveAssignmentsByVersionId).not.toHaveBeenCalledWith(
+        300,
+      );
+      expect(result.versionId).toBe(100);
+      expect(result.versionNumber).toBe(1);
+      expect(result.assignments.map((a) => a.assignmentId)).toEqual([31]);
+    });
+
+    it('version inexistente en el protocolo lanza NotFoundException en español', async () => {
+      repo.findProtocolWithActiveVersion.mockResolvedValue({
+        ceishCode: 'CEISH-2026-V2',
+        versionId: 300,
+        versionNumber: 2,
+      });
+      repo.findVersionByProtocolId.mockResolvedValue(null);
+
+      await expect(useCase.execute(8, 9)).rejects.toThrow(NotFoundException);
+      await expect(useCase.execute(8, 9)).rejects.toThrow(
+        'La versión 9 no existe en el protocolo con ID 8.',
+      );
+      expect(repo.findActiveAssignmentsByVersionId).not.toHaveBeenCalled();
+    });
+
+    it('availableVersions devuelve los números de versión existentes, en orden ascendente', async () => {
+      repo.findProtocolWithActiveVersion.mockResolvedValue({
+        ceishCode: 'CEISH-2026-V2',
+        versionId: 300,
+        versionNumber: 2,
+      });
+      repo.findVersionNumbersByProtocolId.mockResolvedValue([1, 2]);
+      repo.findActiveAssignmentsByVersionId.mockResolvedValue([]);
+
+      const result = await useCase.execute(8);
+      expect(repo.findVersionNumbersByProtocolId).toHaveBeenCalledWith(8);
+      expect(result.availableVersions).toEqual([1, 2]);
+    });
+
+    it('availableVersions también se devuelve cuando el protocolo no tiene versión activa', async () => {
+      repo.findProtocolWithActiveVersion.mockResolvedValue({
+        ceishCode: 'CEISH-2026-SIN',
+        versionId: null,
+        versionNumber: null,
+      });
+      repo.findVersionNumbersByProtocolId.mockResolvedValue([]);
+
+      const result = await useCase.execute(7);
+      expect(result.availableVersions).toEqual([]);
+      expect(result.assignments).toEqual([]);
+    });
   });
 });

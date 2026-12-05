@@ -152,6 +152,10 @@ export abstract class IEvaluationRepository {
   abstract findProtocolWithActiveVersion(
     protocolId: number,
   ): Promise<ActiveVersionRow | null>;
+  // TSK-015-N28-6j (parámetro version): números de versión del protocolo, ascendente.
+  abstract findVersionNumbersByProtocolId(
+    protocolId: number,
+  ): Promise<number[]>;
 
   abstract findEnrichmentInfo(
     evaluatorId: number,

@@ -556,6 +556,17 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
     return rows;
   }
 
+  // TSK-015-N28-6j (parámetro version): números de versión existentes, ascendente.
+  async findVersionNumbersByProtocolId(protocolId: number): Promise<number[]> {
+    const versions = await this.versionRepo.find({
+      where: { protocolId },
+      select: ['versionNumber'],
+      order: { versionNumber: 'ASC' },
+    });
+    // versionNumber viene siempre de la base (select); la entidad lo declara opcional.
+    return versions.map((v) => v.versionNumber as number);
+  }
+
   async protocolExists(protocolId: number): Promise<boolean> {
     const rows: Array<{ exists: boolean }> = await this.dataSource.query(
       `SELECT EXISTS(SELECT 1 FROM public.protocolos WHERE id = $1) AS exists`,
