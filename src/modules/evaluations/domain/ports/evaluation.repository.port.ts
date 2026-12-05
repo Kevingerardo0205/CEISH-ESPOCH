@@ -143,14 +143,19 @@ export abstract class IEvaluationRepository {
     protocolIds: number[],
   ): Promise<number[]>;
 
-  // Active assignments [RF-12.4]
-  // Deuda: toda la asignación (assign-evaluators.use-case.ts:127-143,
-  // evaluations.service.ts:856-858, EvaluatorAssignmentAdapterService) está fijada
+  // Active assignments [RF-12.4, TSK-015-N28-6j]
+  // La lectura usa la versión activa del protocolo (o la v1 si no hay).
+  // Deuda: la escritura (assign-evaluators.use-case.ts:127-143,
+  // evaluations.service.ts:856-858, EvaluatorAssignmentAdapterService) sigue fijada
   // a numero_version=1. Si se habilitan evaluaciones de versiones posteriores,
   // escritor y lector deben cambiarse juntos.
-  abstract findProtocolWithVersion1(
+  abstract findProtocolWithActiveVersion(
     protocolId: number,
   ): Promise<ActiveVersionRow | null>;
+  // TSK-015-N28-6j (parámetro version): números de versión del protocolo, ascendente.
+  abstract findVersionNumbersByProtocolId(
+    protocolId: number,
+  ): Promise<number[]>;
 
   abstract findEnrichmentInfo(
     evaluatorId: number,

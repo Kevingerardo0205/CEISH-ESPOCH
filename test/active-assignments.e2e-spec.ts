@@ -46,7 +46,7 @@ describe('Active Assignments E2E (ceish_test_db)', () => {
   const U_REQUESTER = 946; // usuario que hace la petición HTTP
 
   const PROTO_ACTIVE = 960; // protocolo con asignaciones activas en versión 1
-  const PROTO_NO_V1 = 961; // protocolo SIN fila con numero_version=1
+  const PROTO_NO_V1 = 961; // protocolo SIN versión activa y SIN fila con numero_version=1 (TSK-015-N28-6j)
   const PROTO_NO_ASG = 962; // protocolo con versión 1 pero sin asignaciones
   const PROTO_V2 = 963; // protocolo con v1 vacía y v2 con asignaciones (fija deuda técnica)
 
@@ -62,7 +62,8 @@ describe('Active Assignments E2E (ceish_test_db)', () => {
   const ASG_SOC_CIVIL = 9607; // estado=5 SUGGESTED, Sociedad Civil
   const ASG_ARCHIVED = 9604; // estado=8 ARCHIVED — NO debe aparecer
   const ASG_REASIGNED = 9605; // estado=26 REASIGNED_VENCIMIENTO — NO debe aparecer
-  const ASG_V2_ONLY = 9606; // en VER_V2_V2 — NO debe aparecer (deuda: v2 no es v1)
+  const ASG_V2_ONLY = 9606; // en VER_V2_V2 (versión activa) — debe aparecer (TSK-015-N28-6j)
+  const ASG_V1_OF_V2 = 9608; // en VER_V2_V1 (v1 de PROTO_V2, con v2 activa) — NO debe aparecer
 
   let profileJuridicoId: number;
   let profileSaludId: number;
@@ -247,7 +248,6 @@ describe('Active Assignments E2E (ceish_test_db)', () => {
       ON CONFLICT (id) DO NOTHING;
 
       UPDATE public.protocolos SET version_actual_id = ${VER_ACTIVE_V1} WHERE id = ${PROTO_ACTIVE};
-      UPDATE public.protocolos SET version_actual_id = ${VER_NO_V1_V2}  WHERE id = ${PROTO_NO_V1};
       UPDATE public.protocolos SET version_actual_id = ${VER_NO_ASG_V1} WHERE id = ${PROTO_NO_ASG};
       UPDATE public.protocolos SET version_actual_id = ${VER_V2_V2}     WHERE id = ${PROTO_V2};
     `);
@@ -278,7 +278,10 @@ describe('Active Assignments E2E (ceish_test_db)', () => {
          26, false, NULL, NULL, NOW() - INTERVAL '5 minutes'),
 
         (${ASG_V2_ONLY}, ${VER_V2_V2}, ${U_EVAL_1}, ${profileJuridicoId},
-         6, true, '2027-03-01', NULL, NOW())
+         6, true, '2027-03-01', NULL, NOW()),
+
+        (${ASG_V1_OF_V2}, ${VER_V2_V1}, ${U_EVAL_2}, ${profileSaludId},
+         6, false, '2026-12-31', NULL, NOW() - INTERVAL '1 hour')
       ON CONFLICT (id) DO NOTHING;
     `);
   }, 60000);
@@ -291,7 +294,7 @@ describe('Active Assignments E2E (ceish_test_db)', () => {
           DELETE FROM evaluacion.asignaciones_evaluacion
             WHERE id IN (
               ${ASG_SUGGESTED}, ${ASG_ASSIGNED}, ${ASG_COMPLETED}, ${ASG_SOC_CIVIL},
-              ${ASG_ARCHIVED}, ${ASG_REASIGNED}, ${ASG_V2_ONLY}
+              ${ASG_ARCHIVED}, ${ASG_REASIGNED}, ${ASG_V2_ONLY}, ${ASG_V1_OF_V2}
             );
         `);
         // 2) Limpiar version_actual_id antes de borrar versiones (FK)
@@ -463,26 +466,81 @@ describe('Active Assignments E2E (ceish_test_db)', () => {
   });
 
   it(
-    'AA-09: asignaciones sembradas en versión 2 del mismo protocolo NO aparecen ' +
-      '(comportamiento actual: endpoint usa numero_version=1; ' +
-      'DEUDA: assign-evaluators.use-case.ts:127-143 y evaluations.service.ts:856-858 ' +
-      'también fijan version_number=1; cambiar escritor y lector juntos si se habilitan ' +
-      'evaluaciones de versiones posteriores)',
+    'AA-09 (TSK-015-N28-6j): con la v2 activa, el endpoint lista solo las asignaciones de la v2 ' +
+      '(versionNumber = 2) y no las de la v1',
     async () => {
       const res = await request(app.getHttpServer())
         .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments`)
         .set('x-forwarded-for', TEST_AA_IP);
       expect(res.status).toBe(200);
-      expect(res.body.versionId).toBe(VER_V2_V1); // resuelve v1, no v2
-      expect(res.body.versionNumber).toBe(1);
-      expect(res.body.assignments).toEqual([]);
-      // ASG_V2_ONLY está en VER_V2_V2 y no debe aparecer aquí
+      expect(res.body.versionId).toBe(VER_V2_V2); // resuelve la versión activa
+      expect(res.body.versionNumber).toBe(2);
       const ids: number[] = res.body.assignments.map(
         (a: any) => a.assignmentId,
       );
-      expect(ids).not.toContain(ASG_V2_ONLY);
+      expect(ids).toEqual([ASG_V2_ONLY]);
+      // ASG_V1_OF_V2 está en la v1 y no debe aparecer con la v2 activa
+      expect(ids).not.toContain(ASG_V1_OF_V2);
     },
   );
+
+  // TSK-015-N28-6j (parámetro version) — PROTO_V2: v1 con ASG_V1_OF_V2, v2 activa con ASG_V2_ONLY
+  it('AA-11 (N28-6j): ?version=1 devuelve las asignaciones de la v1 y no las de la v2', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=1`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(res.status).toBe(200);
+    expect(res.body.versionId).toBe(VER_V2_V1);
+    expect(res.body.versionNumber).toBe(1);
+    const ids: number[] = res.body.assignments.map((a: any) => a.assignmentId);
+    expect(ids).toContain(ASG_V1_OF_V2);
+    expect(ids).not.toContain(ASG_V2_ONLY);
+  });
+
+  it('AA-12 (N28-6j): ?version=2 devuelve las asignaciones de la v2 y no las de la v1', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=2`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(res.status).toBe(200);
+    expect(res.body.versionId).toBe(VER_V2_V2);
+    expect(res.body.versionNumber).toBe(2);
+    const ids: number[] = res.body.assignments.map((a: any) => a.assignmentId);
+    expect(ids).toContain(ASG_V2_ONLY);
+    expect(ids).not.toContain(ASG_V1_OF_V2);
+  });
+
+  it('AA-13 (N28-6j): ?version=9 (inexistente) responde 404 en español', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=9`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(res.status).toBe(404);
+    expect(JSON.stringify(res.body)).toContain('no existe en el protocolo');
+  });
+
+  it('AA-14 (N28-6j): version inválido (0, texto) responde 400', async () => {
+    const zero = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=0`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(zero.status).toBe(400);
+    const text = await request(app.getHttpServer())
+      .get(
+        `/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=abc`,
+      )
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(text.status).toBe(400);
+  });
+
+  it('AA-15 (N28-6j): availableVersions es [1, 2] en PROTO_V2, con o sin parámetro', async () => {
+    const sin = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(sin.status).toBe(200);
+    expect(sin.body.availableVersions).toEqual([1, 2]);
+    const con = await request(app.getHttpServer())
+      .get(`/api/evaluations/protocol/${PROTO_V2}/active-assignments?version=1`)
+      .set('x-forwarded-for', TEST_AA_IP);
+    expect(con.body.availableVersions).toEqual([1, 2]);
+  });
 
   it('AA-10: el endpoint declara roles SECRETARIA y PRESIDENTE y permiso EVALUATORS_ASSIGN (metadata Reflector)', () => {
     const reflector = new Reflector();

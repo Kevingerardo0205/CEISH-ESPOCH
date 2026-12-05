@@ -1807,9 +1807,11 @@ export class EvaluationsService {
       throw new NotFoundException(`Protocolo ${protocolId} no encontrado`);
     }
 
-    // Buscar si el usuario actual tiene asignaciones de evaluación
-    const version =
-      await this.evaluationRepository.findVersionByProtocolId(protocolId);
+    // TSK-015-N28-6j: asignaciones de la versión activa; sin versión activa, la 1.
+    const version = await this.evaluationRepository.findVersionByProtocolId(
+      protocolId,
+      protocol.activeVersion?.versionNumber ?? 1,
+    );
     if (!version) {
       return [];
     }

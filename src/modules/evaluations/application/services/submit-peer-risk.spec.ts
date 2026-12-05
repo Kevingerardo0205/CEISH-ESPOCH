@@ -1033,6 +1033,70 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       expect(mockFilterProtocolIds).not.toHaveBeenCalled();
     });
   });
+
+  // TSK-015-N28-6j: getSubmitProtocolInfo lee las asignaciones de la versión activa
+  describe('TSK-015-N28-6j: getSubmitProtocolInfo y versión activa', () => {
+    const evalRepoMock = (): {
+      findVersionByProtocolId: jest.Mock;
+      findAssignmentsByVersionId: jest.Mock;
+    } =>
+      (
+        service as unknown as {
+          evaluationRepository: {
+            findVersionByProtocolId: jest.Mock;
+            findAssignmentsByVersionId: jest.Mock;
+          };
+        }
+      ).evaluationRepository;
+
+    it('con versión 2 activa consulta la v2 y devuelve sus asignaciones', async () => {
+      mockProtocolOrmRepo.findOne.mockResolvedValueOnce({
+        id: 50,
+        activeVersion: { id: 300, versionNumber: 2 },
+        versions: [],
+      });
+      evalRepoMock().findVersionByProtocolId.mockResolvedValueOnce({ id: 300 });
+      evalRepoMock().findAssignmentsByVersionId.mockResolvedValueOnce([
+        {
+          id: 21,
+          evaluatorId: 10,
+          statusId: AssignmentStatus.ASSIGNED,
+          isAssignedForAnnex10: false,
+          evaluator: { fullName: 'Evaluadora V2' },
+          assignedAt: null,
+        },
+      ]);
+
+      const res = await service.getSubmitProtocolInfo(50, 1);
+
+      expect(evalRepoMock().findVersionByProtocolId).toHaveBeenCalledWith(
+        50,
+        2,
+      );
+      expect(evalRepoMock().findAssignmentsByVersionId).toHaveBeenCalledWith(
+        300,
+      );
+      expect(res.map((r) => r.id)).toEqual(['21']);
+    });
+
+    it('sin versión activa consulta la v1', async () => {
+      mockProtocolOrmRepo.findOne.mockResolvedValueOnce({
+        id: 50,
+        activeVersion: undefined,
+        versions: [],
+      });
+      evalRepoMock().findVersionByProtocolId.mockResolvedValueOnce(null);
+
+      const res = await service.getSubmitProtocolInfo(50, 1);
+
+      expect(evalRepoMock().findVersionByProtocolId).toHaveBeenCalledWith(
+        50,
+        1,
+      );
+      expect(evalRepoMock().findAssignmentsByVersionId).not.toHaveBeenCalled();
+      expect(res).toEqual([]);
+    });
+  });
 });
 
 // ─── TSK-002-N25: RF-12.2f — designatePlenumRiskLevel (servicio) ─────────────

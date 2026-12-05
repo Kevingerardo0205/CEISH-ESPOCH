@@ -395,12 +395,34 @@ export class EvaluationsController {
   @Permissions(Permission.EVALUATORS_ASSIGN)
   @ApiOperation({
     summary:
-      'Listar asignaciones activas (estados SUGGESTED/ASSIGNED/COMPLETED) de la versión 1 de un protocolo [RF-12.4]',
+      'Listar asignaciones activas (estados SUGGESTED/ASSIGNED/COMPLETED) de la versión activa de un protocolo (o la 1 si no tiene), o de la versión indicada con ?version=N [RF-12.4]',
+  })
+  @ApiQuery({
+    name: 'version',
+    required: false,
+    type: Number,
+    description:
+      'Número de versión (entero ≥ 1). Sin valor, la versión activa. Si la versión no existe en el protocolo, 404.',
   })
   async getActiveAssignments(
     @Param('protocolId', ParseIntPipe) protocolId: number,
+    @Query('version') versionRaw?: string,
   ) {
-    return this.getActiveAssignmentsUseCase.execute(protocolId);
+    return this.getActiveAssignmentsUseCase.execute(
+      protocolId,
+      this.parseActiveVersionQuery(versionRaw),
+    );
+  }
+
+  // TSK-015-N28-6j: version opcional; debe ser un entero ≥ 1 (0, negativos y texto → 400).
+  private parseActiveVersionQuery(versionRaw?: string): number | undefined {
+    if (versionRaw === undefined) return undefined;
+    if (!/^\d+$/.test(versionRaw) || Number(versionRaw) < 1) {
+      throw new BadRequestException(
+        'El parámetro version debe ser un entero mayor o igual a 1.',
+      );
+    }
+    return Number(versionRaw);
   }
 
   @Patch('protocols/:protocolId/recalculate-status')
