@@ -1298,6 +1298,23 @@
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
   - **Nota**: `storage-key.ts` importa `BadRequestException` de `@nestjs/common` para conservar el `400` actual de `parseStorageKey`; no importa nada de `src/modules`.
 
+### Task TSK-015-DT02 - [ ] EN CURSO (DT-02, gravedad alta, integridad de la versión evaluada; rama fix/DT-02-validar-version-vigente)
+- **ID Único**: `TSK-015-DT02`
+- **Requisito Relacionado**: `RF-14.7`, «Versión anterior inmutable también al validar» (spec-003 v1.7.20). Origen: `deuda-tecnica.md`, DT-02.
+- **Descripción**: `ReceptionService.validateDocument` (`reception.service.ts:968-1045`) actualiza el requisito del documento (`:1024`) sin comprobar que pertenece a la versión vigente; solo rechaza la fila espejo (`:980-995`). Con la v2.0 vigente, validar un documento de la v1 cambia el checklist de la v1 (por ejemplo, de `RECHAZADO` a `APROBADO`). La guarda 409 de N28-3 está en `uploadDocument` (`:671-674`, `:684-695`) y en `updateRequirementStatus` (`:949-957`), pero no en la validación, que entra por `documentId`.
+- **Decisiones de la usuaria (06/12/2026)**:
+  1. Si el documento tiene `requirementId` y `requisito.versionId !== protocolo.versionActualId` → `409` con `MENSAJE_REQUISITO_OTRA_VERSION`, sin registrar la validación ni tocar el documento ni el requisito.
+  2. La comparación va antes del chequeo de fila espejo. Fuente de verdad: `requisito.versionId`, igual que en `updateRequirementStatus`.
+  3. Sin exención para los estados 19 a 21.
+  4. Fuera de alcance: `DocumentsService.updateValidation` (`documents.service.ts:39-44`, sin llamadores); se registra como DT-11, gravedad baja.
+- **Archivos afectados** (ninguno nuevo):
+  - `src/modules/reception/application/services/reception.service.ts` — `MODIFICAR` (guarda en `validateDocument`).
+  - `src/modules/reception/application/services/reception.service.spec.ts` — `MODIFICAR` (pruebas en `describe('validateDocument')`).
+  - `test/ciclo-v2-completo.e2e-spec.ts` — `MODIFICAR` (DT-02 pasa de `it.failing` a `it`).
+  - `specs/003-flujo-mvp/deuda-tecnica.md` — `MODIFICAR` (DT-02 cerrada, DT-11 nueva).
+- **Tests**: unitarias (documento de la v1 en `RECHAZADO` con la v2 vigente → `ConflictException`, sin validación ni `update`; protocolo solo con v1 → valida; documento de la versión vigente → valida; la fila espejo conserva su 409 propio). E2E: DT-02 en verde. Mutaciones: quitar la comparación de versión (código anterior) y comparar contra la versión equivocada.
+- **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`) y DT-02 queda cerrada en `deuda-tecnica.md`.
+
 ### Task TSK-015-N21 - [ ] PENDIENTE (frontend, repo aparte)
 - **ID Único**: `TSK-015-N21`
 - **Requisito Relacionado**: `RF-17.7` (spec-003 v1.6.4), tras TSK-015-N11.
