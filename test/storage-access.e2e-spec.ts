@@ -468,6 +468,56 @@ describe('TSK-015-N22a — descarga por clave, documento de recepción y Anexo 9
       expect(r.status).toBe(404);
       expect(r.body.message).toBe(NO_DOCUMENTO);
     });
+
+    /** TSK-015-DT03: fila del protocolo con la ruta indicada (se borra en cleanup por protocolo). */
+    async function filaConRuta(ruta: string): Promise<number> {
+      const [d] = await ds.query(
+        `INSERT INTO recepcion.documentos (protocolo_id, version_id, ruta, nombre_archivo)
+         SELECT id, version_actual_id, $2, $3 FROM public.protocolos WHERE id = $1
+         RETURNING id`,
+        [protocolId, ruta, `${PREFIX}ruta.pdf`],
+      );
+      return d.id;
+    }
+
+    it('TSK-015-DT03: fila con la clave de otro protocolo → 404 en download-url y view, sin firmar URL', async () => {
+      const id = await filaConRuta(
+        `protocols/${protocolId + 1}/v1/${PREFIX}secreto.pdf`,
+      );
+      storageMock.getDownloadUrl.mockClear();
+      for (const u of ['investigador', 'secretaria'] as Usuario[]) {
+        const r = await api()
+          .get(url(id))
+          .set('Authorization', `Bearer ${token[u]}`);
+        expect([u, r.status, r.body.message]).toEqual([u, 404, NO_DOCUMENTO]);
+      }
+      const view = await api()
+        .get(`/api/reception/document/${id}/view`)
+        .set('Authorization', `Bearer ${token.investigador}`);
+      expect(view.status).toBe(404);
+      expect(storageMock.getDownloadUrl).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        '/uploads/protocols/N/…',
+        (p: number) => `/uploads/protocols/${p}/${PREFIX}doc.pdf`,
+      ],
+      [
+        'protocols/N/vN.N/requirements/…',
+        (p: number) => `protocols/${p}/v2.0/requirements/1/${PREFIX}doc.pdf`,
+      ],
+    ])(
+      'TSK-015-DT03: ruta histórica %s del mismo protocolo se sigue descargando (200)',
+      async (_caso, ruta) => {
+        const id = await filaConRuta(ruta(protocolId));
+        const r = await api()
+          .get(url(id))
+          .set('Authorization', `Bearer ${token.investigador}`);
+        expect(r.status).toBe(200);
+        expect(r.body.data.downloadUrl).toBe('https://test.local/f.pdf');
+      },
+    );
   });
 
   describe('Anexo 9 por evaluación (hallazgo Evaluador / tarea B7)', () => {

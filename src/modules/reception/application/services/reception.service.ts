@@ -30,6 +30,43 @@ import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/pr
 import { ReceptionOrmEntity } from '../../infrastructure/database/reception.entity.orm';
 import { RequirementMapper } from '../../../protocols/application/mappers/requirement.mapper';
 import { ProtocolMapper } from '../../../protocols/application/mappers/protocol.mapper';
+import {
+  ParsedStorageKey,
+  parseStorageKey,
+} from '../../../../shared/storage/domain/storage-key';
+
+/** TSK-015-DT03 (RF-17.6 v1.7.19): clave de un registro de documento. */
+const MENSAJE_CLAVE_OBLIGATORIA =
+  'La ruta/clave (path) del archivo es obligatoria';
+const MENSAJE_CLAVE_OTRO_PROTOCOLO =
+  'La clave del archivo no corresponde a este protocolo.';
+
+/**
+ * TSK-015-DT03 (RF-17.6 v1.7.19): la clave debe ser de requisito (`REQUISITO`) del mismo protocolo
+ * y, si trae versión, de la versión activa. Si no, 400 sin guardar nada.
+ */
+function assertClaveDeRequisito(
+  path: string | undefined,
+  protocolId: number,
+  versionActiva: number | undefined,
+): void {
+  if (!path || !path.trim()) {
+    throw new BadRequestException(MENSAJE_CLAVE_OBLIGATORIA);
+  }
+  let clave: ParsedStorageKey;
+  try {
+    clave = parseStorageKey(path);
+  } catch {
+    throw new BadRequestException(MENSAJE_CLAVE_OTRO_PROTOCOLO);
+  }
+  if (
+    clave.rule !== 'REQUISITO' ||
+    clave.protocolId !== protocolId ||
+    (clave.version !== undefined && clave.version !== versionActiva)
+  ) {
+    throw new BadRequestException(MENSAJE_CLAVE_OTRO_PROTOCOLO);
+  }
+}
 
 const MENSAJE_REQUISITO_OTRA_VERSION =
   'El requisito no pertenece a la versión vigente del protocolo.';
@@ -600,6 +637,12 @@ export class ReceptionService {
     const protocol = await this.protocolRepository.findById(dto.protocolId);
     if (!protocol) throw new NotFoundException('Protocolo no encontrado');
 
+    assertClaveDeRequisito(
+      dto.path,
+      dto.protocolId,
+      protocol.activeVersion?.versionNumber,
+    );
+
     // Para las subsanaciones de versión (V2, V3, etc.), la subida debe estar abierta si la versión actual es mayor a 1
     // o si el estado del protocolo es REQUIERE_SUBSANACION (19, 20) o EN_CONTROL_DOCUMENTAL (21).
     const isVersionSubsanacionActive =
@@ -758,6 +801,15 @@ export class ReceptionService {
 
     if (dto.documents.length > 50) {
       throw new BadRequestException('Máximo 50 archivos permitidos por carga.');
+    }
+
+    // TSK-015-DT03: una clave inválida rechaza el lote completo antes de guardar ningún documento.
+    for (const docDto of dto.documents) {
+      assertClaveDeRequisito(
+        docDto.path,
+        dto.protocolId,
+        protocol.activeVersion?.versionNumber,
+      );
     }
 
     const savedDocuments: DocumentOrmEntity[] = [];

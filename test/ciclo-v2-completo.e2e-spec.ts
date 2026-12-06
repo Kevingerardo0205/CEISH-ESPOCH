@@ -567,7 +567,8 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
       .set(auth(quien))
       .send({
         fileName: 'documento.pdf',
-        path: `protocols/${protocoloId}/v2/${randomUUID()}.pdf`,
+        // TSK-015-DT03: clave de requisito válida (sin versión: vale con cualquier versión activa).
+        path: `protocols/${protocoloId}/requirements/${randomUUID()}/documento.pdf`,
         pageCount: 2,
         ...cuerpo,
       });
@@ -1758,30 +1759,26 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
         60_000,
       );
 
-      it.failing(
-        'DT-03: el investigador no puede registrar como documento propio la clave de almacenamiento de otro protocolo',
-        async () => {
-          const c = await cicloHasta('limite-clave-ajena', 'v2');
-          const ajeno = await protocolo('limite-clave-ajena-b', investigador2);
-          const claveAjena = `protocols/${ajeno.protocoloId}/v1/secreto.pdf`;
+      it('DT-03: el investigador no puede registrar como documento propio la clave de almacenamiento de otro protocolo', async () => {
+        const c = await cicloHasta('limite-clave-ajena', 'v2');
+        const ajeno = await protocolo('limite-clave-ajena-b', investigador2);
+        const claveAjena = `protocols/${ajeno.protocoloId}/v1/secreto.pdf`;
 
-          const res = await subir('INV', c.protocoloId, {
-            requirementId: c.solicitados[0],
-            path: claveAjena,
-          });
+        const res = await subir('INV', c.protocoloId, {
+          requirementId: c.solicitados[0],
+          path: claveAjena,
+        });
 
-          // Si la subida se acepta, la descarga entrega el objeto del otro protocolo.
-          if (res.status === 201) {
-            const id = datos<{ id: number }>(res).id;
-            const url = await api()
-              .get(`/api/reception/document/${id}/download-url`)
-              .set(auth('INV'));
-            expect(JSON.stringify(url.body)).not.toContain(claveAjena);
-          }
-          expect(res.status).toBeGreaterThanOrEqual(400);
-        },
-        120_000,
-      );
+        // Si la subida se acepta, la descarga entrega el objeto del otro protocolo.
+        if (res.status === 201) {
+          const id = datos<{ id: number }>(res).id;
+          const url = await api()
+            .get(`/api/reception/document/${id}/download-url`)
+            .set(auth('INV'));
+          expect(JSON.stringify(url.body)).not.toContain(claveAjena);
+        }
+        expect(res.status).toBeGreaterThanOrEqual(400);
+      }, 120_000);
 
       it.failing(
         'DT-04: validar con un estado de validación inexistente responde 400 sin cambiar el requisito',
