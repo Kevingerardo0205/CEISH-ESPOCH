@@ -977,7 +977,6 @@ export class ReceptionService {
     if (!document)
       throw new NotFoundException(`Document ${documentId} not found`);
 
-    // TSK-015-N28-5 (RF-14.7 v1.7.5): un documento enlazado a una fila espejo no se valida en v>1.
     if (document.requirementId) {
       const requisito = await this.requirementRepository.findOne({
         where: { id: document.requirementId },
@@ -985,6 +984,15 @@ export class ReceptionService {
       const protocolo = await this.protocolRepository.findById(
         document.protocolId,
       );
+      // TSK-015-DT02 (RF-14.7 v1.7.20): la versión anterior no se modifica al validar.
+      if (
+        requisito &&
+        protocolo &&
+        requisito.versionId !== protocolo.versionActualId
+      ) {
+        throw new ConflictException(MENSAJE_REQUISITO_OTRA_VERSION);
+      }
+      // TSK-015-N28-5 (RF-14.7 v1.7.5): un documento enlazado a una fila espejo no se valida en v>1.
       if (
         requisito &&
         protocolo &&

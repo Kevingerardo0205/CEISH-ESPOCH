@@ -1624,46 +1624,40 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
         ).toBe('APROBADO');
       }, 120_000);
 
-      it.failing(
-        'DT-02: validar en la v2.0 un documento de la v1 no modifica el checklist de la v1',
-        async () => {
-          const c = await cicloHasta('limite-doc-v1', 'v2');
-          // Requisito de la v1 rechazado, con su documento de la v1.
-          const [fila] = await consulta<{ id: number }>(
-            `INSERT INTO public.protocolo_requisitos
+      it('DT-02: validar en la v2.0 un documento de la v1 no modifica el checklist de la v1', async () => {
+        const c = await cicloHasta('limite-doc-v1', 'v2');
+        // Requisito de la v1 rechazado, con su documento de la v1.
+        const [fila] = await consulta<{ id: number }>(
+          `INSERT INTO public.protocolo_requisitos
                (protocolo_id, version_id, codigo_requisito, nombre_requisito, estado, numero_paginas,
                 observaciones)
              VALUES ($1, $2, 'ZZ_V1_RECHAZADO', $3, 'RECHAZADO', 1, 'corregir') RETURNING id`,
-            [c.protocoloId, c.v1Id, `${PREFIX}rechazado`],
-          );
-          const [doc] = await consulta<{ id: number }>(
-            `INSERT INTO recepcion.documentos
+          [c.protocoloId, c.v1Id, `${PREFIX}rechazado`],
+        );
+        const [doc] = await consulta<{ id: number }>(
+          `INSERT INTO recepcion.documentos
                (protocolo_id, version_id, requisito_id, nombre_archivo, ruta, numero_hojas,
                 validado_secretaria, subido_por)
              VALUES ($1, $2, $3, 'v1.pdf', $4, 1, false, $5) RETURNING id`,
-            [
-              c.protocoloId,
-              c.v1Id,
-              fila.id,
-              `protocols/${c.protocoloId}/v1/rechazado.pdf`,
-              investigador.id,
-            ],
-          );
-          const antes = await requisitos(c.v1Id);
+          [
+            c.protocoloId,
+            c.v1Id,
+            fila.id,
+            `protocols/${c.protocoloId}/v1/rechazado.pdf`,
+            investigador.id,
+          ],
+        );
+        const antes = await requisitos(c.v1Id);
 
-          const res = await validar(doc.id, 'SEC', 1);
+        const res = await validar(doc.id, 'SEC', 1);
 
-          const fila1 = (await requisitos(c.v1Id)).find(
-            (r) => r.id === fila.id,
-          );
-          expect({ estado: res.status, requisitoV1: fila1?.estado }).toEqual({
-            estado: 409,
-            requisitoV1: 'RECHAZADO',
-          });
-          expect(await requisitos(c.v1Id)).toEqual(antes);
-        },
-        120_000,
-      );
+        const fila1 = (await requisitos(c.v1Id)).find((r) => r.id === fila.id);
+        expect({ estado: res.status, requisitoV1: fila1?.estado }).toEqual({
+          estado: 409,
+          requisitoV1: 'RECHAZADO',
+        });
+        expect(await requisitos(c.v1Id)).toEqual(antes);
+      }, 120_000);
 
       it('un evaluador que pierde el rol entre la copia y la activación se archiva y no se activa', async () => {
         const c = await cicloHasta('limite-sin-rol', 'validado', {
