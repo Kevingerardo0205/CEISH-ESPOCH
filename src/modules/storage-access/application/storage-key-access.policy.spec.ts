@@ -296,6 +296,45 @@ describe('StorageKeyAccessPolicy (TSK-015-N22a)', () => {
         policy.assertCanReadDocument(9, otroInvestigador),
       ).rejects.toThrow(new NotFoundException(DOCUMENTO));
     });
+
+    // TSK-015-DT03 (RF-17.6 v1.7.19): la ruta guardada no puede nombrar otro protocolo.
+    it.each([
+      'protocols/8/v1/secreto.pdf',
+      'protocols/8/requirements/3/secreto.pdf',
+      '/uploads/protocols/8/secreto.pdf',
+    ])(
+      'ruta %s de otro protocolo → 404 «Documento no encontrado.»',
+      async (path) => {
+        receptionService.findDocumentById.mockResolvedValue({
+          protocolId: 5,
+          path,
+        });
+        protocolsService.findOneForReader.mockResolvedValue({ id: 5 });
+        await expect(
+          policy.assertCanReadDocument(9, investigadorPrincipal),
+        ).rejects.toThrow(new NotFoundException(DOCUMENTO));
+      },
+    );
+
+    it.each([
+      ['requisito', 'protocols/5/v2/requirements/3/doc.pdf'],
+      ['/uploads/…', '/uploads/protocols/5/doc.pdf'],
+      ['vN.N histórica', 'protocols/5/v2.0/requirements/3/doc.pdf'],
+      ['legacy sin /', 'documento-legacy.pdf'],
+      ['http', 'https://almacen.test/protocols/8/doc.pdf'],
+    ])(
+      'ruta %s del mismo protocolo o sin id → permitida',
+      async (_caso, path) => {
+        receptionService.findDocumentById.mockResolvedValue({
+          protocolId: 5,
+          path,
+        });
+        protocolsService.findOneForReader.mockResolvedValue({ id: 5 });
+        await expect(
+          policy.assertCanReadDocument(9, investigadorPrincipal),
+        ).resolves.toBeUndefined();
+      },
+    );
   });
 
   it('el mensaje de clave inválida es el de la política', () => {

@@ -405,7 +405,7 @@ describe('TSK-001.9 — auditoría de la creación del protocolo (ceish_test_db)
         .set(auth())
         .send({
           fileName: 'zz-test-aud.pdf',
-          path: `zz-test/${protocolId}/zz-test-aud.pdf`,
+          path: `protocols/${protocolId}/requirements/${req.id}/zz-test-aud.pdf`,
           requirementId: req.id,
         });
       expect(res.status).toBe(201);

@@ -430,7 +430,7 @@ describe('TSK-015-N28-3 — lecturas del checklist por versión vigente (ceish_t
       protocolId: protocoloId,
       requirementId,
       fileName: `${PREFIX}doc.pdf`,
-      path: `protocols/${protocoloId}/doc.pdf`,
+      path: `protocols/${protocoloId}/requirements/${requirementId}/doc.pdf`,
       pageCount: 1,
       sizeBytes: 10,
     });

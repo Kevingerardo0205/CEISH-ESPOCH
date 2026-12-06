@@ -366,7 +366,7 @@ describe('TSK-001.12 — tesis en la creación del protocolo (ceish_test_db)', (
         .set(auth())
         .send({
           fileName: 'zz-test-antiplagio.png',
-          path: `zz-test/${thesisId}/zz-test-antiplagio.png`,
+          path: `protocols/${thesisId}/requirements/${reqId}/zz-test-antiplagio.png`,
           requirementId: reqId,
         });
       expect(res.status).toBe(400);
@@ -386,7 +386,7 @@ describe('TSK-001.12 — tesis en la creación del protocolo (ceish_test_db)', (
           .set(auth())
           .send({
             fileName: `zz-test-${code.toLowerCase()}.pdf`,
-            path: `zz-test/${thesisId}/zz-test-${code.toLowerCase()}.pdf`,
+            path: `protocols/${thesisId}/requirements/${reqId}/zz-test-${code.toLowerCase()}.pdf`,
             requirementId: reqId,
           });
         expect(res.status).toBe(201);
@@ -433,7 +433,7 @@ describe('TSK-001.12 — tesis en la creación del protocolo (ceish_test_db)', (
           .set(auth())
           .send({
             fileName: name,
-            path: `zz-test/${verifyId}/${name}`,
+            path: `protocols/${verifyId}/requirements/${r.id}/${name}`,
             requirementId: r.id,
           });
         expect(up.status).toBe(201);

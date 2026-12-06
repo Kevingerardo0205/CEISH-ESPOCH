@@ -275,7 +275,8 @@ describe('ReceptionService — checklist de la versión vigente (TSK-015-N28-3)'
       protocolId: PROTOCOLO_ID,
       requirementId: 1,
       fileName: 'doc.pdf',
-      path: 'protocols/7/v2/requirements/doc.pdf',
+      // TSK-015-DT03: clave de requisito válida (sin versión: el protocolo de prueba no tiene activeVersion).
+      path: 'protocols/7/requirements/1/doc.pdf',
       pageCount: 1,
       sizeBytes: 10,
     };
@@ -380,9 +381,15 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
     protocolId: PROTOCOLO_ID,
     requirementId: 2,
     fileName: 'doc.pdf',
-    path: 'protocols/7/v2/requirements/doc.pdf',
+    // TSK-015-DT03: clave de requisito válida de la v2 activa.
+    path: 'protocols/7/v2/requirements/2/doc.pdf',
     pageCount: 1,
     sizeBytes: 10,
+  };
+  /** TSK-015-DT03: requisito 1 de un protocolo en v1 (sin versión en la clave). */
+  const claveV1 = {
+    requirementId: 1,
+    path: 'protocols/7/requirements/1/doc.pdf',
   };
 
   describe('getValidationDetail: esReferencia', () => {
@@ -655,7 +662,7 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
       );
 
       await expect(
-        service.uploadDocument({ ...dtoPorId, requirementId: 1 } as never, 3),
+        service.uploadDocument({ ...dtoPorId, ...claveV1 } as never, 3),
       ).rejects.toThrow(BadRequestException);
       expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
     });
@@ -671,10 +678,7 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
         fila(1, VERSION_V1, RequirementStatus.APROBADO),
       );
 
-      await service.uploadDocument(
-        { ...dtoPorId, requirementId: 1 } as never,
-        3,
-      );
+      await service.uploadDocument({ ...dtoPorId, ...claveV1 } as never, 3);
 
       expect(receptionRepository.saveDocument).toHaveBeenCalledTimes(1);
       expect(requirementRepository.update).toHaveBeenCalledWith(
@@ -880,5 +884,150 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
     expect(t.reception.statusId).toBe(11);
     expect(t.receptionRepository.save).toHaveBeenCalledTimes(1);
     expect(t.inheritedEvaluators.activate).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * TSK-015-DT03 (RF-17.6 v1.7.19): el registro exige una clave REQUISITO del mismo protocolo y, si
+ * trae versión, la versión activa. Si no, 400 sin guardar nada (también en la carga masiva).
+ */
+describe('ReceptionService — clave de almacenamiento del registro (TSK-015-DT03)', () => {
+  const MENSAJE_CLAVE = 'La clave del archivo no corresponde a este protocolo.';
+  const requisitoV2 = {
+    id: 2,
+    versionId: VERSION_V2,
+    requirementCode: CODIGO,
+    requirementName: NOMBRE,
+    status: RequirementStatus.NO_PRESENTADO,
+    solicitudTipo: 'CORREGIR',
+  } as unknown as ProtocolRequirementOrmEntity;
+  const requisitoV1 = fila(1, VERSION_V1, RequirementStatus.NO_PRESENTADO);
+
+  function protocoloV1() {
+    return {
+      ...crearProtocolo([requisitoV1], VERSION_V1),
+      activeVersion: { versionNumber: 1 },
+    };
+  }
+  function protocoloV2() {
+    return {
+      ...crearProtocolo([requisitoV2], VERSION_V2),
+      activeVersion: { versionNumber: 2 },
+    };
+  }
+  const dto = (path: string | undefined, requirementId = 2) => ({
+    protocolId: PROTOCOLO_ID,
+    requirementId,
+    fileName: 'doc.pdf',
+    path,
+    pageCount: 1,
+  });
+
+  it.each([
+    ['de otro protocolo', 'protocols/8/v2/requirements/2/secreto.pdf'],
+    ['de otro protocolo sin versión', 'protocols/8/requirements/2/secreto.pdf'],
+    [
+      'docEvaluacion del mismo protocolo',
+      'protocols/7/docEvaluacion/informe.pdf',
+    ],
+    ['con prefijo desconocido (zz-test/…)', 'zz-test/7/doc.pdf'],
+    [
+      'con versión distinta de la activa',
+      'protocols/7/v3/requirements/2/doc.pdf',
+    ],
+    [
+      'con la versión histórica v2.0',
+      'protocols/7/v2.0/requirements/2/doc.pdf',
+    ],
+    ['mal formada', 'protocols/7/v2/requirements/doc.pdf'],
+  ])('clave %s → 400 y no guarda', async (_caso, path) => {
+    const { service, requirementRepository, receptionRepository } =
+      crearServicio(protocoloV2(), 2);
+    requirementRepository.findOne.mockResolvedValue(requisitoV2);
+
+    await expect(service.uploadDocument(dto(path) as never, 3)).rejects.toThrow(
+      new BadRequestException(MENSAJE_CLAVE),
+    );
+    expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+    expect(requirementRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('sin clave → 400 «obligatoria» y no guarda', async () => {
+    const { service, receptionRepository } = crearServicio(protocoloV2(), 2);
+
+    await expect(
+      service.uploadDocument(dto(undefined) as never, 3),
+    ).rejects.toThrow(
+      new BadRequestException(
+        'La ruta/clave (path) del archivo es obligatoria',
+      ),
+    );
+    expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+  });
+
+  it('clave de requisito propia de la v2 activa se acepta y se guarda tal cual', async () => {
+    const { service, requirementRepository, receptionRepository } =
+      crearServicio(protocoloV2(), 2);
+    requirementRepository.findOne.mockResolvedValue(requisitoV2);
+    const path = 'protocols/7/v2/requirements/2/doc.pdf';
+
+    await service.uploadDocument(dto(path), 3);
+
+    expect(receptionRepository.saveDocument).toHaveBeenCalledWith(
+      expect.objectContaining({ path, versionId: VERSION_V2 }),
+    );
+  });
+
+  it('clave de requisito propia de la v1 (sin versión) se acepta', async () => {
+    const { service, requirementRepository, receptionRepository } =
+      crearServicio(protocoloV1());
+    requirementRepository.findOne.mockResolvedValue(requisitoV1);
+    const path = 'protocols/7/requirements/1/doc.pdf';
+
+    await service.uploadDocument(dto(path, 1), 3);
+
+    expect(receptionRepository.saveDocument).toHaveBeenCalledWith(
+      expect.objectContaining({ path, versionId: VERSION_V1 }),
+    );
+  });
+
+  it('carga masiva con un documento ajeno → 400 y no guarda ninguno', async () => {
+    const { service, requirementRepository, receptionRepository } =
+      crearServicio(protocoloV2(), 2);
+    requirementRepository.findOne.mockResolvedValue(requisitoV2);
+
+    await expect(
+      service.uploadMultipleDocuments(
+        {
+          protocolId: PROTOCOLO_ID,
+          documents: [
+            dto('protocols/7/v2/requirements/2/propio.pdf'),
+            dto('protocols/8/v2/requirements/2/ajeno.pdf'),
+          ],
+        },
+        3,
+      ),
+    ).rejects.toThrow(new BadRequestException(MENSAJE_CLAVE));
+    expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+    expect(requirementRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('carga masiva con claves propias guarda todos los documentos', async () => {
+    const { service, requirementRepository, receptionRepository } =
+      crearServicio(protocoloV2(), 2);
+    requirementRepository.findOne.mockResolvedValue(requisitoV2);
+
+    await service.uploadMultipleDocuments(
+      {
+        protocolId: PROTOCOLO_ID,
+        documents: [
+          dto('protocols/7/v2/requirements/2/a.pdf'),
+          dto('protocols/7/requirements/2/b.pdf'),
+        ],
+      },
+      3,
+    );
+
+    expect(receptionRepository.saveDocument).toHaveBeenCalledTimes(2);
   });
 });
