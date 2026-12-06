@@ -1254,7 +1254,7 @@
 - **Dependencias**: TSK-015-N28 (columnas) y TSK-015-N27 (cálculo del resultado).
 - **Hecho cuando**: la usuaria aprueba el diseño (tabla, regla de obligatoriedad, opción «general» y carta de respuesta) y se abre la tarea de implementación.
 
-### Task TSK-015-DT03 - [ ] PENDIENTE (DT-03, gravedad alta, seguridad; rama fix/DT-03-clave-almacenamiento)
+### Task TSK-015-DT03 - [x] COMPLETADO (DT-03, gravedad alta, seguridad; rama fix/DT-03-clave-almacenamiento; commit de código b8eaff1)
 - **ID Único**: `TSK-015-DT03`
 - **Requisito Relacionado**: `RF-17.6`, subsección «Acceso a archivos por clave», reglas de registro y de descarga por id (spec-003 v1.7.19). Origen: `deuda-tecnica.md`, DT-03.
 - **Descripción**: la subida acepta cualquier clave de almacenamiento. `ReceptionService.uploadDocument` guarda `dto.path` sin comprobar a qué protocolo pertenece, y `assertCanReadDocument` solo mira el protocolo de la fila; así un investigador registra la clave de otro protocolo y obtiene su URL de descarga.
@@ -1274,6 +1274,29 @@
   - Fixtures de ruta: `test/protocol-created-audit.e2e-spec.ts`, `test/protocol-thesis.e2e-spec.ts`, `test/reception-checklist-version.e2e-spec.ts`, `test/resolutions-requisitos-heredados-v2.e2e-spec.ts` — `MODIFICAR` (solo la ruta; lo que verifican no cambia).
 - **Tests**: unitarias (clave de otro protocolo, `docEvaluacion` del mismo protocolo, `zz-test/…` y versión distinta → 400 sin guardar; requisito propio en v1 y v2 → se acepta; carga masiva con un documento ajeno → 400 sin guardar nada; descarga con ruta de otro protocolo → 404; `/uploads/…`, `vN.N` y legacy → permitida). E2E: DT-03 en verde y la fila con clave ajena en `storage-access`. Mutaciones: quitar la comparación de `protocolId`, aceptar cualquier regla, quitar el refuerzo de la descarga.
 - **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`) y DT-03 queda corregida en `deuda-tecnica.md`.
+- **Resultados (05/12/2026, medidos)**:
+  - **Verificación previa del frontend**: `protocolo.service.ts:219` genera `v${n}/` con `n` entero (`numeroVersionProtocolo`, `parseInt`). `parseStorageKey('protocols/5/v2/requirements/12/documento.pdf')` da `{"rule":"REQUISITO","protocolId":5,"version":2}`; `…/v2.0/requirements/…` da `PROTOCOLO_EVALUACION` (solo afecta a registros nuevos).
+  - **Ciclo de importación**: con `parseStorageKey` importado desde la política, Nest no arranca («Nest can't resolve dependencies of the StorageKeyAccessPolicy (?, …)»). Tras moverlo a `src/shared/storage/domain/storage-key.ts`, `storage-access.e2e-spec.ts` arranca: 28/28 antes de añadir los casos nuevos.
+  - **tsc**: los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048), sin errores nuevos.
+  - **Unitarias** (`npx jest`, dos veces): `Test Suites: 88 passed, 88 total`, `Tests: 1342 passed, 1342 total` (línea base: 1322; +20 de esta tarea).
+  - **E2E** (`--runInBand`, dos corridas de los seis specs; `ciclo-v2-completo` corrido dos veces más tras el último ajuste de la fixture):
+    - `ciclo-v2-completo`: 51 passed, 2 todo (DT-03 ahora es `it` y pasa).
+    - `storage-access`: 31 passed (28 + 3 nuevos).
+    - `reception-checklist-version`: 13 passed. `resolutions-requisitos-heredados-v2`: 13 passed.
+    - `protocol-thesis`: 14 passed, 1 failed. `protocol-created-audit`: 0 passed, 7 failed. **Todos** esos fallos son el `ABORT: falta E2E_TEST_ACCOUNTS_PASSWORD` del `beforeAll` (la variable no está en el entorno del agente; no se lee `.env`). **NO EJECUTADO**: las fixtures `protocol-created-audit:408` y `protocol-thesis:436`. Las corre la usuaria con la variable definida.
+  - **Mutaciones** (revertidas editando; `git diff --stat` comprobado después de cada una):
+
+    | Mutación | Qué se rompió | Prueba que falla | Resultado |
+    |---|---|---|---|
+    | M0: sin la guarda en `uploadDocument` (código anterior) | registro sin validar la clave | `DT-03: el investigador no puede registrar como documento propio la clave de almacenamiento de otro protocolo` (E2E, `-t "DT-03"`) | `Tests: 1 failed, 52 skipped, 53 total` |
+    | M1: quitar `clave.protocolId !== protocolId` | clave de otro protocolo aceptada | `clave de otro protocolo → 400 y no guarda`, `clave de otro protocolo sin versión → 400 y no guarda`, `carga masiva con un documento ajeno → 400 y no guarda ninguno` | `Tests: 3 failed, 61 passed, 64 total` |
+    | M2: quitar `clave.rule !== 'REQUISITO'` | cualquier regla aceptada | `clave docEvaluacion del mismo protocolo → 400 y no guarda`, `clave con la versión histórica v2.0 → 400 y no guarda` | `Tests: 2 failed, 62 passed, 64 total` |
+    | M3: anular el refuerzo de `assertCanReadDocument` | descarga de una fila con ruta ajena | unitarias: las 3 de `ruta … de otro protocolo → 404 «Documento no encontrado.»` (`Tests: 3 failed, 91 passed, 94 total`); E2E: `TSK-015-DT03: fila con la clave de otro protocolo → 404 en download-url y view, sin firmar URL` | `Tests: 1 failed, 30 passed, 31 total` |
+
+    Nota: el E2E DT-03 no detecta M1 por sí solo, porque su clave ajena (`protocols/N/v1/secreto.pdf`) está mal formada y la rechaza `parseStorageKey`; M1 lo detectan las unitarias.
+  - **ESLint** (archivos cambiados, sin `--fix`): 0 errores. Queda 1 aviso, en `storage-key-access.policy.spec.ts:1` (directiva `eslint-disable` sin uso), idéntico en `dev`. `reception.controller.ts` no se tocó.
+  - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
+  - **Nota**: `storage-key.ts` importa `BadRequestException` de `@nestjs/common` para conservar el `400` actual de `parseStorageKey`; no importa nada de `src/modules`.
 
 ### Task TSK-015-N21 - [ ] PENDIENTE (frontend, repo aparte)
 - **ID Único**: `TSK-015-N21`
