@@ -561,6 +561,107 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
         mockEvalRepo.filterVersionIdsInActiveConvocatoria,
       ).not.toHaveBeenCalled();
     });
+
+    describe('TSK-015-DT09: reportPath del informe (RF-17.6 v1.7.21)', () => {
+      const INFORME_AJENO =
+        'La clave del informe no corresponde a este protocolo.';
+      const dictamen = (extra: Record<string, unknown>): any => ({
+        ...validDto,
+        annex10: { resultado: 'APROBADO' },
+        ...extra,
+      });
+
+      beforeEach(() => {
+        mockEvalRepo.findAssignmentById.mockResolvedValue({
+          ...sampleAssignment,
+        });
+        mockEvalRepo.findEvaluationByAssignmentId.mockResolvedValue(null);
+        mockEvalRepo.saveEvaluation = jest
+          .fn()
+          .mockImplementation((e: object) => Promise.resolve({ id: 77, ...e }));
+        mockEvalRepo.saveEvaluationCriteria = jest
+          .fn()
+          .mockResolvedValue(undefined);
+        mockEvalRepo.saveAssignment = jest.fn().mockResolvedValue(undefined);
+      });
+
+      const sinEscrituras = (): void => {
+        expect(
+          mockEvalRepo.findEvaluationByAssignmentId,
+        ).not.toHaveBeenCalled();
+        expect(mockEvalRepo.saveEvaluation).not.toHaveBeenCalled();
+        expect(mockEvalRepo.saveEvaluationCriteria).not.toHaveBeenCalled();
+        expect(mockEvalRepo.saveAssignment).not.toHaveBeenCalled();
+      };
+
+      it.each([
+        ['docEvaluacion de otro protocolo', 'protocols/11/docEvaluacion/x.pdf'],
+        ['requisito del mismo protocolo', 'protocols/10/requirements/3/x.pdf'],
+        [
+          'requisito versionado del mismo protocolo',
+          'protocols/10/v2/requirements/3/x.pdf',
+        ],
+        ['prefijo desconocido', 'zz/x.pdf'],
+        ['clave mal formada', '/uploads/protocols/10/docEvaluacion/x.pdf'],
+      ])(
+        'envío con clave de %s → 400 sin guardar nada',
+        async (_caso, reportPath) => {
+          await expect(
+            service.submitEvaluation(dictamen({ reportPath }), 901),
+          ).rejects.toThrow(new BadRequestException(INFORME_AJENO));
+          sinEscrituras();
+        },
+      );
+
+      it('borrador con clave de otro protocolo → 400 sin guardar nada', async () => {
+        await expect(
+          service.submitEvaluation(
+            dictamen({
+              isDraft: true,
+              reportPath: 'protocols/11/docEvaluacion/x.pdf',
+            }),
+            901,
+          ),
+        ).rejects.toThrow(new BadRequestException(INFORME_AJENO));
+        sinEscrituras();
+      });
+
+      it('su propia clave docEvaluacion → se acepta y se guarda en la evaluación y la asignación', async () => {
+        const reportPath = 'protocols/10/docEvaluacion/informe.pdf';
+
+        const res = await service.submitEvaluation(
+          dictamen({ isDraft: true, reportPath }),
+          901,
+        );
+
+        expect(res).toEqual(expect.objectContaining({ id: 77, reportPath }));
+        expect(mockEvalRepo.saveAssignment).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 1001, reportPath }),
+        );
+      });
+
+      it('borrador sin reportPath → sigue funcionando', async () => {
+        const res = await service.submitEvaluation(
+          dictamen({ isDraft: true }),
+          901,
+        );
+
+        expect(res).toEqual(expect.objectContaining({ id: 77 }));
+        expect(mockEvalRepo.saveAssignment).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: 1001,
+            statusId: AssignmentStatus.ASSIGNED,
+          }),
+        );
+      });
+
+      it('envío definitivo sin reportPath conserva su 400 propio', async () => {
+        await expect(
+          service.submitEvaluation(dictamen({}), 901),
+        ).rejects.toThrow(/Documento Consolidado/);
+        sinEscrituras();
+      });
+    });
   });
 
   describe('getEvaluationChecklistDetails (GET /evaluations/:id/checklist-details)', () => {

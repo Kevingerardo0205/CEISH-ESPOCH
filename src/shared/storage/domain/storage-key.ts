@@ -33,6 +33,21 @@ const UUID_RE =
 const MAX_KEY_LENGTH = 1024;
 const KEY_INVALIDA = 'Clave de archivo inválida.';
 
+/**
+ * TSK-015-DT03 (RF-17.6 v1.7.19): id del protocolo que nombra la ruta guardada de un documento
+ * (`protocols/N/…` o `/uploads/protocols/N/…`). null si la ruta no tiene ese formato (legacy sin
+ * `/`, `http…`). No usa parseStorageKey: rechazaría las rutas `/uploads/…` y `vN.N` históricas.
+ * TSK-015-DT09: movida aquí desde la política para usarla también en `createResolution`.
+ */
+const RUTA_PROTOCOLO_RE = /^(?:\/uploads\/)?protocols\/(\d+)\//;
+
+export function protocoloDeRuta(
+  ruta: string | null | undefined,
+): number | null {
+  const coincidencia = ruta ? RUTA_PROTOCOLO_RE.exec(ruta) : null;
+  return coincidencia ? Number(coincidencia[1]) : null;
+}
+
 /** Prefijos que se deniegan hasta TSK-015-N22c (sin dueño identificable). */
 const PREFIJOS_DENEGADOS: readonly string[] = ['draft'];
 

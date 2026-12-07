@@ -586,7 +586,8 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
             assignmentId: targetAsg.id,
             result: 1, // EvaluatorDictamen.APROBADO
             observations: 'Informe ético completo aprobado',
-            reportPath: '/storage/evaluaciones/informe.pdf',
+            // TSK-015-DT09: clave docEvaluacion del protocolo de la asignación (991).
+            reportPath: 'protocols/991/docEvaluacion/informe.pdf',
             annex9: {
               etica: {
                 resultado: 'APROBADO',
@@ -3641,7 +3642,8 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       assignmentId: ASG_N43_A,
       result: 1,
       observations: 'Informe ético aprobado sin convocatoria (N52)',
-      reportPath: '/storage/evaluaciones/informe-980.pdf',
+      // TSK-015-DT09: clave docEvaluacion del protocolo de la asignación (980).
+      reportPath: 'protocols/980/docEvaluacion/informe-980.pdf',
       annex9: {
         etica: {
           resultado: 'APROBADO',

@@ -616,17 +616,32 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
         protocolVersionIds: versiones,
       });
 
-  const dictaminar = (quien: string, asignacionId: number, resultado = 1) =>
-    api()
+  /** TSK-015-DT09: por defecto, clave docEvaluacion del protocolo de la asignación. */
+  const dictaminar = async (
+    quien: string,
+    asignacionId: number,
+    resultado = 1,
+    reportPath?: string,
+  ): Promise<request.Response> => {
+    const [fila] = await consulta<{ protocolo_id: number }>(
+      `SELECT v.protocolo_id FROM evaluacion.asignaciones_evaluacion a
+         JOIN public.versiones_protocolo v ON v.id = a.version_id
+        WHERE a.id = $1`,
+      [asignacionId],
+    );
+    return api()
       .post('/api/evaluations/submit')
       .set(auth(quien))
       .send({
         assignmentId: asignacionId,
         result: resultado,
         observations: `${PREFIX}dictamen`,
-        reportPath: `zz/${randomUUID()}.pdf`,
+        reportPath:
+          reportPath ??
+          `protocols/${fila?.protocolo_id ?? 0}/docEvaluacion/${randomUUID()}.pdf`,
         annex10: { resultado: 'APROBADO' },
       });
+  };
 
   /** Simula el paso del tiempo: el plazo de evaluación de las filas activas ya venció. */
   const vencerPlazo = (versionId: number) =>
@@ -1657,6 +1672,34 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
           requisitoV1: 'RECHAZADO',
         });
         expect(await requisitos(c.v1Id)).toEqual(antes);
+      }, 120_000);
+
+      it('DT-09: un evaluador asignado a dos protocolos no puede enviar el dictamen de uno con la clave del informe del otro', async () => {
+        const c = await cicloHasta('limite-informe', 'activa');
+        const otro = await cicloHasta('limite-informe-otro', 'activa');
+        const { id } = await asignacionDe(c.v2Id, 'EVA');
+        // EVA también está asignado al otro protocolo: la clave es «suya», pero de otro protocolo.
+        await asignacionDe(otro.v2Id, 'EVA');
+        const antes = await asignacionDe(c.v2Id, 'EVA');
+
+        const res = await dictaminar(
+          'EVA',
+          id,
+          1,
+          `protocols/${otro.protocoloId}/docEvaluacion/${randomUUID()}.pdf`,
+        );
+
+        expect([res.status, mensaje(res)]).toEqual([
+          400,
+          'La clave del informe no corresponde a este protocolo.',
+        ]);
+        expect(await contarEvaluaciones(id)).toBe(0);
+        expect(await asignacionDe(c.v2Id, 'EVA')).toEqual(antes);
+        const [informe] = await consulta<{ ruta_informe_pdf: string | null }>(
+          `SELECT ruta_informe_pdf FROM evaluacion.asignaciones_evaluacion WHERE id = $1`,
+          [id],
+        );
+        expect(informe.ruta_informe_pdf).toBeNull();
       }, 120_000);
 
       it('un evaluador que pierde el rol entre la copia y la activación se archiva y no se activa', async () => {

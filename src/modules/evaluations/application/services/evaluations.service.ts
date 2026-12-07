@@ -96,6 +96,14 @@ import { EvaluatorProfileUserOrmEntity } from '../../infrastructure/database/eva
 import { EvaluatorProfileOrmEntity } from '../../infrastructure/database/evaluator-profile.entity.orm';
 import { PdfGeneratorService } from '../../../../shared/utils/pdf-generator.service';
 import { IStorageService } from '../../../../shared/storage/domain/ports/storage.service.port';
+import {
+  ParsedStorageKey,
+  parseStorageKey,
+} from '../../../../shared/storage/domain/storage-key';
+
+/** TSK-015-DT09: respuesta 400 cuando `reportPath` no es un informe del protocolo de la asignación. */
+const INFORME_DE_OTRO_PROTOCOLO =
+  'La clave del informe no corresponde a este protocolo.';
 import { DocxGeneratorService } from '../../../../shared/utils/docx-generator.service';
 import { EvaluatorProfile } from '../../../../shared/enums/evaluator-enums';
 import { RandomRiskSelectorService } from '../../domain/services/random-risk-selector.service';
@@ -498,6 +506,11 @@ export class EvaluationsService {
         'Debe subir obligatoriamente el Documento Consolidado (PDF/Word) firmado para registrar la evaluación.',
       );
     }
+    // TSK-015-DT09: antes de cualquier escritura (evaluación, criterios y asignación).
+    this.assertReportPathOfProtocol(
+      dto.reportPath,
+      assignment.version?.protocolId,
+    );
 
     // Buscar si ya existe una evaluación previa para esta asignación (por ejemplo, un borrador guardado)
     const existingEvaluation =
@@ -842,6 +855,31 @@ export class EvaluationsService {
       throw this.toProfileNameConflict(error);
     }
     return this.evaluationRepository.findProfileById(id);
+  }
+
+  /**
+   * TSK-015-DT09 (RF-17.6 v1.7.21): el informe del evaluador debe ser una clave
+   * `PROTOCOLO_EVALUACION` del protocolo de la asignación. Sin `reportPath` no valida nada
+   * (el borrador sin informe sigue permitido; el envío definitivo tiene su propio 400).
+   */
+  private assertReportPathOfProtocol(
+    reportPath: string | undefined,
+    protocolId: number | undefined,
+  ): void {
+    if (!reportPath) return;
+    let clave: ParsedStorageKey;
+    try {
+      clave = parseStorageKey(reportPath);
+    } catch {
+      throw new BadRequestException(INFORME_DE_OTRO_PROTOCOLO);
+    }
+    if (
+      clave.rule !== 'PROTOCOLO_EVALUACION' ||
+      protocolId === undefined ||
+      clave.protocolId !== protocolId
+    ) {
+      throw new BadRequestException(INFORME_DE_OTRO_PROTOCOLO);
+    }
   }
 
   /** Unicidad de `perfiles_evaluador.nombre` (Postgres 23505) → 409; otro error, tal cual. */
@@ -1239,6 +1277,11 @@ export class EvaluationsService {
             'Esta asignación no corresponde al Anexo 10 (evaluación de riesgo).',
           );
         }
+        // TSK-015-DT09: antes de crear la propuesta (el camino legacy no se toca, DT-13).
+        this.assertReportPathOfProtocol(
+          dto.reportPath,
+          canonicalAssignment.version?.protocolId,
+        );
 
         // Bloqueo pesimista sobre las asignaciones de Anexo 10 vigentes de esta versión para evitar condiciones de carrera
         const annex10Assignments = await evalAssignmentRepo
