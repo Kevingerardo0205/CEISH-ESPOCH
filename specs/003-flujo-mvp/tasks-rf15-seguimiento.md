@@ -1331,6 +1331,29 @@
   - **ESLint** (los tres archivos de código y pruebas, sin `--fix`): 0 problemas.
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`). Es relevante por la corrida 2 en `dev`, que se detuvo con fallos a mitad de camino. Tampoco se ejecutaron la segunda corrida válida de `ciclo-v2-completo` en `dev` ni la suite E2E completa (la corre la usuaria).
 
+### Task TSK-015-DT09 - [ ] PENDIENTE (DT-09, gravedad alta, seguridad; rama fix/DT-09-report-path)
+- **ID Único**: `TSK-015-DT09`
+- **Requisito Relacionado**: `RF-17.6`, subsección «Acceso a archivos por clave», regla del informe del evaluador (spec-003 v1.7.21). Origen: `deuda-tecnica.md`, DT-09.
+- **Descripción**: `reportPath` de `SubmitEvaluationDto` y de `SubmitPeerRiskDto` se guarda sin comprobar a qué protocolo pertenece (`evaluations.service.ts:496`, `:517`, `:723`, `:755`, `:1290`), y `createResolution` (`resolutions.service.ts:135-152`) lo descarga y lo adjunta al correo de la resolución. Un evaluador asignado a dos protocolos podría hacer que el informe de uno llegue al investigador del otro.
+- **Decisiones de la usuaria (07/12/2026)**:
+  1. Guarda al recibir en dos puntos: `submitEvaluation` (cubre `:496`, `:517`, `:723`, `:755`) y el camino canónico de `submitPeerRiskLevel` (`:1290`). Si viene `reportPath`, `parseStorageKey(reportPath)` debe dar `rule === 'PROTOCOLO_EVALUACION'` y `protocolId` igual al protocolo de la asignación (ya cargado en memoria). Si no → `400` «La clave del informe no corresponde a este protocolo.», sin guardar nada. Un borrador sin `reportPath` sigue permitido.
+  2. Si la guarda es igual en los dos puntos, una sola función privada en `evaluations.service.ts`. Sin archivos nuevos.
+  3. El camino legacy de `submitPeerRiskLevel` (`:1558`, `asignaciones_pares_riesgo`) no se toca; se retira en una tarea posterior (DT-13).
+  4. Guarda al leer en `createResolution`: antes de descargar, si la ruta nombra otro protocolo (`protocols/N/…` o `/uploads/protocols/N/…`), no se adjunta y se registra un aviso en el log. Las rutas legacy sin `/` y `http…` siguen como hoy. Sin `parseStorageKey`; se reutiliza la extracción del id de DT-03 (`protocoloDeRuta`, hoy privada en `storage-key-access.policy.ts`) sin duplicar la expresión.
+  5. Datos de `ceish_db` medidos por la usuaria (07/12/2026, solo lectura): `evaluaciones` 47 `docEvaluacion` y 1 legacy sin `/`; `asignaciones_evaluacion` 47 y 1; `propuestas_riesgo` 15; `asignaciones_pares_riesgo` 22. Ninguna ruta apunta a otro protocolo. Camino legacy: último envío en septiembre de 2026; canónico desde octubre de 2026.
+  6. Fuera de alcance, se registran en `deuda-tecnica.md`: DT-12 (`getObservationsForInvestigator` devuelve `reportPath` al investigador) y DT-13 (retirar el camino legacy de propuestas de riesgo).
+- **Archivos afectados** (ninguno nuevo):
+  - `src/shared/storage/domain/storage-key.ts` — `MODIFICAR` (recibe y exporta `protocoloDeRuta` y su expresión, movidas sin cambios desde la política; `resolutions.service.ts` no puede importar la política, que ya importa `canReadResolution` de `resolutions.service.ts`).
+  - `src/modules/storage-access/application/storage-key-access.policy.ts` — `MODIFICAR` (importa `protocoloDeRuta` desde `storage-key.ts`; sin cambio de regla).
+  - `src/modules/evaluations/application/services/evaluations.service.ts` — `MODIFICAR` (función privada de la guarda; llamada en `submitEvaluation` y en el camino canónico de `submitPeerRiskLevel`).
+  - `src/modules/resolutions/application/services/resolutions.service.ts` — `MODIFICAR` (guarda al leer en `createResolution`).
+  - `src/modules/evaluations/application/services/evaluations-urgency.service.spec.ts`, `src/modules/evaluations/application/services/submit-peer-risk.spec.ts`, `src/modules/resolutions/application/services/resolutions.service.spec.ts` — `MODIFICAR` (pruebas).
+  - `test/ciclo-v2-completo.e2e-spec.ts` — `MODIFICAR` (caso nuevo en «datos límite»; la fixture `dictaminar` pasa de `zz/…` a la clave `docEvaluacion` del protocolo de la asignación).
+  - `test/real-db-evaluations.e2e-spec.ts` — `MODIFICAR` (fixtures `/storage/evaluaciones/…` → clave `docEvaluacion` del mismo protocolo; lo que verifican no cambia).
+  - `specs/003-flujo-mvp/deuda-tecnica.md` — `MODIFICAR` (DT-09 cerrada, DT-12 y DT-13 nuevas).
+- **Tests**: unitarias (`submitEvaluation` y `submitPeerRiskLevel` canónico con clave de otro protocolo → 400 sin guardar; clave de requisito del mismo protocolo → 400; clave `docEvaluacion` propia → se acepta; borrador sin `reportPath` → sigue funcionando; `createResolution` con ruta de otro protocolo → no se adjunta y el correo sale igual; ruta legacy sin `/` → como hoy). E2E: en `ciclo-v2-completo`, «datos límite», un evaluador asignado a dos protocolos envía el dictamen de uno con la clave del otro → 400 y sin evaluación. Mutaciones: quitar la comparación de `protocolId`, aceptar cualquier regla, quitar la guarda de lectura.
+- **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`), ESLint no empeora en ningún archivo tocado y DT-09 queda cerrada en `deuda-tecnica.md`.
+
 ### Task TSK-015-N21 - [ ] PENDIENTE (frontend, repo aparte)
 - **ID Único**: `TSK-015-N21`
 - **Requisito Relacionado**: `RF-17.7` (spec-003 v1.6.4), tras TSK-015-N11.
