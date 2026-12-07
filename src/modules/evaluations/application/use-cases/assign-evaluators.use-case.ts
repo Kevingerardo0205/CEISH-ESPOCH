@@ -26,6 +26,7 @@ import {
   SP_PLAZO_REVISION_OFICIO,
   SystemParamsService,
 } from '../../../sistema/application/services/system-params.service';
+import type { ConflictOfInterestService } from '../services/conflict-of-interest.service';
 
 /** Comando interno de asignación por la PRESIDENTE (TSK-002-N52). */
 export interface AssignEvaluatorsCommand {
@@ -41,6 +42,7 @@ export type AssignEvaluatorsRepository = Pick<
   | 'findEvaluatorCandidates'
   | 'createAssignmentsForActiveVersion'
   | 'findEnrichmentInfo'
+  | 'findReplenishmentContext'
 >;
 
 export interface IEventEmitter {
@@ -175,6 +177,10 @@ export class AssignEvaluatorsUseCase {
     private readonly evaluationRepository: AssignEvaluatorsRepository,
     private readonly eventEmitter: IEventEmitter,
     private readonly systemParams: Pick<SystemParamsService, 'get'>,
+    private readonly conflicts: Pick<
+      ConflictOfInterestService,
+      'checkConflict'
+    >,
   ) {}
 
   /**
@@ -230,7 +236,13 @@ export class AssignEvaluatorsUseCase {
       };
     });
 
-    // 3. Comprobaciones del protocolo y guardado en una transacción con bloqueo
+    // 3. Conflicto de interés (RF-14.16, TSK-015-DT14) → 409 sin crear asignaciones
+    await this.rejectResearchTeamMembers(
+      protocolId,
+      resolved.map((r) => r.evaluatorId),
+    );
+
+    // 4. Comprobaciones del protocolo y guardado en una transacción con bloqueo
     const reviewBusinessDays = this.systemParams.get(SP_PLAZO_REVISION_OFICIO);
     const result =
       await this.evaluationRepository.createAssignmentsForActiveVersion({
@@ -279,7 +291,7 @@ export class AssignEvaluatorsUseCase {
       });
     });
 
-    // 4. Oficio al asignar, esté o no en convocatoria (RF-12.6). Un fallo no deshace la asignación.
+    // 5. Oficio al asignar, esté o no en convocatoria (RF-12.6). Un fallo no deshace la asignación.
     const reviewDeadlineDate = toCalendarDateString(result.reviewDeadline);
     for (const entity of saved) {
       await emitEvaluatorAssigned(
@@ -302,5 +314,38 @@ export class AssignEvaluatorsUseCase {
     }
 
     return saved;
+  }
+
+  /**
+   * RF-14.16: rechaza a quien forma parte del equipo investigador del protocolo (conflicto crítico
+   * de `checkConflict`) o es su investigador principal, aunque no tenga fila en el equipo. El
+   * conflicto institucional no bloquea. Revisa a todos antes de responder.
+   */
+  private async rejectResearchTeamMembers(
+    protocolId: number,
+    evaluatorIds: number[],
+  ): Promise<void> {
+    const context =
+      await this.evaluationRepository.findReplenishmentContext(protocolId);
+    const principalInvestigatorId = context?.principalInvestigatorId ?? null;
+    const inConflict: number[] = [];
+    for (const evaluatorId of evaluatorIds) {
+      const conflict = await this.conflicts.checkConflict(
+        protocolId,
+        evaluatorId,
+      );
+      if (
+        evaluatorId === principalInvestigatorId ||
+        (conflict.hasConflict && conflict.critical)
+      ) {
+        inConflict.push(evaluatorId);
+      }
+    }
+    if (inConflict.length === 0) return;
+    throw new ConflictException(
+      inConflict.length === 1
+        ? `El evaluador con ID ${inConflict[0]} forma parte del equipo investigador del protocolo.`
+        : `Los evaluadores con ID ${inConflict.join(', ')} forman parte del equipo investigador del protocolo.`,
+    );
   }
 }

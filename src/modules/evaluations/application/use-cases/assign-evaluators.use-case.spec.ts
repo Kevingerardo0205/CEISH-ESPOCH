@@ -50,6 +50,7 @@ describe('AssignEvaluatorsUseCase — asignación por la PRESIDENTE (TSK-002-N52
   let repo: jest.Mocked<AssignEvaluatorsRepository>;
   let emitter: { emit: jest.Mock };
   let systemParams: { get: jest.Mock };
+  let conflicts: { checkConflict: jest.Mock };
   let useCase: AssignEvaluatorsUseCase;
   let assignedAt: Date;
   let convocatoriaDeadline: Date | null;
@@ -113,10 +114,27 @@ describe('AssignEvaluatorsUseCase — asignación por la PRESIDENTE (TSK-002-N52
         ceishCode: 'ZZ_TEST_CODE',
         protocolTitle: 'ZZ_TEST_ Título',
       }),
+      findReplenishmentContext: jest.fn().mockResolvedValue({
+        protocolCode: 'ZZ_TEST_CODE',
+        principalInvestigatorId: 500,
+        versionId: 77,
+        versionNumber: 1,
+        receptionStatusId: 10,
+      }),
     };
     emitter = { emit: jest.fn() };
     systemParams = { get: jest.fn().mockReturnValue(8) };
-    useCase = new AssignEvaluatorsUseCase(repo, emitter, systemParams);
+    conflicts = {
+      checkConflict: jest
+        .fn()
+        .mockResolvedValue({ hasConflict: false, critical: false }),
+    };
+    useCase = new AssignEvaluatorsUseCase(
+      repo,
+      emitter,
+      systemParams,
+      conflicts,
+    );
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -376,5 +394,111 @@ describe('AssignEvaluatorsUseCase — asignación por la PRESIDENTE (TSK-002-N52
       useCase.execute({ ...expedited, protocolId: 'abc' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(repo.findEvaluatorCandidates).not.toHaveBeenCalled();
+  });
+
+  describe('conflicto de interés (TSK-015-DT14, RF-14.16)', () => {
+    const TEAM = {
+      hasConflict: true,
+      critical: true,
+      reason:
+        'El evaluador es parte del equipo de investigación de este protocolo.',
+    };
+    const INSTITUTIONAL = {
+      hasConflict: true,
+      critical: false,
+      reason: 'Conflicto Institucional: misma institución.',
+    };
+    const conflictFor =
+      (byId: Record<number, typeof TEAM>) =>
+      (_protocolId: number, evaluatorId: number) =>
+        Promise.resolve(
+          byId[evaluatorId] ?? { hasConflict: false, critical: false },
+        );
+
+    it('DT14-U-01: un integrante del equipo → 409 con su ID y sin crear asignaciones', async () => {
+      conflicts.checkConflict.mockImplementation(conflictFor({ 13: TEAM }));
+      await expect(useCase.execute(expedited)).rejects.toThrow(
+        new ConflictException(
+          'El evaluador con ID 13 forma parte del equipo investigador del protocolo.',
+        ),
+      );
+      expect(repo.createAssignmentsForActiveVersion).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('DT14-U-02: dos en conflicto → 409 que nombra a los dos, en el orden enviado', async () => {
+      conflicts.checkConflict.mockImplementation(
+        conflictFor({ 12: TEAM, 15: TEAM }),
+      );
+      await expect(useCase.execute(expedited)).rejects.toThrow(
+        new ConflictException(
+          'Los evaluadores con ID 12, 15 forman parte del equipo investigador del protocolo.',
+        ),
+      );
+      expect(repo.createAssignmentsForActiveVersion).not.toHaveBeenCalled();
+    });
+
+    it('DT14-U-03: el investigador principal sin fila en el equipo → 409', async () => {
+      repo.findReplenishmentContext.mockResolvedValue({
+        protocolCode: 'ZZ_TEST_CODE',
+        principalInvestigatorId: 14,
+        versionId: 77,
+        versionNumber: 1,
+        receptionStatusId: 10,
+      });
+      await expect(useCase.execute(expedited)).rejects.toThrow(
+        new ConflictException(
+          'El evaluador con ID 14 forma parte del equipo investigador del protocolo.',
+        ),
+      );
+      expect(repo.findReplenishmentContext).toHaveBeenCalledWith(50);
+      expect(repo.createAssignmentsForActiveVersion).not.toHaveBeenCalled();
+    });
+
+    it('DT14-U-04: un conflicto institucional no bloquea: la asignación sigue como hoy', async () => {
+      conflicts.checkConflict.mockImplementation(
+        conflictFor({ 11: INSTITUTIONAL, 15: INSTITUTIONAL }),
+      );
+      const result = await useCase.execute(expedited);
+      expect(result).toHaveLength(5);
+      expect(repo.createAssignmentsForActiveVersion).toHaveBeenCalledTimes(1);
+    });
+
+    it('DT14-U-05: un 400 de composición o de elegibilidad sale antes que el conflicto', async () => {
+      conflicts.checkConflict.mockResolvedValue(TEAM);
+      await expect(
+        useCase.execute({
+          ...expedited,
+          evaluators: [
+            { evaluatorId: 11, profile: P.SALUD },
+            { evaluatorId: 12, profile: P.METODOLOGICO },
+          ],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        useCase.execute({
+          ...expedited,
+          evaluators: [
+            { evaluatorId: 99, profile: P.SALUD },
+            { evaluatorId: 15, profile: P.SOCIEDAD_CIVIL },
+          ],
+        }),
+      ).rejects.toThrow(
+        new BadRequestException('El evaluador con ID 99 no existe.'),
+      );
+      expect(conflicts.checkConflict).not.toHaveBeenCalled();
+      expect(repo.findReplenishmentContext).not.toHaveBeenCalled();
+    });
+
+    it('DT14-U-06: checkConflict se llama con (protocolId, evaluatorId) por cada evaluador', async () => {
+      await useCase.execute({ ...expedited, protocolId: '50' });
+      expect(conflicts.checkConflict.mock.calls).toEqual([
+        [50, 11],
+        [50, 12],
+        [50, 13],
+        [50, 14],
+        [50, 15],
+      ]);
+    });
   });
 });

@@ -43,6 +43,7 @@ describe('Evaluations Assignment Workflow (e2e integration)', () => {
     findEvaluatorCandidates: jest.Mock;
     createAssignmentsForActiveVersion: jest.Mock;
     findEnrichmentInfo: jest.Mock;
+    findReplenishmentContext: jest.Mock;
     findAssignmentById: jest.Mock;
     findAssignmentsByProtocolId: jest.Mock;
     findActiveAssignmentsByVersionId: jest.Mock;
@@ -116,6 +117,8 @@ describe('Evaluations Assignment Workflow (e2e integration)', () => {
           },
         ),
       findEnrichmentInfo: jest.fn().mockResolvedValue(null),
+      // TSK-015-DT14: sin investigador principal entre los evaluadores de estas pruebas.
+      findReplenishmentContext: jest.fn().mockResolvedValue(null),
       findAssignmentById: jest
         .fn()
         .mockImplementation((id: number | string) => {
@@ -301,6 +304,10 @@ describe('Evaluations Assignment Workflow (e2e integration)', () => {
       repositoryMock,
       eventEmitterMock,
       systemParamsMock,
+      {
+        checkConflict: () =>
+          Promise.resolve({ hasConflict: false, critical: false }),
+      },
     );
     reassignUseCase = new ReassignEvaluatorUseCase(
       repositoryMock,
