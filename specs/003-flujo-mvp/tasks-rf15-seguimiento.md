@@ -1372,7 +1372,7 @@
   - **Notas**: `protocoloDeRuta` se movió sin cambios a `src/shared/storage/domain/storage-key.ts` (exportada); la política la importa desde allí. Por lectura del código (sin prueba): un `reportPath` solo con espacios en un borrador se rechaza ahora con el 400 nuevo (`parseStorageKey` da `rule: null`); antes se guardaba.
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
 
-### Task TSK-015-DT14 - [ ] PENDIENTE (DT-14, gravedad alta, conflicto de interés en la asignación inicial; rama fix/DT-14-conflicto-interes-asignacion)
+### Task TSK-015-DT14 - [x] COMPLETADO (DT-14, gravedad alta, conflicto de interés en la asignación inicial; rama fix/DT-14-conflicto-interes-asignacion; commit de código 892867c)
 - **ID Único**: `TSK-015-DT14`
 - **Requisito Relacionado**: `RF-14.16` (spec-003 v1.7.22). Amplía H5 (RF-14.14, hallazgo 17). Origen: `deuda-tecnica.md`, DT-14 (prueba `it.failing` de TSK-015-N30).
 - **Descripción**: `AssignEvaluatorsUseCase` (`POST /evaluations/assign` y la vía vieja `assign-peer-evaluators`, que delega en él por `evaluator-assignment-adapter.service.ts:32-38`) no llama a `ConflictOfInterestService`: se puede asignar como evaluador a un integrante del equipo investigador del protocolo. Medido en N30: 201 y 2 asignaciones con el co-investigador.
@@ -1393,6 +1393,26 @@
   - `specs/003-flujo-mvp/deuda-tecnica.md` — `MODIFICAR` (DT-14 cerrada, DT-20 nueva).
 - **Tests**: unitarias (conflicto crítico → 409 con el ID y sin `createAssignmentsForActiveVersion`; dos en conflicto → 409 que nombra a los dos; investigador principal sin fila → 409; conflicto institucional → la asignación sigue; un 400 de composición o elegibilidad sale antes que el conflicto; `checkConflict` se llama con `(protocolId, evaluatorId)` por cada evaluador). E2E: DT-14 de `ciclo-v1-completo` pasa a `it` (409 y 0 asignaciones) y la misma prueba por `assign-peer-evaluators`. Mutaciones: quitar la guarda (código anterior), bloquear también el institucional, quitar la revisión del investigador principal.
 - **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`), `presidente-assignment` sigue con los mismos 13 fallos de DT-19, ESLint no empeora en ningún archivo tocado y DT-14 queda cerrada en `deuda-tecnica.md`.
+- **Resultados (07/12/2026, medidos)**:
+  - **tsc** (dos veces): los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048), sin errores nuevos.
+  - **Unitarias** (`npx jest`, dos veces): `Test Suites: 88 passed, 88 total`, `Tests: 1374 passed, 1374 total` (línea base: 1368; +6 de esta tarea, `DT14-U-01` a `DT14-U-06` en `assign-evaluators.use-case.spec.ts`, que pasa de 21 a 27).
+  - **E2E** (`--runInBand`, dos corridas, un proceso a la vez):
+    - `ciclo-v1-completo`: `1 todo, 54 passed, 55 total` las dos veces (línea base: `1 todo, 53 passed, 54 total`). El DT-14 pasa de `it.failing` a `it` y afirma además el mensaje; +1 por la misma prueba por `assign-peer-evaluators`.
+    - `evaluations-assignment`: `4 passed, 4 total` las dos veces (solo cambian el constructor y el mock de `findReplenishmentContext`).
+    - `ciclo-v2-completo`: `2 todo, 52 passed, 54 total` las dos veces, igual que la línea base.
+    - `presidente-assignment` (DT-19): `13 failed, 17 passed, 30 total` en las dos corridas de la rama y en una corrida en `dev` (con `892867c` ya hecho y la rama cambiada a `dev`). Los 13 nombres que fallan son idénticos en las tres corridas (comparados con `diff` sobre la salida `--json`). Ningún mensaje de fallo menciona el 409 nuevo.
+    - Ninguno de estos specs pidió `E2E_TEST_ACCOUNTS_PASSWORD`.
+  - **Mutaciones** (revertidas editando; `git diff --stat` del caso de uso volvió a `47 insertions, 2 deletions` después de cada una):
+
+    | Mutación | Qué se rompió | Prueba que falla | Resultado |
+    |---|---|---|---|
+    | M1: quitar la guarda (`if (Date.now() < 0) await this.rejectResearchTeamMembers(…)`, equivale al código anterior) | se asigna al equipo investigador y al investigador principal | unitarias: `DT14-U-01: un integrante del equipo → 409 con su ID y sin crear asignaciones`, `DT14-U-02: dos en conflicto → 409 que nombra a los dos, en el orden enviado`, `DT14-U-03: el investigador principal sin fila en el equipo → 409`, `DT14-U-06: checkConflict se llama con (protocolId, evaluatorId) por cada evaluador`; E2E (`-t "DT-14"`): `DT-14: asignar como evaluador al co-investigador del mismo protocolo responde 409 sin crear asignaciones`, `DT-14: la vía vieja assign-peer-evaluators también responde 409 sin crear asignaciones` | unitarias `Tests: 4 failed, 23 passed, 27 total`; E2E `Tests: 2 failed, 53 skipped, 55 total` |
+    | M2: bloquear también el institucional (`conflict.hasConflict` sin `&& conflict.critical`) | un conflicto institucional da 409 | `DT14-U-04: un conflicto institucional no bloquea: la asignación sigue como hoy` | `Tests: 1 failed, 26 passed, 27 total` |
+    | M3: quitar la revisión del investigador principal (`false \|\|` en lugar de `evaluatorId === principalInvestigatorId \|\|`) | el investigador principal sin fila en el equipo se asigna | `DT14-U-03: el investigador principal sin fila en el equipo → 409` | `Tests: 1 failed, 26 passed, 27 total` |
+
+  - **ESLint** (archivos cambiados, sin `--fix`): `assign-evaluators.use-case.ts`, `assign-evaluators.use-case.spec.ts`, `evaluations.module.ts`, `test/ciclo-v1-completo.e2e-spec.ts` y `test/evaluations-assignment.e2e-spec.ts`: 0 errores y 0 avisos (en el Paso 0, los cuatro primeros también daban 0).
+  - **Notas**: `checkConflict` se llama para todos los evaluadores, también para el investigador principal; el id del principal se lee una vez con `findReplenishmentContext` sin transacción. Sin archivos nuevos ni símbolos exportados nuevos; el método `rejectResearchTeamMembers` es privado. El `import type` de `ConflictOfInterestService` desaparece al compilar, así que no hay ciclo de archivos.
+  - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
 
 ### Task TSK-015-N30 - [x] COMPLETADO (solo pruebas; rama test/N30-ciclo-v1; sin cambios en `src/`)
 - **ID Único**: `TSK-015-N30`
