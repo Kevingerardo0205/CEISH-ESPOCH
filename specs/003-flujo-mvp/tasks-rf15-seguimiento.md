@@ -1372,6 +1372,28 @@
   - **Notas**: `protocoloDeRuta` se movió sin cambios a `src/shared/storage/domain/storage-key.ts` (exportada); la política la importa desde allí. Por lectura del código (sin prueba): un `reportPath` solo con espacios en un borrador se rechaza ahora con el 400 nuevo (`parseStorageKey` da `rule: null`); antes se guardaba.
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
 
+### Task TSK-015-DT14 - [ ] PENDIENTE (DT-14, gravedad alta, conflicto de interés en la asignación inicial; rama fix/DT-14-conflicto-interes-asignacion)
+- **ID Único**: `TSK-015-DT14`
+- **Requisito Relacionado**: `RF-14.16` (spec-003 v1.7.22). Amplía H5 (RF-14.14, hallazgo 17). Origen: `deuda-tecnica.md`, DT-14 (prueba `it.failing` de TSK-015-N30).
+- **Descripción**: `AssignEvaluatorsUseCase` (`POST /evaluations/assign` y la vía vieja `assign-peer-evaluators`, que delega en él por `evaluator-assignment-adapter.service.ts:32-38`) no llama a `ConflictOfInterestService`: se puede asignar como evaluador a un integrante del equipo investigador del protocolo. Medido en N30: 201 y 2 asignaciones con el co-investigador.
+- **Decisiones de la usuaria (07/12/2026)**:
+  1. Guarda en `AssignEvaluatorsUseCase.execute`, después de la composición y la elegibilidad (los 400) y antes de `createAssignmentsForActiveVersion`, fuera de la transacción (opción A).
+  2. Solo bloquea el conflicto crítico de `checkConflict` (equipo de investigación). El institucional no bloquea y la respuesta 201 no cambia.
+  3. Además, bloquea si el evaluador es `protocolos.investigador_principal_id`, aunque no tenga fila en `protocolo_investigadores` (criterio de `replenish-evaluator.use-case.ts:102`). El id se lee con `findReplenishmentContext` del repositorio, ya existente (sin transacción, sin bloqueo), añadido al `Pick` de `AssignEvaluatorsRepository`; no se crea un método nuevo.
+  4. `409` que nombra a todos los evaluadores en conflicto: «El evaluador con ID X forma parte del equipo investigador del protocolo.» o «Los evaluadores con ID X, Y forman parte del equipo investigador del protocolo.». Sin asignaciones. El texto se escribe en el caso de uso; no se importa `EXCLUSION_MESSAGES` de la reposición (ciclo de archivos: la reposición ya importa valores de la asignación).
+  5. Inyección: `ConflictOfInterestService` (ya registrado en `evaluations.module.ts:116`) se añade a la fábrica de `AssignEvaluatorsUseCase` (`evaluations.module.ts:161-177`); en el caso de uso se tipa como `Pick<ConflictOfInterestService, 'checkConflict'>` con `import type`, igual que la reposición. Sin cambios en `imports` del módulo ni `forwardRef`.
+  6. Fuera de alcance: la reasignación (DT-20, alta, en `deuda-tecnica.md`); `EvaluationsService.assignPeerEvaluators` (sin llamadores), `calls.service.ts` y `CreateMeetingUseCase` no se tocan.
+  7. Datos de `ceish_db` medidos por la usuaria (07/12/2026, solo lectura): 0 asignaciones activas con conflicto; 0 investigadores principales sin fila en el equipo; `protocolo_investigadores` solo tiene filas `PRINCIPAL` (148), todas con usuario.
+- **Archivos afectados** (ninguno nuevo):
+  - `src/modules/evaluations/application/use-cases/assign-evaluators.use-case.ts` — `MODIFICAR` (dependencia nueva en el constructor, `findReplenishmentContext` en el `Pick` del repositorio y la guarda).
+  - `src/modules/evaluations/evaluations.module.ts` — `MODIFICAR` (fábrica de `AssignEvaluatorsUseCase`).
+  - `src/modules/evaluations/application/use-cases/assign-evaluators.use-case.spec.ts` — `MODIFICAR` (constructor y pruebas nuevas).
+  - `test/evaluations-assignment.e2e-spec.ts` — `MODIFICAR` (solo el constructor y el mock del repositorio).
+  - `test/ciclo-v1-completo.e2e-spec.ts` — `MODIFICAR` (`it.failing` DT-14 → `it`; la misma prueba por `assign-peer-evaluators`).
+  - `specs/003-flujo-mvp/deuda-tecnica.md` — `MODIFICAR` (DT-14 cerrada, DT-20 nueva).
+- **Tests**: unitarias (conflicto crítico → 409 con el ID y sin `createAssignmentsForActiveVersion`; dos en conflicto → 409 que nombra a los dos; investigador principal sin fila → 409; conflicto institucional → la asignación sigue; un 400 de composición o elegibilidad sale antes que el conflicto; `checkConflict` se llama con `(protocolId, evaluatorId)` por cada evaluador). E2E: DT-14 de `ciclo-v1-completo` pasa a `it` (409 y 0 asignaciones) y la misma prueba por `assign-peer-evaluators`. Mutaciones: quitar la guarda (código anterior), bloquear también el institucional, quitar la revisión del investigador principal.
+- **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`), `presidente-assignment` sigue con los mismos 13 fallos de DT-19, ESLint no empeora en ningún archivo tocado y DT-14 queda cerrada en `deuda-tecnica.md`.
+
 ### Task TSK-015-N30 - [x] COMPLETADO (solo pruebas; rama test/N30-ciclo-v1; sin cambios en `src/`)
 - **ID Único**: `TSK-015-N30`
 - **Descripción**: E2E del ciclo completo de la v1 con el método de N28-8. Parte A: todo por HTTP desde el registro real. Parte B: `N30 adversarial`. No se corrige código: los bugs quedan como `it.failing` y los casos sin regla como `it.todo`, todos registrados en [`deuda-tecnica.md`](deuda-tecnica.md).
