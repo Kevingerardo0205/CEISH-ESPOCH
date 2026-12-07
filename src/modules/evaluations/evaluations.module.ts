@@ -163,16 +163,19 @@ import {
         repo: IEvaluationRepository,
         mailer: MailerNotificationAdapter,
         systemParams: SystemParamsService,
+        conflicts: ConflictOfInterestService,
       ): AssignEvaluatorsUseCase =>
         new AssignEvaluatorsUseCase(
           repo,
           buildEvaluatorAssignedBridge(mailer, 'PR-G'),
           systemParams,
+          conflicts,
         ),
       inject: [
         IEvaluationRepository,
         MailerNotificationAdapter,
         SystemParamsService,
+        ConflictOfInterestService,
       ],
     },
     {

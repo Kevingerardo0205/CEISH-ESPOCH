@@ -1320,23 +1320,41 @@ describe('TSK-015-N30 — ciclo completo de la v1 (ceish_test_db)', () => {
 
   describe('N30 adversarial', () => {
     describe('conflicto de interés', () => {
-      it.failing(
-        'DT-14: asignar como evaluador al co-investigador del mismo protocolo responde 409 sin crear asignaciones',
-        async () => {
-          const c = await cicloV1Hasta('coi', 'aceptado', {
-            coInvestigador: evaluadores.COI,
-          });
-          const res = await asignar(
-            c.protocoloId,
-            evaluadoresDe(['COI', 'EVS']),
-          );
-          expect({
-            estado: res.status,
-            asignaciones: (await asignaciones(c.v1Id)).length,
-          }).toEqual({ estado: 409, asignaciones: 0 });
-        },
-        120_000,
-      );
+      // TSK-015-DT14 (RF-14.16): antes `it.failing` (201 y 2 asignaciones).
+      it('DT-14: asignar como evaluador al co-investigador del mismo protocolo responde 409 sin crear asignaciones', async () => {
+        const c = await cicloV1Hasta('coi', 'aceptado', {
+          coInvestigador: evaluadores.COI,
+        });
+        const res = await asignar(c.protocoloId, evaluadoresDe(['COI', 'EVS']));
+        expect({
+          estado: res.status,
+          mensaje: mensaje(res),
+          asignaciones: (await asignaciones(c.v1Id)).length,
+        }).toEqual({
+          estado: 409,
+          mensaje: `El evaluador con ID ${evaluadores.COI.id} forma parte del equipo investigador del protocolo.`,
+          asignaciones: 0,
+        });
+      }, 120_000);
+
+      it('DT-14: la vía vieja assign-peer-evaluators también responde 409 sin crear asignaciones', async () => {
+        const c = await cicloV1Hasta('coi-legacy', 'aceptado', {
+          coInvestigador: evaluadores.COI,
+        });
+        const res = await asignarLegacy(
+          c.protocoloId,
+          evaluadoresDe(['COI', 'EVS']),
+        );
+        expect({
+          estado: res.status,
+          mensaje: mensaje(res),
+          asignaciones: (await asignaciones(c.v1Id)).length,
+        }).toEqual({
+          estado: 409,
+          mensaje: `El evaluador con ID ${evaluadores.COI.id} forma parte del equipo investigador del protocolo.`,
+          asignaciones: 0,
+        });
+      }, 120_000);
     });
 
     describe('composición', () => {
