@@ -1414,6 +1414,28 @@
   - **Notas**: `checkConflict` se llama para todos los evaluadores, también para el investigador principal; el id del principal se lee una vez con `findReplenishmentContext` sin transacción. Sin archivos nuevos ni símbolos exportados nuevos; el método `rejectResearchTeamMembers` es privado. El `import type` de `ConflictOfInterestService` desaparece al compilar, así que no hay ciclo de archivos.
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
 
+### Task TSK-015-DT15 - [ ] PENDIENTE (DT-15, gravedad alta, riesgo designado antes de EVALUADO y de la carta; rama fix/DT-15-riesgo-antes-de-evaluado)
+- **ID Único**: `TSK-015-DT15`
+- **Requisito Relacionado**: `RF-14.17` (spec-003 v1.7.23), que aplica `RF-12.4` de `specs/002-flujo-mvp/spec.md` (línea 107; criterio EARS 4, línea 190). Origen: `deuda-tecnica.md`, DT-15 (dos pruebas `it.failing` de TSK-015-N30).
+- **Descripción**: sin riesgo designado (`nivel_riesgo_confirmado = false`), el último `POST /evaluations/submit` pasa el protocolo a EVALUADO (14) (`evaluations.service.ts:805`, solo con `calcularResultadoPleno`) y la carta firmada lo aprueba (`cartas-firmadas.service.ts`, `assertCartaAplicable` y `resultadoParaCarta` no miran el riesgo). La regla ya existe en `SubmitEvaluationUseCase.isCompletion100PercentByProtocolId` (`submit-evaluation.use-case.ts:24-58`), pero solo la usan `completion-status` y `recalculate-status`.
+- **Decisiones de la usuaria (07/12/2026)**:
+  1. Dictamen: el protocolo pasa a EVALUADO solo si `calculo.estado === 'CALCULADO' && protocol.isRiskLevelDesignated`. Sin riesgo, el dictamen se guarda y responde 201 como hoy, pero el protocolo no avanza. `protocol` ya está cargado; sin consultas nuevas.
+  2. Carta: `p.nivel_riesgo_confirmado` en el `SELECT` de `cargarContexto` (que ya une `public.protocolos`), el campo en `ContextoCarta` y la comprobación en `assertCartaAplicable`. Sin riesgo → `409` «No se puede registrar la carta: el nivel de riesgo aún no ha sido designado.». Cubre `solicitarSubida` y `registrar`.
+  3. Retroceso 14 → 13: una prueba confirma que, tras la corrección, no se llega a EVALUADO sin riesgo y que una propuesta de riesgo posterior no devuelve el protocolo a 13; si el escenario es inalcanzable, la prueba documenta por qué.
+  4. v2 (N28-6h): el riesgo vive en el protocolo y la v2 lo hereda; se confirma con `ciclo-v2-completo`.
+  5. Fuera de alcance: `POST /resolutions` legacy (`resolutions.service.ts:98`) tampoco exige el riesgo; se registra como DT-21 (media), ligado a su retiro en TSK-015-N18, sin tocarlo.
+  6. Datos de `ceish_db` medidos por la usuaria (07/12/2026, solo lectura): 0 protocolos en estado 14 o superior (sin contar el 16) con `nivel_riesgo_confirmado = false`. No hace falta reparar datos.
+- **Archivos afectados** (ninguno nuevo):
+  - `src/modules/evaluations/application/services/evaluations.service.ts` — `MODIFICAR` (condición del paso a 14 en `submitEvaluation`).
+  - `src/modules/resolutions/application/services/cartas-firmadas.service.ts` — `MODIFICAR` (`ContextoCarta`, `cargarContexto`, `assertCartaAplicable`).
+  - `src/modules/evaluations/application/services/evaluations-urgency.service.spec.ts` — `MODIFICAR` (pruebas del paso a 14).
+  - `src/modules/resolutions/application/services/cartas-firmadas.service.spec.ts` — `MODIFICAR` (fixture con el riesgo y pruebas de la guarda).
+  - `test/ciclo-v1-completo.e2e-spec.ts` — `MODIFICAR` (los dos `it.failing` DT-15 → `it`; prueba del retroceso 14 → 13).
+  - Fixtures de `test/ciclo-v2-completo.e2e-spec.ts`, `test/cartas-firmadas.e2e-spec.ts` y `test/cartas-firmadas-solicitudes.e2e-spec.ts` — `MODIFICAR` solo si llegan a la carta sin riesgo designado (se designa, sin cambiar lo que prueban).
+  - `specs/003-flujo-mvp/deuda-tecnica.md` — `MODIFICAR` (DT-15 cerrada, DT-21 nueva).
+- **Tests**: unitarias (último dictamen con el pleno calculado y sin riesgo → no pasa a 14 y el dictamen se guarda; con riesgo → pasa a 14; carta sin riesgo → 409 con el mensaje en `solicitarSubida` y en `registrar`; carta con riesgo → sigue funcionando). E2E: los dos DT-15 de `ciclo-v1-completo` pasan a `it`; prueba del retroceso 14 → 13. Mutaciones: quitar la guarda del dictamen (código anterior), quitar la guarda de la carta, comparar contra el campo equivocado.
+- **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`), `ciclo-v1-completo`, `ciclo-v2-completo`, `cartas-firmadas` y `cartas-firmadas-solicitudes` pasan, ESLint no empeora en ningún archivo tocado y DT-15 queda cerrada en `deuda-tecnica.md`.
+
 ### Task TSK-015-N30 - [x] COMPLETADO (solo pruebas; rama test/N30-ciclo-v1; sin cambios en `src/`)
 - **ID Único**: `TSK-015-N30`
 - **Descripción**: E2E del ciclo completo de la v1 con el método de N28-8. Parte A: todo por HTTP desde el registro real. Parte B: `N30 adversarial`. No se corrige código: los bugs quedan como `it.failing` y los casos sin regla como `it.todo`, todos registrados en [`deuda-tecnica.md`](deuda-tecnica.md).
