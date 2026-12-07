@@ -247,7 +247,8 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
     const res = await service.submitPeerRiskLevel(1, 10, {
       riskLevelId: 2,
       observations: 'Observaciones técnicas preliminares',
-      reportPath: 'path/to/report.pdf',
+      // TSK-015-DT09: clave docEvaluacion del protocolo de la asignación (50).
+      reportPath: 'protocols/50/docEvaluacion/report.pdf',
     });
 
     expect(res).toEqual({
@@ -1031,6 +1032,97 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
         ),
       );
       expect(mockFilterProtocolIds).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('TSK-015-DT09: reportPath del camino canónico (RF-17.6 v1.7.21)', () => {
+    const INFORME_AJENO =
+      'La clave del informe no corresponde a este protocolo.';
+    const asignacion = (): Partial<EvaluationAssignmentOrmEntity> => ({
+      id: 601,
+      evaluatorId: 61,
+      versionId: 100,
+      isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
+      version: {
+        id: 100,
+        protocolId: 50,
+        protocol: { id: 50, isRiskLevelDesignated: false },
+      } as unknown as ProtocolVersionOrmEntity,
+    });
+
+    beforeEach(() => {
+      mockEvalAssignmentRepo.findOne.mockResolvedValue(asignacion());
+      mockRiskProposalRepo.findOne.mockResolvedValue(null);
+      mockRiskLevelRepo.findOne.mockResolvedValue({ id: 2, isActive: true });
+      mockEvalAssignmentRepo.find.mockResolvedValue([]);
+    });
+
+    it.each([
+      ['docEvaluacion de otro protocolo', 'protocols/51/docEvaluacion/x.pdf'],
+      ['requisito del mismo protocolo', 'protocols/50/requirements/7/x.pdf'],
+      ['resolución del mismo protocolo', 'protocols/50/resolutions/x.pdf'],
+      ['prefijo desconocido', 'zz/x.pdf'],
+      ['clave mal formada', '/uploads/protocols/50/docEvaluacion/x.pdf'],
+    ])(
+      'clave de %s → 400 sin registrar la propuesta',
+      async (_caso, reportPath) => {
+        await expect(
+          service.submitPeerRiskLevel(601, 61, { riskLevelId: 2, reportPath }),
+        ).rejects.toThrow(new BadRequestException(INFORME_AJENO));
+        expect(mockRiskProposalRepo.create).not.toHaveBeenCalled();
+        expect(mockRiskProposalRepo.save).not.toHaveBeenCalled();
+        expect(mockAuditLogRepo.save).not.toHaveBeenCalled();
+        expect(mockProtocolOrmRepo.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('su propia clave docEvaluacion → registra la propuesta con esa clave', async () => {
+      const reportPath = 'protocols/50/docEvaluacion/informe.pdf';
+
+      await expect(
+        service.submitPeerRiskLevel(601, 61, { riskLevelId: 2, reportPath }),
+      ).resolves.toEqual({
+        message: 'Propuesta de nivel de riesgo enviada exitosamente.',
+      });
+      expect(mockRiskProposalRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ assignmentId: 601, reportPath }),
+      );
+      expect(mockRiskProposalRepo.save).toHaveBeenCalled();
+    });
+
+    it('sin reportPath → registra la propuesta como antes', async () => {
+      await expect(
+        service.submitPeerRiskLevel(601, 61, { riskLevelId: 2 }),
+      ).resolves.toEqual({
+        message: 'Propuesta de nivel de riesgo enviada exitosamente.',
+      });
+      expect(mockRiskProposalRepo.save).toHaveBeenCalled();
+    });
+
+    it('el camino legacy (asignaciones_pares_riesgo) no recibe la guarda (DT-13)', async () => {
+      mockEvalAssignmentRepo.findOne.mockResolvedValue(null);
+      mockPeerRiskRepo.findOne.mockResolvedValue({
+        id: 99,
+        evaluatorId: 10,
+        protocolId: 50,
+        submittedAt: null,
+        protocol: { id: 50 },
+      });
+      mockPeerRiskRepo.find.mockResolvedValue([
+        { id: 99, submittedAt: new Date() },
+        { id: 100, submittedAt: null },
+      ]);
+
+      await expect(
+        service.submitPeerRiskLevel(99, 10, {
+          riskLevelId: 2,
+          reportPath: 'protocols/51/docEvaluacion/x.pdf',
+        }),
+      ).resolves.toEqual({
+        message: 'Propuesta de nivel de riesgo enviada exitosamente.',
+      });
+      expect(mockPeerRiskRepo.save).toHaveBeenCalled();
     });
   });
 

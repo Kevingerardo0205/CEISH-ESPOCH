@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { NotFoundException, BadRequestException } from '@nestjs/common';
+import { NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { ResolutionsService, canReadResolution } from './resolutions.service';
 
 /**
@@ -225,5 +225,159 @@ describe('TSK-015-N28-6a — createResolution tipo 2: aviso de evaluadores omiti
 
       expect(versionSubsanacion.notifyFloor).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('TSK-015-DT09 — createResolution: informe del evaluador de otro protocolo (RF-17.6 v1.7.21)', () => {
+  const PDF_RESOLUCION = Buffer.from('%PDF-resolucion');
+  const fetchOriginal = global.fetch;
+  let fetchMock: jest.Mock;
+
+  beforeEach(() => {
+    fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Promise.resolve(new TextEncoder().encode('informe')),
+    });
+    global.fetch = fetchMock;
+  });
+
+  afterEach(() => {
+    global.fetch = fetchOriginal;
+    jest.restoreAllMocks();
+  });
+
+  /** Protocolo 7 con una asignación completada por evaluación (dictamen 1, informe en cada una). */
+  function montar(evaluaciones: Array<Record<string, unknown>>) {
+    const queryRunner = {
+      connect: jest.fn(),
+      startTransaction: jest.fn(),
+      commitTransaction: jest.fn().mockResolvedValue(undefined),
+      rollbackTransaction: jest.fn(),
+      release: jest.fn(),
+      manager: {
+        findOne: jest.fn().mockResolvedValue({ id: 7 }),
+        create: jest.fn((_entity: unknown, data: object) => data),
+        save: jest.fn((_entity: unknown, data: object) =>
+          Promise.resolve(data),
+        ),
+      },
+    };
+    const emailService = {
+      sendResolutionEmail: jest.fn().mockResolvedValue(undefined),
+    };
+    const storageService = {
+      getDownloadUrl: jest.fn((clave: string) =>
+        Promise.resolve(`https://storage.test/${clave}`),
+      ),
+    };
+    const findEvaluationByAssignmentId = jest.fn((id: number) =>
+      Promise.resolve(evaluaciones[id - 1]),
+    );
+    const service = new ResolutionsService(
+      {} as never,
+      {
+        findById: jest.fn().mockResolvedValue({
+          id: 7,
+          ceishCode: 'CEISH-ZZ-001',
+          title: 'ZZ_TEST_protocolo',
+          principalInvestigator: {
+            institutionalEmail: 'inv@zz-test.local',
+            fullName: 'ZZ_TEST_investigador',
+          },
+        }),
+      } as never,
+      {
+        findVersionByProtocolId: jest
+          .fn()
+          .mockResolvedValue({ id: 11, versionNumber: 1 }),
+        findAssignmentsByVersionId: jest
+          .fn()
+          .mockResolvedValue(
+            evaluaciones.map((_e, i) => ({ id: i + 1, statusId: 7 })),
+          ),
+        findEvaluationByAssignmentId,
+      } as never,
+      emailService as never,
+      storageService as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { createQueryRunner: () => queryRunner } as never,
+      {
+        crearSiguiente: jest.fn(),
+        notifyOmitted: jest.fn().mockResolvedValue(undefined),
+        notifyFloor: jest.fn().mockResolvedValue(undefined),
+      } as never,
+      { aplicar: jest.fn() },
+    );
+    return { service, emailService, storageService };
+  }
+
+  const adjuntos = (emailService: {
+    sendResolutionEmail: jest.Mock;
+  }): unknown[] =>
+    (emailService.sendResolutionEmail.mock.calls[0] as unknown[])[6] as [];
+
+  it('ruta que nombra otro protocolo → no se descarga ni se adjunta, se avisa en el log y el correo sale igual', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const { service, emailService, storageService } = montar([
+      { id: 31, result: 1, reportPath: 'protocols/8/docEvaluacion/x.pdf' },
+      { id: 32, result: 1, reportPath: '/uploads/protocols/9/informe.pdf' },
+    ]);
+
+    await service.createResolution({ protocolId: 7 }, 3, PDF_RESOLUCION);
+
+    expect(storageService.getDownloadUrl).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(emailService.sendResolutionEmail).toHaveBeenCalledTimes(1);
+    expect(adjuntos(emailService)).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[0][0]).toContain('protocolo 8');
+  });
+
+  it('solo se omite el informe ajeno; el del mismo protocolo se adjunta', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service, emailService, storageService } = montar([
+      { id: 31, result: 1, reportPath: 'protocols/8/docEvaluacion/x.pdf' },
+      { id: 32, result: 1, reportPath: 'protocols/7/docEvaluacion/y.pdf' },
+    ]);
+
+    await service.createResolution({ protocolId: 7 }, 3, PDF_RESOLUCION);
+
+    expect(storageService.getDownloadUrl).toHaveBeenCalledTimes(1);
+    expect(storageService.getDownloadUrl).toHaveBeenCalledWith(
+      'protocols/7/docEvaluacion/y.pdf',
+    );
+    expect(adjuntos(emailService)).toHaveLength(1);
+  });
+
+  it.each([
+    ['legacy sin /', 'informe-legacy.pdf'],
+    ['http', 'https://otro.servidor/protocols/8/x.pdf'],
+    ['/uploads del mismo protocolo', '/uploads/protocols/7/informe.pdf'],
+  ])('ruta %s → se procesa como antes y se adjunta', async (_caso, ruta) => {
+    const { service, emailService, storageService } = montar([
+      { id: 31, result: 1, reportPath: ruta },
+    ]);
+
+    await service.createResolution({ protocolId: 7 }, 3, PDF_RESOLUCION);
+
+    expect(storageService.getDownloadUrl).toHaveBeenCalledWith(ruta);
+    expect(adjuntos(emailService)).toHaveLength(1);
+  });
+
+  it('sin reportPath usa el Anexo 9 generado (rutaPdf) como antes', async () => {
+    const { service, emailService, storageService } = montar([
+      { id: 31, result: 1, rutaPdf: 'evaluations/anexo9/31-1.pdf' },
+    ]);
+
+    await service.createResolution({ protocolId: 7 }, 3, PDF_RESOLUCION);
+
+    expect(storageService.getDownloadUrl).toHaveBeenCalledWith(
+      'evaluations/anexo9/31-1.pdf',
+    );
+    expect(adjuntos(emailService)).toHaveLength(1);
   });
 });

@@ -32,8 +32,10 @@ export interface StorageReader {
 
 // TSK-015-DT03: parseStorageKey y sus tipos viven en shared (rompe el ciclo reception ↔
 // storage-access); se reexportan para no cambiar a quienes los importan desde aquí.
+// TSK-015-DT09: protocoloDeRuta (DT-03) también vive en shared, para createResolution.
 import {
   parseStorageKey,
+  protocoloDeRuta,
   StorageKeyRule,
 } from '../../../shared/storage/domain/storage-key';
 export { parseStorageKey };
@@ -44,18 +46,6 @@ export type {
 
 const ARCHIVO_NO_ENCONTRADO = 'Archivo no encontrado.';
 const DOCUMENTO_NO_ENCONTRADO = 'Documento no encontrado.';
-
-/**
- * TSK-015-DT03 (RF-17.6 v1.7.19): id del protocolo que nombra la ruta guardada de un documento
- * (`protocols/N/…` o `/uploads/protocols/N/…`). null si la ruta no tiene ese formato (legacy sin
- * `/`, `http…`). No usa parseStorageKey: rechazaría las rutas `/uploads/…` y `vN.N` históricas.
- */
-const RUTA_PROTOCOLO_RE = /^(?:\/uploads\/)?protocols\/(\d+)\//;
-
-function protocoloDeRuta(ruta: string | null | undefined): number | null {
-  const coincidencia = ruta ? RUTA_PROTOCOLO_RE.exec(ruta) : null;
-  return coincidencia ? Number(coincidencia[1]) : null;
-}
 
 /** TSK-015-N22b: tipos MIME que se firman para escritura, por origen de la clave. */
 export const CONTENT_TYPE_PDF = 'application/pdf';

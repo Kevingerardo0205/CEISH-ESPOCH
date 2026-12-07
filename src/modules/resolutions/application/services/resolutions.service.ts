@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
   Inject,
+  Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -13,6 +14,7 @@ import { IProtocolRepository } from '../../../protocols/domain/ports/protocol.re
 import { IEvaluationRepository } from '../../../evaluations/domain/ports/evaluation.repository.port';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import { IStorageService } from '../../../../shared/storage/domain/ports/storage.service.port';
+import { protocoloDeRuta } from '../../../../shared/storage/domain/storage-key';
 import { AssignmentStatus } from '../../../evaluations/domain/enums/assignment-status.enum';
 import { ReceptionOrmEntity } from '../../../reception/infrastructure/database/reception.entity.orm';
 import { ProtocolRequirementOrmEntity } from '../../../protocols/infrastructure/database/protocol-requirement.entity.orm';
@@ -55,6 +57,8 @@ export function canReadResolution(
 
 @Injectable()
 export class ResolutionsService {
+  private readonly logger = new Logger(ResolutionsService.name);
+
   constructor(
     @InjectRepository(ResolutionOrmEntity)
     private readonly resolutionRepo: Repository<ResolutionOrmEntity>,
@@ -133,7 +137,17 @@ export class ResolutionsService {
         evaluations.push(evaluation);
 
         const fileKey = evaluation.reportPath || evaluation.rutaPdf;
-        if (fileKey) {
+        // TSK-015-DT09 (RF-17.6 v1.7.21): un informe cuya ruta nombra otro protocolo no se
+        // adjunta. Las rutas legacy sin `/` y las `http…` dan null y siguen como antes.
+        const protocoloDelInforme = protocoloDeRuta(fileKey);
+        if (
+          protocoloDelInforme !== null &&
+          protocoloDelInforme !== protocol.id
+        ) {
+          this.logger.warn(
+            `Informe de la evaluación ${evaluation.id} no adjuntado: su ruta nombra el protocolo ${protocoloDelInforme} y la resolución es del protocolo ${protocol.id}.`,
+          );
+        } else if (fileKey) {
           try {
             const url = await this.storageService.getDownloadUrl(fileKey);
             const response = await fetch(url);
