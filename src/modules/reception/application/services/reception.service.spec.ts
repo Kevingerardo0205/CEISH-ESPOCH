@@ -739,9 +739,79 @@ describe('ReceptionService — filas espejo de la v2.0 (TSK-015-N28-5)', () => {
       );
 
       await expect(service.validateDocument(50, 3, 1)).rejects.toThrow(
-        ConflictException,
+        new ConflictException(
+          'El requisito se conserva de la versión anterior y no admite subida ni cambios en esta versión del protocolo.',
+        ),
       );
       expect(receptionRepository.saveValidation).not.toHaveBeenCalled();
+    });
+
+    // TSK-015-DT02 (RF-14.7 v1.7.20): la versión anterior no se modifica al validar.
+    it('validar con la v2 vigente un documento de la v1 en RECHAZADO responde 409 y no toca nada', async () => {
+      const { service, receptionRepository, requirementRepository } =
+        crearServicio(protocoloV2([filaV2(2, RequirementStatus.RECHAZADO)]));
+      receptionRepository.findDocumentById.mockResolvedValue({
+        ...documentoEnlazado(51, 1),
+        versionId: VERSION_V1,
+      });
+      requirementRepository.findOne.mockResolvedValue(
+        fila(1, VERSION_V1, RequirementStatus.RECHAZADO),
+      );
+
+      await expect(service.validateDocument(51, 3, 1)).rejects.toThrow(
+        new ConflictException(
+          'El requisito no pertenece a la versión vigente del protocolo.',
+        ),
+      );
+      expect(receptionRepository.saveValidation).not.toHaveBeenCalled();
+      expect(receptionRepository.saveDocument).not.toHaveBeenCalled();
+      expect(requirementRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('en un protocolo que solo tiene la v1, validar un documento de la v1 actualiza el requisito', async () => {
+      const { service, receptionRepository, requirementRepository } =
+        crearServicio(
+          crearProtocolo(
+            [fila(1, VERSION_V1, RequirementStatus.RECHAZADO)],
+            VERSION_V1,
+          ),
+        );
+      receptionRepository.findDocumentById.mockResolvedValue({
+        ...documentoEnlazado(52, 1),
+        versionId: VERSION_V1,
+      });
+      requirementRepository.findOne.mockResolvedValue(
+        fila(1, VERSION_V1, RequirementStatus.RECHAZADO),
+      );
+
+      await service.validateDocument(52, 3, 1);
+
+      expect(receptionRepository.saveValidation).toHaveBeenCalledTimes(1);
+      expect(requirementRepository.update).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ status: RequirementStatus.APROBADO }),
+      );
+    });
+
+    it('validar un documento de la versión vigente (v2, solicitado) actualiza el requisito', async () => {
+      const { service, receptionRepository, requirementRepository } =
+        crearServicio(
+          protocoloV2([filaV2(2, RequirementStatus.PRESENTADO, 'CORREGIR')]),
+        );
+      receptionRepository.findDocumentById.mockResolvedValue(
+        documentoEnlazado(53, 2),
+      );
+      requirementRepository.findOne.mockResolvedValue(
+        filaV2(2, RequirementStatus.PRESENTADO, 'CORREGIR'),
+      );
+
+      await service.validateDocument(53, 3, 2);
+
+      expect(receptionRepository.saveValidation).toHaveBeenCalledTimes(1);
+      expect(requirementRepository.update).toHaveBeenCalledWith(
+        2,
+        expect.objectContaining({ status: RequirementStatus.RECHAZADO }),
+      );
     });
   });
 });
