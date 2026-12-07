@@ -1372,6 +1372,35 @@
   - **Notas**: `protocoloDeRuta` se movió sin cambios a `src/shared/storage/domain/storage-key.ts` (exportada); la política la importa desde allí. Por lectura del código (sin prueba): un `reportPath` solo con espacios en un borrador se rechaza ahora con el 400 nuevo (`parseStorageKey` da `rule: null`); antes se guardaba.
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
 
+### Task TSK-015-N30 - [x] COMPLETADO (solo pruebas; rama test/N30-ciclo-v1; sin cambios en `src/`)
+- **ID Único**: `TSK-015-N30`
+- **Descripción**: E2E del ciclo completo de la v1 con el método de N28-8. Parte A: todo por HTTP desde el registro real. Parte B: `N30 adversarial`. No se corrige código: los bugs quedan como `it.failing` y los casos sin regla como `it.todo`, todos registrados en [`deuda-tecnica.md`](deuda-tecnica.md).
+- **Decisiones de la usuaria (07/12/2026)**:
+  - Prefijo `ZZ_TEST_N30_`, dominio `@e2e-n30.test`, convocatoria `ZZN30`. Solo `ceish_test_db`.
+  - Mismas simulaciones que `ciclo-v2-completo`. Helpers copiados, no compartidos. Tiempo simulado por SQL, sin `jest.useFakeTimers`.
+  - El conflicto con el co-investigador se registra como DT-14, de gravedad alta, enlazado a H5.
+- **Archivos afectados**: `test/ciclo-v1-completo.e2e-spec.ts` — CREAR (autorizado). Estos dos documentos — MODIFICAR.
+- **Notas del método**:
+  - `AuditService.createLog` está simulado como en N28-8, aunque el prompt decía «AuditService real». Las filas que `evaluations.service.ts` escribe directamente en `sistema.audit_log` sí se leen y se borran en la limpieza.
+  - Se simula además `PdfGeneratorService.generateReceptionCertificate`. Con pdfmake real la suite tardaba 837 s; simulado, unos 60 s.
+  - El co-investigador no sube documentos (RF-02.10 de spec-001). La Parte A sube los documentos solo con el investigador principal. El co-investigador queda registrado en `protocolo_investigadores` para DT-14.
+- **Resultados (07/12/2026, medidos)**:
+  - **E2E** `ciclo-v1-completo`, `--runInBand`, dos corridas seguidas sobre el código final: `Tests: 1 todo, 53 passed, 54 total` las dos veces (62,6 s y 60,2 s).
+    - Las 53 incluyen 5 `it.failing`: DT-14, DT-15 (dos) y DT-17, más la deuda registrada de `createCall`.
+    - Se comprobó que las 5 fallan por la causa esperada, corriéndolas como `it` en una copia temporal ya borrada: `Tests: 5 failed, 49 skipped, 54 total`.
+    - Parte A: 14 pruebas (camino feliz 10, discrepancia 3, condición 1). Parte B: 39 pruebas y 1 `it.todo` (DT-16).
+  - **Residuos** en `ceish_test_db` tras las corridas:
+    - protocolos `ZZ_%` = 0, usuarios `@e2e-n30.test` = 0, niveles `ZZN30%` = 0;
+    - convocatorias huérfanas = 57, igual que antes (la suite no deja ninguna).
+  - **Unitarias** (`npm test`, dos veces): `Test Suites: 88 passed, 88 total`, `Tests: 1368 passed, 1368 total` (igual que la línea base).
+  - **tsc** (dos veces): solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048).
+  - **E2E vecinos**:
+    - `ciclo-v2-completo`: `2 todo, 52 passed, 54 total`, igual que la línea base.
+    - `presidente-assignment`: `13 failed, 17 passed, 30 total`. Es deuda de pruebas (DT-19): la suite siembra una v2 y la asignación inicial responde `REPLENISHMENT_REQUIRED`. `src/` es idéntico a `dev`.
+    - `protocol-thesis`: `1 failed, 14 passed, 15 total`. El fallo es el ABORT por falta de `E2E_TEST_ACCOUNTS_PASSWORD`; la corre la usuaria.
+  - **ESLint** sobre el archivo nuevo: sin errores.
+- **Hallazgos**: DT-14 (alta), DT-15 (alta), DT-16 (baja, a decidir), DT-17 (media), DT-18 (baja, a decidir) y DT-19 (baja, pruebas). Enlaces nuevos a la deuda existente: `createCall` y N28-6g.
+
 ### Task TSK-015-N21 - [ ] PENDIENTE (frontend, repo aparte)
 - **ID Único**: `TSK-015-N21`
 - **Requisito Relacionado**: `RF-17.7` (spec-003 v1.6.4), tras TSK-015-N11.
