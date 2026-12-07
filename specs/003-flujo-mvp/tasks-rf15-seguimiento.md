@@ -1331,7 +1331,7 @@
   - **ESLint** (los tres archivos de código y pruebas, sin `--fix`): 0 problemas.
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`). Es relevante por la corrida 2 en `dev`, que se detuvo con fallos a mitad de camino. Tampoco se ejecutaron la segunda corrida válida de `ciclo-v2-completo` en `dev` ni la suite E2E completa (la corre la usuaria).
 
-### Task TSK-015-DT09 - [ ] PENDIENTE (DT-09, gravedad alta, seguridad; rama fix/DT-09-report-path)
+### Task TSK-015-DT09 - [x] COMPLETADO (DT-09, gravedad alta, seguridad; rama fix/DT-09-report-path; commit de código 3947932)
 - **ID Único**: `TSK-015-DT09`
 - **Requisito Relacionado**: `RF-17.6`, subsección «Acceso a archivos por clave», regla del informe del evaluador (spec-003 v1.7.21). Origen: `deuda-tecnica.md`, DT-09.
 - **Descripción**: `reportPath` de `SubmitEvaluationDto` y de `SubmitPeerRiskDto` se guarda sin comprobar a qué protocolo pertenece (`evaluations.service.ts:496`, `:517`, `:723`, `:755`, `:1290`), y `createResolution` (`resolutions.service.ts:135-152`) lo descarga y lo adjunta al correo de la resolución. Un evaluador asignado a dos protocolos podría hacer que el informe de uno llegue al investigador del otro.
@@ -1353,6 +1353,24 @@
   - `specs/003-flujo-mvp/deuda-tecnica.md` — `MODIFICAR` (DT-09 cerrada, DT-12 y DT-13 nuevas).
 - **Tests**: unitarias (`submitEvaluation` y `submitPeerRiskLevel` canónico con clave de otro protocolo → 400 sin guardar; clave de requisito del mismo protocolo → 400; clave `docEvaluacion` propia → se acepta; borrador sin `reportPath` → sigue funcionando; `createResolution` con ruta de otro protocolo → no se adjunta y el correo sale igual; ruta legacy sin `/` → como hoy). E2E: en `ciclo-v2-completo`, «datos límite», un evaluador asignado a dos protocolos envía el dictamen de uno con la clave del otro → 400 y sin evaluación. Mutaciones: quitar la comparación de `protocolId`, aceptar cualquier regla, quitar la guarda de lectura.
 - **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`), ESLint no empeora en ningún archivo tocado y DT-09 queda cerrada en `deuda-tecnica.md`.
+- **Resultados (07/12/2026, medidos)**:
+  - **tsc** (dos veces): los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048), sin errores nuevos.
+  - **Unitarias** (`npx jest`, dos veces): `Test Suites: 88 passed, 88 total`, `Tests: 1368 passed, 1368 total` (línea base: 1345; +23 de esta tarea: 9 en `evaluations-urgency.service.spec.ts`, 8 en `submit-peer-risk.spec.ts`, 6 en `resolutions.service.spec.ts`). La fixture `path/to/report.pdf` de `submit-peer-risk.spec.ts` pasa a `protocols/50/docEvaluacion/report.pdf` (lo que verifica no cambia).
+  - **E2E** (`--runInBand`, dos corridas, un proceso a la vez):
+    - `ciclo-v2-completo`: `52 passed, 2 todo` las dos veces (línea base 51; +1, el caso DT-09). La fixture `dictaminar` pasa de `zz/<uuid>.pdf` a `protocols/<protocolo de la asignación>/docEvaluacion/<uuid>.pdf`.
+    - `real-db-evaluations`: `61 passed` las dos veces. Fixtures `/storage/evaluaciones/informe.pdf` y `/storage/evaluaciones/informe-980.pdf` → `protocols/991/docEvaluacion/informe.pdf` y `protocols/980/docEvaluacion/informe-980.pdf` (la barra inicial la rechaza `parseStorageKey`).
+    - Ninguno de los dos specs usa `E2E_TEST_ACCOUNTS_PASSWORD`.
+  - **Mutaciones** (revertidas editando; `git diff --stat` comprobado después de cada una):
+
+    | Mutación | Qué se rompió | Prueba que falla | Resultado |
+    |---|---|---|---|
+    | M1: quitar `protocolId === undefined \|\| clave.protocolId !== protocolId` | clave `docEvaluacion` de otro protocolo aceptada | unitarias: `envío con clave de docEvaluacion de otro protocolo → 400 sin guardar nada`, `borrador con clave de otro protocolo → 400 sin guardar nada`, `clave de docEvaluacion de otro protocolo → 400 sin registrar la propuesta`; E2E: `DT-09: un evaluador asignado a dos protocolos no puede enviar el dictamen de uno con la clave del informe del otro` (`-t "DT-09"`) | unitarias `Tests: 3 failed, 65 passed, 68 total`; E2E `Tests: 1 failed, 53 skipped, 54 total` |
+    | M2: quitar `clave.rule !== 'PROTOCOLO_EVALUACION'` | cualquier regla aceptada | `envío con clave de requisito del mismo protocolo → 400 sin guardar nada`, `envío con clave de requisito versionado del mismo protocolo → 400 sin guardar nada`, `clave de requisito del mismo protocolo → 400 sin registrar la propuesta`, `clave de resolución del mismo protocolo → 400 sin registrar la propuesta` | `Tests: 4 failed, 64 passed, 68 total` |
+    | M3: anular la guarda de lectura de `createResolution` (`false && …`, equivale al código anterior) | informe de otro protocolo descargado y adjuntado | `ruta que nombra otro protocolo → no se descarga ni se adjunta, se avisa en el log y el correo sale igual`, `solo se omite el informe ajeno; el del mismo protocolo se adjunta` | `Tests: 2 failed, 18 passed, 20 total` |
+
+  - **ESLint** (archivos cambiados, sin `--fix`), comparado con `dev` por `--stdin`: `resolutions.service.ts` 26 errores en la rama y 26 en `dev`; `resolutions.service.spec.ts` 11 avisos en la rama y 11 en `dev`; los otros siete archivos, 0 en los dos. La guarda de lectura usa `protocol.id` (tipado) y no `dto.protocolId` (`any`) para no sumar errores.
+  - **Notas**: `protocoloDeRuta` se movió sin cambios a `src/shared/storage/domain/storage-key.ts` (exportada); la política la importa desde allí. Por lectura del código (sin prueba): un `reportPath` solo con espacios en un borrador se rechaza ahora con el 400 nuevo (`parseStorageKey` da `rule: null`); antes se guardaba.
+  - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
 
 ### Task TSK-015-N21 - [ ] PENDIENTE (frontend, repo aparte)
 - **ID Único**: `TSK-015-N21`
