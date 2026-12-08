@@ -127,7 +127,9 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
     await ds.query(
       `DELETE FROM public.versiones_protocolo WHERE protocolo_id IN (${protocolos})`,
     );
-    await ds.query(`DELETE FROM public.protocolos WHERE titulo LIKE '${PREFIX}%'`);
+    await ds.query(
+      `DELETE FROM public.protocolos WHERE titulo LIKE '${PREFIX}%'`,
+    );
     await ds.query(
       `DELETE FROM evaluacion.convocatorias WHERE numero_convocatoria LIKE $1`,
       ['ZZN4%'],
@@ -146,8 +148,9 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
   /** Protocolo con su versión 1 vigente y recepción de la versión 1 en INICIADO (9). */
   async function protocolo(nombre: string): Promise<number> {
     const [p] = await ds.query(
-      `INSERT INTO public.protocolos (titulo, investigador_principal_id, tipo_estudio_id, estado_id, version)
-       VALUES ($1, $2, $3, $4, 1) RETURNING id`,
+      `INSERT INTO public.protocolos (titulo, investigador_principal_id, tipo_estudio_id, estado_id, version,
+         nivel_riesgo_confirmado)
+       VALUES ($1, $2, $3, $4, 1, true) RETURNING id`,
       [`${PREFIX}${nombre}`, investigadorId, TIPO_IO, ESTADO_EN_CONTROL],
     );
     const [v] = await ds.query(
@@ -178,7 +181,15 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
         `INSERT INTO public.protocolo_requisitos
            (protocolo_id, version_id, codigo_requisito, nombre_requisito, estado, numero_paginas, observaciones)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [protocoloId, versionId, codigo, `${PREFIX}${nombre}`, estado, paginas, obs],
+        [
+          protocoloId,
+          versionId,
+          codigo,
+          `${PREFIX}${nombre}`,
+          estado,
+          paginas,
+          obs,
+        ],
       );
     }
   }
@@ -229,7 +240,10 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
     );
   }
 
-  async function versionNumero(protocoloId: number, numero: number): Promise<number | null> {
+  async function versionNumero(
+    protocoloId: number,
+    numero: number,
+  ): Promise<number | null> {
     const [v] = await ds.query(
       `SELECT id FROM public.versiones_protocolo WHERE protocolo_id = $1 AND numero_version = $2`,
       [protocoloId, numero],
@@ -336,7 +350,12 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
         `INSERT INTO catalogos.usuarios
            (cedula, nombres_completos, email_institucional, password_hash, activo, email_verificado)
          VALUES ($1, $2, $3, $4, true, true) RETURNING id`,
-        [cedula, `${PREFIX}${key}`, `${key.toLowerCase()}${EMAIL_DOMAIN}`, hash],
+        [
+          cedula,
+          `${PREFIX}${key}`,
+          `${key.toLowerCase()}${EMAIL_DOMAIN}`,
+          hash,
+        ],
       );
       await ds.query(
         `INSERT INTO catalogos.usuarios_roles (usuario_id, rol_id)
@@ -346,7 +365,11 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
       return row.id as number;
     };
     secretariaId = await crearUsuario('SECRETARIA', 'ZZN4SEC', 'SECRETARIA');
-    investigadorId = await crearUsuario('INVESTIGADOR', 'ZZN4INV', 'INVESTIGADOR');
+    investigadorId = await crearUsuario(
+      'INVESTIGADOR',
+      'ZZN4INV',
+      'INVESTIGADOR',
+    );
 
     const login = async (key: string) => {
       const res = await api()
@@ -380,7 +403,11 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
 
     protocoloCond = await protocolo('cond');
     await sembrarChecklistV1(protocoloCond);
-    cpCond = await convocatoriaProtocolo(protocoloCond, 'APROBADO_CON_CONDICION', 1);
+    cpCond = await convocatoriaProtocolo(
+      protocoloCond,
+      'APROBADO_CON_CONDICION',
+      1,
+    );
 
     protocoloDef = await protocolo('def');
     await sembrarChecklistV1(protocoloDef);
@@ -396,9 +423,18 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
       `INSERT INTO public.protocolo_requisitos
          (protocolo_id, version_id, codigo_requisito, nombre_requisito, estado, numero_paginas)
        VALUES ($1, $2, $3, $4, 'APROBADO', 1)`,
-      [protocoloDup, vDup.version_actual_id, codigoCatalogoAgregar, `${PREFIX}Duplicado`],
+      [
+        protocoloDup,
+        vDup.version_actual_id,
+        codigoCatalogoAgregar,
+        `${PREFIX}Duplicado`,
+      ],
     );
-    cpDup = await convocatoriaProtocolo(protocoloDup, 'APROBADO_CON_CONDICION', 3);
+    cpDup = await convocatoriaProtocolo(
+      protocoloDup,
+      'APROBADO_CON_CONDICION',
+      3,
+    );
   });
 
   afterAll(async () => {
@@ -431,14 +467,27 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
         .set(auth(secretariaToken));
       expect(res.status).toBe(200);
       const datos = res.body.data;
-      const codigosCorregir = (datos.corregir as Array<{ codigo: string }>).map((o) => o.codigo);
-      expect(codigosCorregir).toEqual(expect.arrayContaining(['ZZ_A', 'ZZ_B', 'ZZ_C']));
-      const codigosAgregar = (datos.agregar as Array<{ codigo: string }>).map((o) => o.codigo);
-      for (const anexo of ANEXOS_CARTA) expect(codigosAgregar).not.toContain(anexo);
+      const codigosCorregir = (datos.corregir as Array<{ codigo: string }>).map(
+        (o) => o.codigo,
+      );
+      expect(codigosCorregir).toEqual(
+        expect.arrayContaining(['ZZ_A', 'ZZ_B', 'ZZ_C']),
+      );
+      const codigosAgregar = (datos.agregar as Array<{ codigo: string }>).map(
+        (o) => o.codigo,
+      );
+      for (const anexo of ANEXOS_CARTA)
+        expect(codigosAgregar).not.toContain(anexo);
       expect(codigosAgregar).not.toContain('ZZ_A');
-      const excluidos = datos.excluidos as Array<{ codigo: string; motivo: string }>;
+      const excluidos = datos.excluidos as Array<{
+        codigo: string;
+        motivo: string;
+      }>;
       for (const anexo of ANEXOS_CARTA) {
-        expect(excluidos).toContainEqual({ codigo: anexo, motivo: 'ANEXO_CARTA' });
+        expect(excluidos).toContainEqual({
+          codigo: anexo,
+          motivo: 'ANEXO_CARTA',
+        });
       }
       // Cifras reales del catálogo, para el informe: anexos de carta excluidos y total activo.
       const [c] = await ds.query(
@@ -446,7 +495,9 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
                 count(*)::int AS activos
            FROM catalogos.tipos_documento WHERE eliminado_en IS NULL`,
       );
-      console.log(`listbox: catálogo activo ${c.activos}, anexos de carta excluidos ${excluidos.filter((e) => e.motivo === 'ANEXO_CARTA').length} (en BD ${c.anexos})`);
+      console.log(
+        `listbox: catálogo activo ${c.activos}, anexos de carta excluidos ${excluidos.filter((e) => e.motivo === 'ANEXO_CARTA').length} (en BD ${c.anexos})`,
+      );
     });
   });
 
@@ -506,7 +557,13 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
       const v1 = (await versionNumero(protocoloCond, 1)) as number;
       const despues = await filasDeVersion(v1);
       expect(despues).toEqual(
-        filasV1Antes.map((f) => ({ ...f, solicitud_tipo: null, solicitud_origen: null, solicitado_por: null, solicitado_en: null })),
+        filasV1Antes.map((f) => ({
+          ...f,
+          solicitud_tipo: null,
+          solicitud_origen: null,
+          solicitado_por: null,
+          solicitado_en: null,
+        })),
       );
     });
 
@@ -580,7 +637,13 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
           `INSERT INTO recepcion.documentos
              (protocolo_id, version_id, requisito_id, ruta, nombre_archivo, es_confidencial, validado_secretaria, creado_en)
            VALUES ($1, $2, $3, $4, $5, true, false, now())`,
-          [protocoloCond, v2, f.id, `zz/${PREFIX}${f.id}.pdf`, `${PREFIX}${f.id}.pdf`],
+          [
+            protocoloCond,
+            v2,
+            f.id,
+            `zz/${PREFIX}${f.id}.pdf`,
+            `${PREFIX}${f.id}.pdf`,
+          ],
         );
       }
       const res = await api()
@@ -595,7 +658,9 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
         .post(`/api/reception/protocol/${protocoloCond}/finalize`)
         .set(auth(secretariaToken))
         .send({});
-      expect(JSON.stringify(res.body)).not.toContain('solicitados por la Secretaría sin documento');
+      expect(JSON.stringify(res.body)).not.toContain(
+        'solicitados por la Secretaría sin documento',
+      );
     });
   });
 });

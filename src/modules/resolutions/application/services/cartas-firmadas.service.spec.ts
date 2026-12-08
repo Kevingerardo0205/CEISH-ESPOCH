@@ -146,6 +146,8 @@ interface Escenario {
   /** Fila en resolucion.resoluciones para la versión (flujo legacy). */
   legacy?: boolean;
   maximo?: number;
+  /** TSK-015-DT15: `nivel_riesgo_confirmado` del protocolo; por defecto true. */
+  riesgo?: boolean;
 }
 
 const COMPLETADA = 7;
@@ -170,6 +172,7 @@ function escenario(e: Escenario): Handler {
           version_id: 9,
           investigador_principal_id: 1,
           tipo_codigo: e.tipo,
+          nivel_riesgo_confirmado: e.riesgo ?? true,
           convocatoria_estado: e.estado ?? 'PROGRAMADA',
           numero_convocatoria: 'CONV-2026-01',
           fecha_reunion: e.fecha === undefined ? PASADA_CARTA : e.fecha,
@@ -545,6 +548,79 @@ describe('CartasFirmadasService (TSK-015-N09, TSK-015-N27-6)', () => {
       );
       expect(iVersion).toBeGreaterThanOrEqual(0);
       expect(iOtra).toBeGreaterThan(iVersion);
+    });
+  });
+
+  describe('TSK-015-DT15: riesgo designado antes de la carta (RF-12.4 a, RF-14.17)', () => {
+    const SIN_RIESGO =
+      'No se puede registrar la carta: el nivel de riesgo aún no ha sido designado.';
+
+    it('DT15-U-04: upload-url sin riesgo designado → 409 con el mensaje, sin URL de subida', async () => {
+      const { svc, storage } = servicio(
+        escenario({ tipo: 'IO', riesgo: false }),
+      );
+      await expect(svc.solicitarSubida('conv', CP, {})).rejects.toThrow(
+        new ConflictException(SIN_RIESGO),
+      );
+      expect(storage.generateUploadUrl).not.toHaveBeenCalled();
+    });
+
+    it('DT15-U-05: registro sin riesgo designado → 409 con el mensaje, sin abrir la transacción ni insertar', async () => {
+      const { svc, storage, qr } = servicio(
+        escenario({ tipo: 'IO', riesgo: false }),
+      );
+      await expect(svc.registrar('conv', CP, CARTA_V1, 7)).rejects.toThrow(
+        new ConflictException(SIN_RIESGO),
+      );
+      expect(storage.getMetadata).not.toHaveBeenCalled();
+      expect(qr.startTransaction).not.toHaveBeenCalled();
+      const sqls = qr.query.mock.calls.map(([sql]) => String(sql));
+      expect(
+        sqls.some((s) => s.includes('INSERT INTO resolucion.cartas_firmadas')),
+      ).toBe(false);
+    });
+
+    it('DT15-U-06: reemplazo sin riesgo designado → 409 (la guarda también cubre la carta vigente)', async () => {
+      const { svc } = servicio(
+        escenario({
+          tipo: 'IO',
+          riesgo: false,
+          vigente: 'NO_APROBADO',
+          maximo: 1,
+        }),
+      );
+      await expect(
+        svc.registrar(
+          'conv',
+          CP,
+          {
+            claveArchivo: `protocols/5/resolutions/${CP}/v2/b.pdf`,
+            motivoReemplazo: 'Corrección de la firma',
+          },
+          7,
+        ),
+      ).rejects.toThrow(new ConflictException(SIN_RIESGO));
+    });
+
+    it('DT15-U-07: con riesgo designado, upload-url y registro siguen funcionando', async () => {
+      const { svc } = servicio(escenario({ tipo: 'IO', riesgo: true }));
+      await expect(svc.solicitarSubida('conv', CP, {})).resolves.toMatchObject({
+        anexoCodigo: 'ANEXO_13',
+      });
+      const vista = await svc.registrar('conv', CP, CARTA_V1, 7);
+      expect(vista).toMatchObject({
+        resultado: 'APROBADO_DEFINITIVO',
+        anexoCodigo: 'ANEXO_13',
+      });
+    });
+
+    it('DT15-U-08: el contexto lee nivel_riesgo_confirmado del protocolo', async () => {
+      const { svc, query } = servicio(escenario({ tipo: 'IO' }));
+      await svc.solicitarSubida('conv', CP, {});
+      const sqlContexto = query.mock.calls
+        .map(([sql]) => String(sql))
+        .find((s) => s.includes('FROM evaluacion.convocatoria_protocolos cp'));
+      expect(sqlContexto).toContain('p.nivel_riesgo_confirmado');
     });
   });
 

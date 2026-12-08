@@ -326,8 +326,9 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
     contador++;
     const [p] = await consulta<{ id: number }>(
       `INSERT INTO public.protocolos
-         (titulo, investigador_principal_id, tipo_estudio_id, estado_id, version, codigo_ceish)
-       VALUES ($1, $2, $3, $4, 1, $5) RETURNING id`,
+         (titulo, investigador_principal_id, tipo_estudio_id, estado_id, version, codigo_ceish,
+          nivel_riesgo_confirmado)
+       VALUES ($1, $2, $3, $4, 1, $5, true) RETURNING id`,
       [
         `${PREFIX}${nombre}`,
         duenio.id,
