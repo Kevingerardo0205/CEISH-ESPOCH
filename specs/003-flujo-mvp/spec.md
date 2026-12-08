@@ -2,7 +2,7 @@
 
 **Código de Especificación:** `specs/003-flujo-mvp/spec.md`  
 **Proyecto:** CEISH-ESPOCH Backend  
-**Versión:** 1.7.28  
+**Versión:** 1.7.29  
 **Estado:** Aprobado  
 **Historial:** 2026-10-10 — v1.4.0: alineado con decisiones de Secretaría/Tutor (ver Pendientes por confirmar)  
 **Historial:** 2026-10-10 — v1.4.1: RF-ALR renovación cambia a `alerta_renovacion_offsets_dias` [90, 60, 15]; HU-015 EARS 3 usa el parámetro  
@@ -48,6 +48,7 @@
 **Historial:** 2026-12-08 — v1.7.26: RF-15 reescrito con reglas PET (4.4, 4.6, 4.7) y decisiones de la usuaria del 08/12/2026 (inicio de ejecución = fecha de aprobación; mismos pares en cualquier nivel de riesgo; EX sin seguimiento; sin renovación aprobada = protocolo nuevo); RF-16 (renovación) definido; anexos corregidos (Avance → Anexo 17, Final → Anexo 18, Evaluación del seguimiento → Anexo 19; Anexo 8 = estratificación de riesgos); pendiente de informe de inicio cerrado; tareas fase 2 marcadas.  
 **Historial:** 2026-12-08 — v1.7.27: vencimiento de informe no entregado → directo a `VENCIDO` + aviso a la Secretaría (sin gracia automática; la suspensión es decisión del comité, Anexo 26; los 30 días del PET son solo para justificar observaciones); periodicidad elegida por la Secretaría al emitir la carta (no la Presidencia); parámetro `plazo_gracia_seguimiento_dias` fuera de la fase 1; nota de RF-17 actualizada. `CONVALIDADO` eliminado de los desenlaces del pleno sobre informes de seguimiento (sin respaldo en el PET; decisión 08/12/2026); pregunta abierta sobre informe no válido/revocatoria añadida a la Sección 9.  
 **Historial:** 2026-12-08 — v1.7.28: decisiones de la usuaria del 08/12/2026 sobre TSK-016-SG01 (RF-15.1). El registro de la carta firmada admite `followUpPeriodDays` opcional (90, 180 o 365; constante `PERIODOS_SEGUIMIENTO_DIAS`); otro valor → 400; el campo con un resultado distinto de `APROBADO_DEFINITIVO` → 400. Con `APROBADO_DEFINITIVO` se guarda en `resolucion.resoluciones.periodo_seguimiento_dias`; sin el campo queda NULL; en un reemplazo sin el campo se conserva el valor anterior. El legacy `POST /resolutions` no cambia. SG01 se divide en SG01 (backend) y SG01b (frontend).  
+**Historial:** 2026-12-08 — v1.7.29: decisiones de la usuaria del 08/12/2026 sobre TSK-016-SG02 (RF-15.1, modelo de datos). `numero_secuencia INTEGER NOT NULL` (1 para `INFORME_INICIO` e `INFORME_FINAL`; 1, 2, 3… para `INFORME_AVANCE`); estados canónicos de `agenda_entregables` sin `NO_VALIDO` (pendiente #24 del spec): `PENDIENTE`, `PRESENTADO`, `APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`, `VENCIDO`; sin columna `configurada_por_secretaria`; `fecha_vencimiento_aprobacion` se escribe con `protocolos.fecha_aprobacion + vigencia_aprobacion_anios años` (lo calcula SG03, no SG02); restricción UNIQUE en `(protocolo_id, tipo_hito, numero_secuencia)`; índice parcial `WHERE estado = 'PENDIENTE'` para el cron de SG11. La migración va en `src/migrations/2000000000008-CreateAgendaEntregables.ts`. Sin backfill de protocolos existentes.  
 
 ---
 

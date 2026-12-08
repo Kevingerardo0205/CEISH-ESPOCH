@@ -1679,13 +1679,15 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ### TSK-016-SG02: Migración — `seguimiento.agenda_entregables` + `fecha_vencimiento_aprobacion`
 - **Estado**: PENDIENTE
 - **Bloquea**: SG03, SG04, SG05
-- **Descripción**: Crear la tabla `seguimiento.agenda_entregables` (ver modelo en plan-rf15-seguimiento.md § 8) y añadir la columna `fecha_vencimiento_aprobacion DATE NULL` a `resolucion.resoluciones`.
+- **Descripción**: Crear la tabla `seguimiento.agenda_entregables` (ver modelo en plan-rf15-seguimiento.md § 8) y añadir la columna `fecha_vencimiento_aprobacion DATE NULL` a `resolucion.resoluciones`. Las migraciones van en `src/migrations/` (TypeORM solo lee esa ruta; ver typeorm-cli.config.ts).
 - **Requisito**: RF-15.1
 - **Archivos afectados**:
-  - Acción CREAR: `src/modules/follow-up/infrastructure/database/migrations/<timestamp>-create-agenda-entregables.ts`
-  - Acción CREAR: `src/modules/follow-up/infrastructure/database/agenda-entregable.orm-entity.ts`
-- **Tests**: la migración aplica y revierte sin error en `ceish_test_db`
-- **Hecho cuando**: `npm run migration:run` sin errores; la tabla existe con columnas y FK correctas; `npm run migration:revert` restaura el estado anterior
+  - Acción CREAR: `src/migrations/2000000000008-CreateAgendaEntregables.ts`
+  - Acción CREAR: `src/modules/follow-up/domain/agenda-entregable.enums.ts`
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/entities/agenda-entregable.orm-entity.ts`
+  - Acción EDITAR: `src/modules/resolutions/infrastructure/database/resolution.entity.orm.ts` — añadir `fechaVencimientoAprobacion?: Date` (opcional)
+- **Tests**: la migración aplica y revierte sin error en `ceish_test_db`; los CHECK y UNIQUE rechazan datos inválidos; la entidad ORM se instancia con los valores correctos
+- **Hecho cuando**: `npm run migration:run` sin errores; la tabla existe con columnas, FK, CHECK, UNIQUE e índices correctos; `npm run migration:revert` restaura el estado anterior; `npx tsc --noEmit` sin errores nuevos; prueba unitaria de la entidad pasa
 
 ---
 
