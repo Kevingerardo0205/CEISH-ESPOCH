@@ -1736,12 +1736,12 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ### TSK-016-SG09: Pronunciamiento del pleno sobre informe de seguimiento
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG08
-- **Descripción**: El pleno emite pronunciamiento sobre un informe de seguimiento: `APROBADO`, `OBSERVADO`, `CONVALIDADO` o `CIERRE_DEFINITIVO`. Los pronunciamientos `APROBADO`, `CONVALIDADO` y `CIERRE_DEFINITIVO` cierran el hito. `OBSERVADO` abre un plazo de `plazo_observaciones_seguimiento_dias` días hábiles (inicial 30).
+- **Descripción**: El pleno emite pronunciamiento sobre un informe de seguimiento: `APROBADO`, `OBSERVADO` o `CIERRE_DEFINITIVO`. Los pronunciamientos `APROBADO` y `CIERRE_DEFINITIVO` cierran el hito. `OBSERVADO` abre un plazo de `plazo_observaciones_seguimiento_dias` días hábiles (inicial 30). Ver Sección 9 pendiente #24 para desenlaces adicionales (informe no válido, condicionamiento) y la discrepancia del plazo en días hábiles vs. calendario.
 - **Requisito**: RF-15.3
 - **Archivos afectados**:
   - Acción CREAR: `src/modules/follow-up/application/use-cases/record-deliverable-verdict.use-case.ts`
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
-- **Tests**: E2E: APROBADO cierra el hito; OBSERVADO abre plazo; CONVALIDADO cierra; CIERRE_DEFINITIVO cierra
+- **Tests**: E2E: APROBADO cierra el hito; OBSERVADO abre plazo; CIERRE_DEFINITIVO cierra; pronunciamiento con valor no admitido rechazado con 400
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
 
 ---

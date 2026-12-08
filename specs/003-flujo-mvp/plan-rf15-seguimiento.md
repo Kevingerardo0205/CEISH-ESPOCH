@@ -281,7 +281,7 @@ FIN ALGORITMO
 | `tipo_hito` | VARCHAR(30) | NOT NULL | `INFORME_INICIO`, `INFORME_AVANCE`, `INFORME_FINAL` |
 | `numero_secuencia` | INTEGER | NULL | Ordinal para `INFORME_AVANCE` (1, 2, …); NULL en los otros tipos |
 | `fecha_vencimiento` | DATE | NOT NULL | Fecha límite para la entrega del informe |
-| `estado` | VARCHAR(30) | NOT NULL, DEFAULT `PENDIENTE` | `PENDIENTE`, `PRESENTADO`, `APROBADO`, `OBSERVADO`, `CONVALIDADO`, `CIERRE_DEFINITIVO`, `VENCIDO`, `NO_VALIDO` |
+| `estado` | VARCHAR(30) | NOT NULL, DEFAULT `PENDIENTE` | `PENDIENTE`, `PRESENTADO`, `APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`, `VENCIDO`, `NO_VALIDO` |
 | `created_at` | TIMESTAMP | DEFAULT NOW() | — |
 | `updated_at` | TIMESTAMP | DEFAULT NOW() | — |
 
@@ -296,7 +296,7 @@ FIN ALGORITMO
 | `ruta_archivo` | VARCHAR(500) | NOT NULL | Ruta del PDF en el almacenamiento (S3/minio) |
 | `fecha_entrega` | TIMESTAMP | NOT NULL, DEFAULT NOW() | Momento de la subida |
 | `convocatoria_id` | INTEGER | NULL, FK `evaluacion.convocatorias.id` | NULL hasta que la Secretaría agenda en Sección III |
-| `pronunciamiento` | VARCHAR(30) | NULL | `APROBADO`, `OBSERVADO`, `CONVALIDADO`, `CIERRE_DEFINITIVO`; NULL hasta pronunciamiento del pleno |
+| `pronunciamiento` | VARCHAR(30) | NULL | `APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`; NULL hasta pronunciamiento del pleno |
 | `fecha_pronunciamiento` | TIMESTAMP | NULL | — |
 | `created_at` | TIMESTAMP | DEFAULT NOW() | — |
 | `updated_at` | TIMESTAMP | DEFAULT NOW() | — |
