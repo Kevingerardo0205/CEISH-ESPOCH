@@ -1609,15 +1609,15 @@ describe('TSK-015-N30 — ciclo completo de la v1 (ceish_test_db)', () => {
         expect(cartas.c).toBe(0);
       }, 120_000);
 
-      it('DT-15: el retroceso de EVALUADO (14) a EN_EVALUACION (13) por una propuesta de riesgo tardía ya no se alcanza', async () => {
+      it('DT-15 / DT-23: con dictámenes ya completos, el consenso tardío pasa el protocolo a EVALUADO (14); recalculate-status es idempotente', async () => {
         // Dictámenes antes del riesgo (RF-12.2g lo permite): sin riesgo el protocolo no llega a 14.
         const c = await cicloV1Hasta('retroceso-14-13', 'evaluado');
         const antes = await protocoloFila(c.protocoloId);
         expect(antes.nivel_riesgo_confirmado).toBe(false);
         expect(antes.estado_id).not.toBe(EVALUADO);
 
-        // Las propuestas tardías con consenso designan el riesgo y dejan el protocolo en 13
-        // (evaluations.service.ts, designación automática): no hay un 14 que deshacer.
+        // DT-23 (RF-14.17 v1.7.25): el consenso tardío detecta dictámenes ya completos y
+        // pasa el protocolo directamente a EVALUADO (14) en la misma transacción.
         for (const clave of ['EVA', 'EVB']) {
           const { id } = await asignacionDe(c.v1Id, clave);
           esperarEstado(
@@ -1627,10 +1627,10 @@ describe('TSK-015-N30 — ciclo completo de la v1 (ceish_test_db)', () => {
         }
         expect(await protocoloFila(c.protocoloId)).toMatchObject({
           nivel_riesgo_confirmado: true,
-          estado_id: EN_EVALUACION,
+          estado_id: EVALUADO,
         });
 
-        // Con el riesgo designado sí llega a 14 (recalculate-status aplica RF-12.4 completo)...
+        // recalculate-status es idempotente: el protocolo ya está en 14 y vuelve a escribirlo...
         const rec = await api()
           .patch(
             `/api/evaluations/protocols/${c.protocoloId}/recalculate-status`,
@@ -1647,6 +1647,68 @@ describe('TSK-015-N30 — ciclo completo de la v1 (ceish_test_db)', () => {
         expect(await protocoloFila(c.protocoloId)).toMatchObject({
           estado_id: EVALUADO,
           nivel_riesgo_id: nivel1,
+        });
+      }, 120_000);
+
+      it('DT-23 E2E-01: con dictámenes ya completos, el consenso de riesgo pasa el protocolo a EVALUADO (14)', async () => {
+        // Protocolo con dictámenes enviados pero sin riesgo designado aún
+        const c = await cicloV1Hasta('dt23-consenso', 'evaluado');
+        const antes = await protocoloFila(c.protocoloId);
+        expect(antes.nivel_riesgo_confirmado).toBe(false);
+        expect(antes.estado_id).not.toBe(EVALUADO);
+
+        // Ambos evaluadores proponen el mismo nivel de riesgo (consenso)
+        for (const clave of ['EVA', 'EVB']) {
+          const { id } = await asignacionDe(c.v1Id, clave);
+          esperarEstado(
+            await proponerRiesgo(clave, id, c.protocoloId, nivel1),
+            201,
+          );
+        }
+
+        // DT-23: el consenso pasa directamente a EVALUADO sin recalculate-status
+        expect(await protocoloFila(c.protocoloId)).toMatchObject({
+          nivel_riesgo_confirmado: true,
+          estado_id: EVALUADO,
+        });
+      }, 120_000);
+
+      it('DT-23 E2E-02: con dictámenes ya completos, la designación en pleno pasa el protocolo a EVALUADO (14)', async () => {
+        // Llegar a discrepancia de riesgo (dos propuestas distintas)
+        const c = await cicloV1Hasta('dt23-pleno', 'evaluado');
+        const antes = await protocoloFila(c.protocoloId);
+        expect(antes.nivel_riesgo_confirmado).toBe(false);
+        expect(antes.estado_id).not.toBe(EVALUADO);
+
+        // Crear discrepancia: EVA propone nivel1, EVB propone nivel2
+        const { id: idA } = await asignacionDe(c.v1Id, 'EVA');
+        esperarEstado(
+          await proponerRiesgo('EVA', idA, c.protocoloId, nivel1),
+          201,
+        );
+        const { id: idB } = await asignacionDe(c.v1Id, 'EVB');
+        esperarEstado(
+          await proponerRiesgo('EVB', idB, c.protocoloId, nivel2),
+          201,
+        );
+        // El protocolo queda en DISCREPANCIA (16)
+        expect((await protocoloFila(c.protocoloId)).estado_id).toBe(
+          DISCREPANCIA,
+        );
+
+        // Marcar la reunión como pasada y designar en pleno
+        await realizarReunion(c.convocatoriaId as string);
+        const res = await designarPleno(
+          c.protocoloId,
+          nivel1,
+          c.convocatoriaId as string,
+        );
+        expect(res.status).toBe(200);
+
+        // DT-23: la designación en pleno pasa directamente a EVALUADO sin recalculate-status
+        expect(await protocoloFila(c.protocoloId)).toMatchObject({
+          nivel_riesgo_confirmado: true,
+          estado_id: EVALUADO,
         });
       }, 120_000);
     });

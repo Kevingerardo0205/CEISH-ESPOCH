@@ -1510,6 +1510,37 @@
     - **Fallo intermitente no relacionado**: en 2 de las primeras corridas del bloque `conflicto de interés` fallaron las 4 pruebas con `403 «Permiso requerido: EVALUACION_ASIGNAR»` para la Presidenta, en `PermissionsGuard`, antes de llegar a ningún caso de uso. Las 3 corridas siguientes del bloque y las dos corridas completas pasaron. `test/fixed-roles-matrix.e2e-spec.ts` borra e inserta filas de `catalogos.rol_permisos` de los roles fijos; **HIPÓTESIS**: otra corrida contra `ceish_test_db` al mismo tiempo. No se comparó en `dev` porque no se volvió a reproducir.
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`), la consulta de solo lectura en `ceish_db` (la corre la usuaria), `ciclo-v1-completo` antes de las 19:00 de Ecuador y la suite E2E completa (la corre la usuaria).
 
+### Task TSK-015-DT23 - [x] COMPLETADO (DT-23, gravedad media; rama fix/DT-23-designacion-tardia)
+- **ID Único**: `TSK-015-DT23`
+- **Requisito Relacionado**: `RF-14.17` (spec-003 v1.7.25). Complementa TSK-015-DT15.
+- **Descripción**: Si los dictámenes se completan antes de que se designe el riesgo, la designación por consenso o en pleno deja el protocolo en EN_EVALUACION (13). RF-12.4 exige las dos condiciones a la vez; al designarse el riesgo con los dictámenes ya completos el protocolo debe pasar a EVALUADO (14) sin necesitar `recalculate-status`.
+- **Decisiones de la usuaria (07/12/2026)**:
+  - Dónde: bloques A (consenso canónico, `submitPeerRiskLevel`) y C (pleno, `designatePlenumRiskLevel`) de `evaluations.service.ts`, dentro de su transacción.
+  - Cómo: función privada `resolverEstadoTrasDesignacion(manager, versionActualId)` reutilizada en ambos puntos.
+  - Sin `versionActualId`: queda en 13, sin aviso.
+  - Camino legacy B: no se toca; se retira en DT-13.
+  - Prueba existente de DT-15 (`ciclo-v1-completo.e2e-spec.ts`): actualizar al nuevo comportamiento.
+  - Datos en `ceish_db` (07/12/2026): 0 protocolos en 13 con riesgo designado y todos los dictámenes completos; no hace falta reparar datos.
+- **Archivos afectados**:
+  - `src/modules/evaluations/application/services/evaluations.service.ts` — MODIFICAR
+  - `src/modules/evaluations/application/services/submit-peer-risk.spec.ts` — MODIFICAR
+  - `test/ciclo-v1-completo.e2e-spec.ts` — MODIFICAR
+  - `specs/003-flujo-mvp/spec.md` — MODIFICAR (RF-14.17 v1.7.25, historial)
+  - `specs/003-flujo-mvp/deuda-tecnica.md` — MODIFICAR (DT-23 → CERRADA, nota DT-13)
+  - `specs/003-flujo-mvp/tasks-rf15-seguimiento.md` — MODIFICAR (esta tarea)
+- **Resultados (07/12/2026, commits `f733a48` docs, `99a245e` código)**:
+  - tsc: 0 errores en archivos tocados (2 preexistentes en `reception-checklist-version.e2e-spec.ts`).
+  - Unitarias: 1395/1395 en verde (dos corridas).
+  - E2E: pendiente de ejecución por la usuaria (`ciclo-v1-completo.e2e-spec.ts`, `ciclo-v2-completo.e2e-spec.ts`, `risk-designation.e2e-spec.ts`).
+  - eslint: sin errores ni advertencias en los 3 archivos modificados.
+  - Mutaciones detectadas (3/3):
+
+| Mutación | Regla rota | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: `EN_EVALUACION` fijo en bloque A | DT-23 consenso | `DT23-U-01` | `Tests: 1 failed, 1 passed` |
+| M2: `EN_EVALUACION` fijo en bloque C | DT-23 pleno | `DT23-U-03` | `Tests: 1 failed, 2 passed` |
+| M3: `filas.length > 0` sin comprobar `CALCULADO` | dictámenes incompletos no bloquean | `DT23-U-02`, `DT23-U-04` | `Tests: 2 failed, 3 passed` |
+
 ### Task TSK-015-N30 - [x] COMPLETADO (solo pruebas; rama test/N30-ciclo-v1; sin cambios en `src/`)
 - **ID Único**: `TSK-015-N30`
 - **Descripción**: E2E del ciclo completo de la v1 con el método de N28-8. Parte A: todo por HTTP desde el registro real. Parte B: `N30 adversarial`. No se corrige código: los bugs quedan como `it.failing` y los casos sin regla como `it.todo`, todos registrados en [`deuda-tecnica.md`](deuda-tecnica.md).
