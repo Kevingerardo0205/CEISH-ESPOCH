@@ -156,8 +156,9 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
 
   async function protocolo(tipo: number, nombre: string): Promise<number> {
     const [p] = await ds.query(
-      `INSERT INTO public.protocolos (titulo, investigador_principal_id, tipo_estudio_id, estado_id, version)
-       VALUES ($1, $2, $3, $4, 1) RETURNING id`,
+      `INSERT INTO public.protocolos (titulo, investigador_principal_id, tipo_estudio_id, estado_id, version,
+         nivel_riesgo_confirmado)
+       VALUES ($1, $2, $3, $4, 1, true) RETURNING id`,
       [`${PREFIX}${nombre}`, investigadorId, tipo, ESTADO_EN_CONTROL],
     );
     const [v] = await ds.query(

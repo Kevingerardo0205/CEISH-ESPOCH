@@ -802,7 +802,8 @@ export class EvaluationsService {
       })),
     );
 
-    if (calculo.estado === 'CALCULADO') {
+    // TSK-015-DT15 (RF-12.4 a, RF-14.17): sin riesgo designado el dictamen se guarda, pero no avanza.
+    if (calculo.estado === 'CALCULADO' && protocol?.isRiskLevelDesignated) {
       // Todas las evaluaciones activas están entregadas con dictamen válido
       // El protocolo pasa a 'EVALUADO' (ID: 14)
       await this.protocolRepository.update(assignment.version.protocolId, {

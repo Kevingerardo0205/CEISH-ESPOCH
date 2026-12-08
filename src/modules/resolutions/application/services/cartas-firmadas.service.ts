@@ -65,6 +65,8 @@ const MENSAJE_RESUELTO_LEGACY =
   'Este protocolo ya tiene una resolución emitida con el flujo anterior y no admite una carta firmada nueva.';
 const MENSAJE_PENDIENTE =
   'El resultado del pleno aún no está disponible: hay evaluaciones pendientes de dictamen.';
+const MENSAJE_SIN_RIESGO =
+  'No se puede registrar la carta: el nivel de riesgo aún no ha sido designado.';
 
 /** Fila cruda de una consulta SQL nativa. */
 type Fila = Record<string, unknown>;
@@ -142,6 +144,8 @@ interface ContextoCarta {
   versionId: number;
   investigadorId: number;
   tipoCodigo: string | null;
+  /** TSK-015-DT15 (RF-14.17): `protocolos.nivel_riesgo_confirmado`. */
+  riesgoDesignado: boolean;
   /** TSK-015-N27-6 (RF-17.2 v1.6.9): convocatoria, reunión y NOW() de la base. */
   convocatoriaEstado: string;
   numeroConvocatoria: string;
@@ -783,6 +787,7 @@ export class CartasFirmadasService {
     const [fila] = await this.dataSource.query<Fila[]>(
       `SELECT cp.id, cp.protocolo_id, cp.version_id,
               p.investigador_principal_id, te.codigo AS tipo_codigo,
+              p.nivel_riesgo_confirmado,
               c.estado AS convocatoria_estado, c.numero_convocatoria,
               c.fecha_reunion, NOW() AS ahora
          FROM evaluacion.convocatoria_protocolos cp
@@ -803,6 +808,7 @@ export class CartasFirmadasService {
       versionId: fila.version_id as number,
       investigadorId: fila.investigador_principal_id as number,
       tipoCodigo: (fila.tipo_codigo as string | null) ?? null,
+      riesgoDesignado: fila.nivel_riesgo_confirmado === true,
       convocatoriaEstado: fila.convocatoria_estado as string,
       numeroConvocatoria: fila.numero_convocatoria as string,
       fechaReunion: (fila.fecha_reunion as Date | null) ?? null,
@@ -834,6 +840,10 @@ export class CartasFirmadasService {
       throw new ConflictException(
         'La reunión de esta convocatoria aún no se ha realizado.',
       );
+    }
+    // TSK-015-DT15 (RF-12.4 a, RF-14.17).
+    if (!ctx.riesgoDesignado) {
+      throw new ConflictException(MENSAJE_SIN_RIESGO);
     }
   }
 

@@ -1508,43 +1508,86 @@ describe('TSK-015-N30 — ciclo completo de la v1 (ceish_test_db)', () => {
         expect(cartas.c).toBe(0);
       }, 120_000);
 
-      it.failing(
-        'DT-15: sin nivel de riesgo designado, el último dictamen no pasa el protocolo a EVALUADO (RF-12.4)',
-        async () => {
-          const c = await cicloV1Hasta('evaluado-sin-riesgo', 'evaluado');
-          expect(await protocoloFila(c.protocoloId)).toMatchObject({
-            nivel_riesgo_confirmado: false,
-          });
-          expect((await protocoloFila(c.protocoloId)).estado_id).not.toBe(
-            EVALUADO,
-          );
-        },
-        120_000,
-      );
+      it('DT-15: sin nivel de riesgo designado, el último dictamen no pasa el protocolo a EVALUADO (RF-12.4)', async () => {
+        const c = await cicloV1Hasta('evaluado-sin-riesgo', 'evaluado');
+        const fila = await protocoloFila(c.protocoloId);
+        expect(fila).toMatchObject({ nivel_riesgo_confirmado: false });
+        expect(fila.estado_id).not.toBe(EVALUADO);
+        // El último dictamen se guardó igual (201 en cicloV1Hasta).
+        for (const clave of ['EVA', 'EVB', 'EVS']) {
+          const { id } = await asignacionDe(c.v1Id, clave);
+          expect(await contarEvaluaciones(id)).toBe(1);
+        }
+      }, 120_000);
 
-      it.failing(
-        'DT-15: sin nivel de riesgo designado no se registra la carta final (RF-12.4)',
-        async () => {
-          const c = await cicloV1Hasta('carta-sin-riesgo', 'evaluado');
-          await realizarReunion(c.convocatoriaId as string);
-          const cp = await filaConvocatoria(c.v1Id);
-          const { subida, clave } = await prepararCarta(
-            c.convocatoriaId as string,
-            cp.id,
+      it('DT-15: sin nivel de riesgo designado no se registra la carta final (RF-12.4)', async () => {
+        const c = await cicloV1Hasta('carta-sin-riesgo', 'evaluado');
+        await realizarReunion(c.convocatoriaId as string);
+        const cp = await filaConvocatoria(c.v1Id);
+        const { subida } = await prepararCarta(
+          c.convocatoriaId as string,
+          cp.id,
+        );
+        const res = await registrarCarta(c.convocatoriaId as string, cp.id, {
+          claveArchivo: `protocols/${c.protocoloId}/resolutions/${cp.id}/v1/${randomUUID()}.pdf`,
+        });
+        const SIN_RIESGO =
+          'No se puede registrar la carta: el nivel de riesgo aún no ha sido designado.';
+        expect([subida.status, res.status]).toEqual([409, 409]);
+        expect([mensaje(subida), mensaje(res)]).toEqual([
+          SIN_RIESGO,
+          SIN_RIESGO,
+        ]);
+        expect((await protocoloFila(c.protocoloId)).estado_id).not.toBe(
+          APROBADO,
+        );
+        const [cartas] = await consulta<{ c: number }>(
+          `SELECT count(*)::int AS c FROM resolucion.cartas_firmadas WHERE protocolo_id = $1`,
+          [c.protocoloId],
+        );
+        expect(cartas.c).toBe(0);
+      }, 120_000);
+
+      it('DT-15: el retroceso de EVALUADO (14) a EN_EVALUACION (13) por una propuesta de riesgo tardía ya no se alcanza', async () => {
+        // Dictámenes antes del riesgo (RF-12.2g lo permite): sin riesgo el protocolo no llega a 14.
+        const c = await cicloV1Hasta('retroceso-14-13', 'evaluado');
+        const antes = await protocoloFila(c.protocoloId);
+        expect(antes.nivel_riesgo_confirmado).toBe(false);
+        expect(antes.estado_id).not.toBe(EVALUADO);
+
+        // Las propuestas tardías con consenso designan el riesgo y dejan el protocolo en 13
+        // (evaluations.service.ts, designación automática): no hay un 14 que deshacer.
+        for (const clave of ['EVA', 'EVB']) {
+          const { id } = await asignacionDe(c.v1Id, clave);
+          esperarEstado(
+            await proponerRiesgo(clave, id, c.protocoloId, nivel1),
+            201,
           );
-          const res =
-            subida.status === 201
-              ? await registrarCarta(c.convocatoriaId as string, cp.id, {
-                  claveArchivo: clave,
-                })
-              : subida;
-          expect(res.status).toBe(409);
-          expect((await protocoloFila(c.protocoloId)).estado_id).not.toBe(
-            APROBADO,
-          );
-        },
-        120_000,
-      );
+        }
+        expect(await protocoloFila(c.protocoloId)).toMatchObject({
+          nivel_riesgo_confirmado: true,
+          estado_id: EN_EVALUACION,
+        });
+
+        // Con el riesgo designado sí llega a 14 (recalculate-status aplica RF-12.4 completo)...
+        const rec = await api()
+          .patch(
+            `/api/evaluations/protocols/${c.protocoloId}/recalculate-status`,
+          )
+          .set(auth('PRE'))
+          .send({});
+        expect(datos<{ advanced: boolean }>(rec).advanced).toBe(true);
+        expect((await protocoloFila(c.protocoloId)).estado_id).toBe(EVALUADO);
+
+        // ...y desde 14 otra propuesta responde 409 sin escribir (N28-6g): no vuelve a 13.
+        const { id } = await asignacionDe(c.v1Id, 'EVA');
+        const res = await proponerRiesgo('EVA', id, c.protocoloId, nivel2);
+        expect(res.status).toBe(409);
+        expect(await protocoloFila(c.protocoloId)).toMatchObject({
+          estado_id: EVALUADO,
+          nivel_riesgo_id: nivel1,
+        });
+      }, 120_000);
     });
 
     describe('repetición e idempotencia', () => {

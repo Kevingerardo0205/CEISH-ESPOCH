@@ -400,8 +400,10 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
   let service: EvaluationsService;
   let mockEvalRepo: any;
   let mockStorageService: any;
+  let mockProtocolRepo: any;
 
   beforeEach(async () => {
+    mockProtocolRepo = { findById: jest.fn(), update: jest.fn() };
     mockEvalRepo = {
       findAssignmentById: jest.fn(),
       findEvaluationById: jest.fn(),
@@ -419,7 +421,7 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
       providers: [
         EvaluationsService,
         { provide: IEvaluationRepository, useValue: mockEvalRepo },
-        { provide: IProtocolRepository, useValue: { findById: jest.fn() } },
+        { provide: IProtocolRepository, useValue: mockProtocolRepo },
         { provide: ProtocolDeadlineService, useValue: {} },
         { provide: IEmailServicePort, useValue: {} },
         { provide: ConflictOfInterestService, useValue: {} },
@@ -660,6 +662,87 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
           service.submitEvaluation(dictamen({}), 901),
         ).rejects.toThrow(/Documento Consolidado/);
         sinEscrituras();
+      });
+    });
+
+    describe('TSK-015-DT15: riesgo designado antes de EVALUADO (RF-12.4 a, RF-14.17)', () => {
+      const EVALUADO = 14;
+      const definitivo: any = {
+        ...validDto,
+        annex10: { resultado: 'APROBADO' },
+        reportPath: 'protocols/10/docEvaluacion/informe.pdf',
+      };
+
+      beforeEach(() => {
+        mockEvalRepo.findAssignmentById.mockResolvedValue({
+          ...sampleAssignment,
+        });
+        mockEvalRepo.findEvaluationByAssignmentId.mockResolvedValue(null);
+        mockEvalRepo.saveEvaluation = jest
+          .fn()
+          .mockImplementation((e: object) => Promise.resolve({ id: 77, ...e }));
+        mockEvalRepo.saveEvaluationCriteria = jest
+          .fn()
+          .mockResolvedValue(undefined);
+        mockEvalRepo.saveAssignment = jest.fn().mockResolvedValue(undefined);
+        // El último dictamen: todas las activas en 7 con dictamen válido → pleno CALCULADO.
+        mockEvalRepo.findActiveAssignmentsByVersionId = jest
+          .fn()
+          .mockResolvedValue([
+            { statusId: AssignmentStatus.COMPLETED, resultadoId: 1 },
+            { statusId: AssignmentStatus.COMPLETED, resultadoId: 1 },
+          ]);
+      });
+
+      it('DT15-U-01: último dictamen con el pleno calculado y sin riesgo → el dictamen se guarda, pero el protocolo no pasa a 14', async () => {
+        mockProtocolRepo.findById.mockResolvedValue({
+          id: 10,
+          isRiskLevelDesignated: false,
+        });
+
+        const res = await service.submitEvaluation(definitivo, 901);
+
+        expect(res).toEqual(expect.objectContaining({ id: 77 }));
+        expect(mockEvalRepo.saveAssignment).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: 1001,
+            statusId: AssignmentStatus.COMPLETED,
+          }),
+        );
+        expect(
+          mockEvalRepo.findActiveAssignmentsByVersionId,
+        ).toHaveBeenCalledWith(50);
+        expect(mockProtocolRepo.update).not.toHaveBeenCalled();
+      });
+
+      it('DT15-U-02: último dictamen con el pleno calculado y con riesgo → pasa a 14 (no regresión)', async () => {
+        mockProtocolRepo.findById.mockResolvedValue({
+          id: 10,
+          isRiskLevelDesignated: true,
+        });
+
+        await service.submitEvaluation(definitivo, 901);
+
+        expect(mockProtocolRepo.update).toHaveBeenCalledTimes(1);
+        expect(mockProtocolRepo.update).toHaveBeenCalledWith(10, {
+          statusId: EVALUADO,
+        });
+        expect(mockProtocolRepo.findById).toHaveBeenCalledTimes(1);
+      });
+
+      it('DT15-U-03: con riesgo y una asignación aún sin dictamen → no pasa a 14', async () => {
+        mockProtocolRepo.findById.mockResolvedValue({
+          id: 10,
+          isRiskLevelDesignated: true,
+        });
+        mockEvalRepo.findActiveAssignmentsByVersionId.mockResolvedValue([
+          { statusId: AssignmentStatus.COMPLETED, resultadoId: 1 },
+          { statusId: AssignmentStatus.ASSIGNED, resultadoId: null },
+        ]);
+
+        await service.submitEvaluation(definitivo, 901);
+
+        expect(mockProtocolRepo.update).not.toHaveBeenCalled();
       });
     });
   });
