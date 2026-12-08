@@ -1,6 +1,6 @@
-# Plan de Arquitectura y Diseño Técnico: RF-15 Seguimiento Post-Aprobación, Agenda de Entregables, Anexo 18 y Anexo 8
+﻿# Plan de Arquitectura y Diseño Técnico: RF-15/RF-16 Seguimiento Post-Aprobación y Renovación (Anexo 17 Avance, Anexo 18 Final, Anexo 19 Evaluación, Anexo 25 Renovación)
 
-**Especificación de Referencia:** `specs/003-flujo-mvp/spec.md` (Versión 1.4.1, HU-015, RF-15.1, RF-15.2)  
+**Especificación de Referencia:** `specs/003-flujo-mvp/spec.md` (Versión 1.7.26, HU-015, RF-15, RF-16)  
 **Proyecto:** CEISH-ESPOCH Backend  
 **Documento Target:** `specs/003-flujo-mvp/plan-rf15-seguimiento.md`  
 **Cumplimiento Constitucional:** `docs/doc_base/constitution.md` y `AGENTS.md` (Arquitectura Hexagonal, NestJS, TypeORM, PostgreSQL, cero dependencias no autorizadas).
@@ -11,8 +11,8 @@
 
 | Criterio EARS / Requisito | Ubicación en este Plan | Descripción de Cobertura |
 |---|---|---|
-| **RF-15.1 (EARS 1)**: Pre-llenado de Agenda y Edición por Presidencia | Sección 3 (Algoritmo A), Sección 2 (Modelos) y Sección 4 (Endpoints) | Pre-cálculo de fechas sugeridas (Inicio 30 días, Avances, Cierre Anexo 8 a 60 días, Renovación a 60 días antes) con edición libre por Presidencia. |
-| **RF-15.1 (EARS 2)**: Recepción de Entregables Oficiales (Anexo 18 y Anexo 8) | Sección 2 (Módulos), Sección 3 (Modelo JSON) y Sección 4 (Contrato API) | Recepción y validación estricta de Anexo 18 (Informe de Avance) para seguimiento periódico y Anexo 8 (Informe Final) para cierre. |
+| **RF-15.1 (EARS 1)**: Pre-llenado de Agenda y Edición por Presidencia | Sección 3 (Algoritmo A), Sección 2 (Modelos) y Sección 4 (Endpoints) | Pre-cálculo de fechas sugeridas (Inicio 30 días, Avances Anexo 17, Final Anexo 18 a 60 días) con edición libre por Presidencia. |
+| **RF-15.1 (EARS 2)**: Recepción de Entregables Oficiales (Anexo 18 y Anexo 8) | Sección 2 (Módulos), Sección 3 (Modelo JSON) y Sección 4 (Contrato API) | Recepción y validación estricta de Anexo 17 (Informe de Avance) para seguimiento periódico y Anexo 18 (Informe Final) para cierre. |
 | **RF-15.1 / RF-15.2 (EARS 3)**: Alertas Parametrizadas y Período de Gracia de 30 Días | Sección 3 (Algoritmos B y C), Sección 5 (Decisiones) y Sección 6 (Estrategia TDD) | Alertas preventivas según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y cambio automático a `VENCIDO`/`SUSPENDIDO` con 30 días de gracia. |
 
 ---
@@ -26,7 +26,7 @@ src/modules/follow-up/
 ├── domain/
 │   ├── entities/
 │   │   ├── deliverable-schedule.entity.ts   # Entidad de Dominio Agenda de Entregables
-│   │   └── deliverable-report.entity.ts     # Entidad de Dominio Informe Presentado (Anexo 18/8)
+│   │   └── deliverable-report.entity.ts     # Entidad de Dominio Informe Presentado (Anexo 17/18)
 │   └── ports/
 │       ├── follow-up-repository.port.ts     # Puerto de persistencia de seguimiento
 │       └── notification-scheduler.port.ts   # Puerto para programación de alertas por hito
@@ -251,7 +251,7 @@ FIN ALGORITMO
   ```json
   {
     "statusCode": 200,
-    "message": "Informe Anexo 18 registrado exitosamente. Estado de cumplimiento actualizado.",
+    "message": "Informe Anexo 17 registrado exitosamente. Estado de cumplimiento actualizado.",
     "data": {
       "deliverableId": "del-001",
       "status": "ENTREGADO",
@@ -278,4 +278,60 @@ FIN ALGORITMO
    - `generate-schedule.use-case.spec.ts`: Validar pre-cálculo sugerido para 12 meses.
    - `audit-deliverable-grace.service.spec.ts`: Verificar el cálculo de los 30 días de gracia y activación de bandera `SUSPENDIDO`.
 2. **Pruebas E2E (`npm run test:e2e`)**:
-   - `follow-up.e2e-spec.ts`: Simular flujo post-aprobación, edición de agenda por Presidencia, carga de Anexo 18 / Anexo 8 por Investigador y verificación de estado `ENTREGADO`.
+   - `follow-up.e2e-spec.ts`: Simular flujo post-aprobación, edición de agenda por Presidencia, carga de Anexo 17 / Anexo 18 por Investigador y verificación de estado `PRESENTADO`.
+
+---
+
+## 8. Modelo de Datos (Fase 1)
+
+### Tablas nuevas
+
+**`seguimiento.agenda_entregables`**
+
+| Columna | Tipo | Restricciones | Descripción |
+|---|---|---|---|
+| `id` | SERIAL | PK | — |
+| `protocolo_id` | INTEGER | NOT NULL, FK `protocolos.id` | Protocolo al que pertenece el hito |
+| `tipo_hito` | VARCHAR(30) | NOT NULL | `INFORME_INICIO`, `INFORME_AVANCE`, `INFORME_FINAL` |
+| `numero_secuencia` | INTEGER | NULL | Ordinal para `INFORME_AVANCE` (1, 2, …); NULL en los otros tipos |
+| `fecha_vencimiento` | DATE | NOT NULL | Fecha límite para la entrega del informe |
+| `fecha_gracia` | DATE | NULL | Calculada al pasar a `VENCIDO_EN_GRACIA` (`fecha_vencimiento + plazo_gracia_seguimiento_dias`) |
+| `estado` | VARCHAR(30) | NOT NULL, DEFAULT `PENDIENTE` | `PENDIENTE`, `PRESENTADO`, `APROBADO`, `OBSERVADO`, `CONVALIDADO`, `CIERRE_DEFINITIVO`, `VENCIDO_EN_GRACIA`, `VENCIDO`, `NO_VALIDO` |
+| `created_at` | TIMESTAMP | DEFAULT NOW() | — |
+| `updated_at` | TIMESTAMP | DEFAULT NOW() | — |
+
+**`seguimiento.informes_entregados`**
+
+| Columna | Tipo | Restricciones | Descripción |
+|---|---|---|---|
+| `id` | SERIAL | PK | — |
+| `agenda_entregable_id` | INTEGER | NOT NULL, FK `agenda_entregables.id` | Hito al que corresponde este informe |
+| `protocolo_id` | INTEGER | NOT NULL, FK `protocolos.id` | Desnormalizado para facilitar queries |
+| `subido_por` | INTEGER | NOT NULL, FK `catalogos.usuarios.id` | Investigador que sube el documento |
+| `ruta_archivo` | VARCHAR(500) | NOT NULL | Ruta del PDF en el almacenamiento (S3/minio) |
+| `fecha_entrega` | TIMESTAMP | NOT NULL, DEFAULT NOW() | Momento de la subida |
+| `convocatoria_id` | INTEGER | NULL, FK `evaluacion.convocatorias.id` | NULL hasta que la Secretaría agenda en Sección III |
+| `pronunciamiento` | VARCHAR(30) | NULL | `APROBADO`, `OBSERVADO`, `CONVALIDADO`, `CIERRE_DEFINITIVO`; NULL hasta pronunciamiento del pleno |
+| `fecha_pronunciamiento` | TIMESTAMP | NULL | — |
+| `created_at` | TIMESTAMP | DEFAULT NOW() | — |
+| `updated_at` | TIMESTAMP | DEFAULT NOW() | — |
+
+### Columnas reutilizadas
+
+| Tabla | Columna | Estado actual | Uso en seguimiento |
+|---|---|---|---|
+| `resolucion.resoluciones` | `vigencia_aprobacion_anios` | Existe, DEFAULT 1 | Calcula `fecha_vencimiento_aprobacion = fecha_emision + vigencia_aprobacion_anios años` |
+| `resolucion.resoluciones` | `periodo_seguimiento_dias` | Existe, siempre NULL en el flujo nuevo | Periodicidad de hitos INFORME_AVANCE; si NULL, se usa `tipos_estudio.periodicidad_informe_dias`; TSK-016-SG01 lo poblará |
+| `catalogos.tipos_estudio` | `periodicidad_informe_dias` | Existe | Periodicidad de respaldo cuando `periodo_seguimiento_dias` es NULL |
+| `catalogos.tipos_estudio` | `requiere_informe_inicio` | Existe | Determina si se genera hito INFORME_INICIO |
+| `catalogos.tipos_estudio` | `requiere_informe_final` | Existe | Determina si se genera hito INFORME_FINAL |
+
+### Columnas faltantes (a añadir en migración)
+
+| Tabla | Columna propuesta | Tipo | Justificación |
+|---|---|---|---|
+| `resolucion.resoluciones` | `fecha_vencimiento_aprobacion` | DATE NULL | No está almacenada; hoy se calcula en memoria. Persistirla evita recalcular y la requieren las alertas de renovación RF-16/RF-ALR. Se añade en TSK-016-SG02 junto con la agenda. |
+
+### Tablas legacy del schema `seguimiento` (NO reutilizar en esta fase)
+
+Las tablas `seguimiento.seguimientos`, `seguimiento.informes_seguimiento`, `seguimiento.informe_documento` y `seguimiento.eventos_adversos` corresponden al flujo legacy sin ORM. **No se modifican ni reutilizan** en esta fase; se crean las tablas nuevas `agenda_entregables` e `informes_entregados` para el flujo canónico.

@@ -1,4 +1,4 @@
-# Desglose de Tareas de Implementación (TDD): RF-15 Seguimiento Post-Aprobación, Anexo 18 y Anexo 8
+﻿# Desglose de Tareas de Implementación (TDD): RF-15 Seguimiento Post-Aprobación, Anexo 18 y Anexo 8
 
 **Especificación de Referencia:** `specs/003-flujo-mvp/spec.md` (Versión 1.4.1, HU-015, RF-15.1, RF-15.2)  
 **Plan Técnico de Referencia:** `specs/003-flujo-mvp/plan-rf15-seguimiento.md`  
@@ -1619,3 +1619,188 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 9. **Días hábiles (TSK-015-N13)**: AGENTS.md dice que los días hábiles se calculan solo con `BusinessDayCalculator`, pero `protocol-deadline.service.ts` usa un `addBusinessDays` propio (salta fines de semana, sin feriados). Confirmar qué cálculo se usa para `plazo_condicion_dias`.
 10. **Cierre canónico (TSK-015-N16)**: ¿qué permiso protege el cierre (propuesta `PLENO_CERRAR`, solo SECRETARIA) y el cierre pasa la convocatoria a `CONCLUIDA`? Hoy solo el legacy lo hace (`calls.service.ts:472`).
 11. **Conteo previo a la migración de esquema (TSK-015-N08)**: la usuaria corre en `ceish_db` la consulta de conteo de `dictamen_resultado`. Si hay valores no NULL, el CHECK fallaría y se decide antes de aplicar.
+
+---
+
+## Fase 1 — Seguimiento y Renovación (TSK-016-SGxx)
+
+> **Fuente spec**: `specs/003-flujo-mvp/spec.md` v1.7.26, RF-15, RF-16.  
+> **Prerequisito de cualquier tarea SG**: que `periodo_seguimiento_dias` sea enviado desde el frontend y almacenado (TSK-016-SG01).  
+> **Restricción**: solo tareas listadas aquí; no crear módulos, tablas ni endpoints no descritos.
+
+---
+
+### TSK-016-SG01: Enviar periodicidad desde la carta firmada (prerequisito de todo el seguimiento)
+- **Estado**: PENDIENTE
+- **Prioridad**: CRÍTICA — bloquea SG02-SG14
+- **Descripción**: El frontend ya tiene `periodicidadSeleccionada` (signal en `resolution-generator.page.ts:573`) pero nunca lo envía al backend en el flujo nuevo de carta (`cartas-firmadas.service.ts`). La columna `resolucion.resoluciones.periodo_seguimiento_dias` siempre queda NULL. Esta tarea conecta el frontend con el backend sin migración de esquema (la columna ya existe).
+- **Requisito**: RF-15.1 (campo `periodo_seguimiento_dias`)
+- **Archivos afectados (backend)**:
+  - Acción EDITAR: `src/modules/resolutions/application/services/cartas-firmadas.service.ts` — leer `followUpPeriodDays` del payload (ya mapeado en `CreateResolutionPayload`) y persistirlo en `resolucion.resoluciones` (hoy hardcodeado a NULL en línea ~1114)
+- **Archivos afectados (frontend, solo lectura)**:
+  - Verificar: `src/features/resolutions/presentation/pages/resolution-generator/resolution-generator.page.ts` — confirmar que `periodicidadSeleccionada` se convierte a días y se incluye en el payload `followUpPeriodDays` antes de llamar al backend
+- **Tests**: unitario en `cartas-firmadas.service.spec.ts`: cuando el payload incluye `followUpPeriodDays`, la resolución creada tiene ese valor; cuando no lo incluye, queda NULL
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; test unitario pasa; `resolucion.resoluciones.periodo_seguimiento_dias` recibe el valor enviado
+
+---
+
+### TSK-016-SG02: Migración — `seguimiento.agenda_entregables` + `fecha_vencimiento_aprobacion`
+- **Estado**: PENDIENTE
+- **Bloquea**: SG03, SG04, SG05
+- **Descripción**: Crear la tabla `seguimiento.agenda_entregables` (ver modelo en plan-rf15-seguimiento.md § 8) y añadir la columna `fecha_vencimiento_aprobacion DATE NULL` a `resolucion.resoluciones`.
+- **Requisito**: RF-15.1
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/migrations/<timestamp>-create-agenda-entregables.ts`
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/agenda-entregable.orm-entity.ts`
+- **Tests**: la migración aplica y revierte sin error en `ceish_test_db`
+- **Hecho cuando**: `npm run migration:run` sin errores; la tabla existe con columnas y FK correctas; `npm run migration:revert` restaura el estado anterior
+
+---
+
+### TSK-016-SG03: `GenerateScheduleUseCase` — crear agenda al confirmar carta de aprobación
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG01, SG02
+- **Descripción**: Al subir la carta firmada de tipo `APROBADO_DEFINITIVO`, generar automáticamente los hitos de `seguimiento.agenda_entregables` (INFORME_INICIO, INFORME_AVANCE×N, INFORME_FINAL) usando `vigencia_aprobacion_anios`, `periodo_seguimiento_dias` (o `periodicidad_informe_dias` como respaldo) y los plazos de los parámetros. Protocolos EX no reciben agenda.
+- **Requisito**: RF-15.1 (Criterio EARS RF-15.1)
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/generate-schedule.use-case.ts`
+  - Acción EDITAR: `src/modules/resolutions/application/services/cartas-firmadas.service.ts` — invocar `GenerateScheduleUseCase` tras confirmar la carta
+- **Tests**: unitario `generate-schedule.use-case.spec.ts`: protocolo no-EX genera hitos correctos; protocolo EX no genera nada; cuando `periodo_seguimiento_dias` es NULL usa `periodicidad_informe_dias`
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan; al confirmar la carta en test E2E se crean los hitos esperados
+
+---
+
+### TSK-016-SG04: `GET /api/follow-up/protocols/:id/schedule` — agenda del protocolo
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG03
+- **Descripción**: Endpoint que devuelve la lista de hitos de `seguimiento.agenda_entregables` del protocolo, con estado, fecha de vencimiento y datos del informe presentado si lo hay. Acceso: investigador principal ve solo sus hitos; Secretaría y Presidencia ven todos.
+- **Requisito**: RF-15.6
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (GET `:id/schedule`)
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/get-schedule.use-case.ts`
+- **Tests**: E2E: investigador ve solo sus hitos; Secretaría ve todos; 404 si protocolo inexistente
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG05: `PUT /api/follow-up/protocols/:id/schedule` — editar agenda (Presidencia/Secretaría)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG04
+- **Descripción**: Endpoint que permite a Presidencia o Secretaría modificar las fechas de vencimiento de los hitos antes de que el protocolo inicie la ejecución. No permite cambiar `tipo_hito`.
+- **Requisito**: RF-15.1
+- **Archivos afectados**:
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (PUT `:id/schedule`)
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/update-schedule.use-case.ts`
+- **Tests**: E2E: Presidencia puede editar fechas; Investigador recibe 403; fechas anteriores a hoy son rechazadas
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG06: Migración — `seguimiento.informes_entregados`
+- **Estado**: PENDIENTE
+- **Bloquea**: SG07
+- **Descripción**: Crear la tabla `seguimiento.informes_entregados` (ver modelo en plan-rf15-seguimiento.md § 8).
+- **Requisito**: RF-15.2
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/migrations/<timestamp>-create-informes-entregados.ts`
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/informe-entregado.orm-entity.ts`
+- **Tests**: migración aplica y revierte sin error
+- **Hecho cuando**: tabla existe con columnas y FK correctas; `migration:revert` restaura
+
+---
+
+### TSK-016-SG07: `POST /api/follow-up/protocols/:id/deliverables/:deliverableId/submit` — subida de informe
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG06
+- **Descripción**: El investigador sube el PDF del informe al hito correspondiente. El sistema valida que el hito esté `PENDIENTE` o `VENCIDO_EN_GRACIA`; si está `VENCIDO`, responde 409. Registra en `informes_entregados` y cambia el estado del hito a `PRESENTADO`.
+- **Requisito**: RF-15.2 (Criterio EARS RF-15.2)
+- **Archivos afectados**:
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.ts`
+- **Tests**: E2E: hito PENDIENTE → estado PRESENTADO; hito VENCIDO → 409 con mensaje en español; solo el investigador del protocolo puede subir
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG08: Conectar informes en Sección III de la Convocatoria
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG07
+- **Descripción**: La Secretaría puede incluir informes de seguimiento (`PRESENTADO`) en la Sección III de una Convocatoria al Pleno. Requiere análisis de columnas adicionales en `evaluacion.convocatoria_protocolos` (pendiente 9 del spec). Coordinar con RF-09.2.
+- **Requisito**: RF-15.2 (Criterio EARS RF-15.2), RF-09.2
+- **Archivos afectados**: a determinar en Paso 0 (depende del análisis de pendiente #9 del spec)
+- **Tests**: E2E: informe PRESENTADO aparece en Sección III; informe sin PRESENTADO no aparece
+- **Hecho cuando**: spec pendiente #9 cerrado; E2E pasa
+
+---
+
+### TSK-016-SG09: Pronunciamiento del pleno sobre informe de seguimiento
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG08
+- **Descripción**: El pleno emite pronunciamiento sobre un informe de seguimiento: `APROBADO`, `OBSERVADO`, `CONVALIDADO` o `CIERRE_DEFINITIVO`. Los pronunciamientos `APROBADO`, `CONVALIDADO` y `CIERRE_DEFINITIVO` cierran el hito. `OBSERVADO` abre un plazo de `plazo_observaciones_seguimiento_dias` días hábiles (inicial 30).
+- **Requisito**: RF-15.3
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/record-deliverable-verdict.use-case.ts`
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
+- **Tests**: E2E: APROBADO cierra el hito; OBSERVADO abre plazo; CONVALIDADO cierra; CIERRE_DEFINITIVO cierra
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG10: Alertas de hitos de seguimiento (TSK-015-N01, RF-ALR)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG03
+- **Descripción**: Conectar el cron de alertas (RF-ALR) con los hitos de `agenda_entregables`: enviar aviso `aviso_previo_plazo_dias` días antes del vencimiento y el mismo día. Prerequisito de N01 (seguimiento de alertas parametrizadas).
+- **Requisito**: RF-ALR, RF-15.1
+- **Archivos afectados**:
+  - Acción EDITAR: servicio de alertas existente (a identificar en Paso 0 de esta tarea)
+- **Tests**: unitario: cron dispara alertas en los offsets correctos para hitos PENDIENTE; no dispara para hitos cerrados
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
+
+---
+
+### TSK-016-SG11: Proceso de vencimiento (PENDIENTE → VENCIDO_EN_GRACIA → VENCIDO)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG03
+- **Descripción**: Cron diario que detecta hitos `PENDIENTE` con `fecha_vencimiento` pasada y los cambia a `VENCIDO_EN_GRACIA`, notificando a la Secretaría. Si el plazo de gracia (`plazo_gracia_seguimiento_dias`, inicial 30) vence sin entrega, el hito pasa a `VENCIDO`.
+- **Requisito**: RF-15.5 (Criterio EARS RF-15.5)
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/check-deliverable-deadlines.use-case.ts`
+- **Tests**: unitario: hito con `fecha_vencimiento` pasada → `VENCIDO_EN_GRACIA`; hito en gracia con plazo expirado → `VENCIDO`; hito PRESENTADO no cambia
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
+
+---
+
+### TSK-016-SG12: Dashboard — fila "Informe no entregado" (RF-ALR.f)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG11
+- **Descripción**: Añadir la fila «Informe no entregado» en el dashboard de pendientes (RF-ALR.f): cuenta protocolos con al menos un hito en estado `VENCIDO` o `VENCIDO_EN_GRACIA`. Acceso: Secretaría.
+- **Requisito**: RF-ALR.f
+- **Archivos afectados**: a determinar en Paso 0 (depende del módulo de dashboard existente)
+- **Tests**: E2E: protocolo con hito VENCIDO aparece en la fila; protocolo con todos los hitos en orden no aparece
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG13: Alertas de renovación (TSK-015-N02, RF-16.5 y RF-ALR)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG02 (columna `fecha_vencimiento_aprobacion`)
+- **Descripción**: Cron que envía alertas de renovación a 90, 60 y 15 días antes del vencimiento (`alerta_renovacion_offsets_dias` [90, 60, 15]). Destinatarios: investigador principal y Secretaría. Prerequisito de N02.
+- **Requisito**: RF-16.5, RF-ALR
+- **Archivos afectados**:
+  - Acción CREAR o EDITAR: `RenewalAlertService` (a crear si no existe)
+- **Tests**: unitario: alertas se disparan en los offsets correctos; no se disparan si el protocolo ya tiene renovación aprobada
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
+
+---
+
+### TSK-016-SG14: Flujo de renovación — solicitud, evaluación y extensión de vigencia
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG09, SG13
+- **Descripción**: Implementar el flujo completo de RF-16: (1) El investigador solicita renovación (Anexo 25) entre 90 y 60 días antes del vencimiento, con validación de informes; (2) La Secretaría lleva la solicitud a Sección III; (3) El Pleno pronuncia APROBADO o RECHAZADO; si APROBADO, la vigencia se extiende 1 año y se genera nueva agenda; (4) Si llega el vencimiento sin renovación aprobada, el protocolo pasa a VENCIDO.
+- **Requisito**: RF-16.1 a RF-16.4 (Criterios EARS RF-16.1 y RF-16.4)
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/request-renewal.use-case.ts`
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/process-renewal-verdict.use-case.ts`
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
+- **Tests**: E2E: solicitud con informes al día y 70 días antes → 201; solicitud con informe VENCIDO → 409; solicitud a 55 días → 409 (fuera de ventana); renovación APROBADA extiende 1 año y crea nueva agenda; vencimiento sin renovación pasa protocolo a VENCIDO
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
