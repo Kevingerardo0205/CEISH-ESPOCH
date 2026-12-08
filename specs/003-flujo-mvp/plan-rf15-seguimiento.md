@@ -11,9 +11,9 @@
 
 | Criterio EARS / Requisito | Ubicación en este Plan | Descripción de Cobertura |
 |---|---|---|
-| **RF-15.1 (EARS 1)**: Pre-llenado de Agenda y Edición por Presidencia | Sección 3 (Algoritmo A), Sección 2 (Modelos) y Sección 4 (Endpoints) | Pre-cálculo de fechas sugeridas (Inicio 30 días, Avances Anexo 17, Final Anexo 18 a 60 días) con edición libre por Presidencia. |
+| **RF-15.1 (EARS 1)**: Pre-llenado de Agenda y Configuración por la Secretaría | Sección 3 (Algoritmo A), Sección 2 (Modelos) y Sección 4 (Endpoints) | Pre-cálculo de fechas sugeridas (Inicio 30 días, Avances Anexo 17, Final Anexo 18 a 60 días) con configuración por la Secretaría al emitir la carta. |
 | **RF-15.1 (EARS 2)**: Recepción de Entregables Oficiales (Anexo 18 y Anexo 8) | Sección 2 (Módulos), Sección 3 (Modelo JSON) y Sección 4 (Contrato API) | Recepción y validación estricta de Anexo 17 (Informe de Avance) para seguimiento periódico y Anexo 18 (Informe Final) para cierre. |
-| **RF-15.1 / RF-15.2 (EARS 3)**: Alertas Parametrizadas y Período de Gracia de 30 Días | Sección 3 (Algoritmos B y C), Sección 5 (Decisiones) y Sección 6 (Estrategia TDD) | Alertas preventivas según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y cambio automático a `VENCIDO`/`SUSPENDIDO` con 30 días de gracia. |
+| **RF-15.1 / RF-15.2 (EARS 3)**: Alertas Parametrizadas y Vencimiento | Sección 3 (Algoritmos B y C), Sección 5 (Decisiones) y Sección 6 (Estrategia TDD) | Alertas preventivas según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y cambio directo a `VENCIDO` + aviso a la Secretaría al vencer el plazo. Sin gracia automática. |
 
 ---
 
@@ -32,14 +32,14 @@ src/modules/follow-up/
 │       └── notification-scheduler.port.ts   # Puerto para programación de alertas por hito
 ├── application/
 │   ├── dtos/
-│   │   ├── configure-schedule.dto.ts        # DTO de edición de agenda por Presidencia
+│   │   ├── configure-schedule.dto.ts        # DTO de configuración de agenda por la Secretaría
 │   │   ├── submit-report.dto.ts             # DTO de carga de Anexo 18 / Anexo 8
 │   │   └── schedule-response.dto.ts         # DTO de respuesta con estado de cumplimiento
 │   ├── services/
 │   │   ├── generate-schedule.use-case.ts    # Caso de Uso: Pre-calcular agenda post-aprobación
-│   │   ├── update-schedule.use-case.ts      # Caso de Uso: Edición manual por Presidencia
+│   │   ├── update-schedule.use-case.ts      # Caso de Uso: Configuración de agenda por la Secretaría
 │   │   ├── process-deliverable.use-case.ts  # Caso de Uso: Procesar Anexo 18 / Anexo 8
-│   │   └── audit-deliverable-grace.service.ts # Cron/Servicio: Control de vencimiento y 30 días de gracia
+│   │   └── check-deliverable-deadlines.service.ts # Cron/Servicio: Control de vencimiento directo (sin gracia)
 │   └── mappers/
 │       └── follow-up.mapper.ts
 └── infrastructure/
@@ -113,7 +113,7 @@ src/modules/follow-up/
 
 ## 4. Algoritmos en Pseudocódigo
 
-### Algoritmo A: Pre-cálculo y Edición por Presidencia (EARS 1)
+### Algoritmo A: Pre-cálculo y Configuración por la Secretaría (EARS 1)
 ```text
 ALGORITMO GenerateDefaultSchedule(protocolId: UUID, approvalDate: Date, durationMonths: Integer)
 ENTRADA: protocolId, approvalDate, durationMonths
@@ -146,7 +146,7 @@ PASO 5: Insertar Hito 'INFORME_FINAL_CIERRE':
 FIN ALGORITMO
 
 ALGORITMO OverrideScheduleByPresidency(protocolId: UUID, customItems: List<ConfigureScheduleItemDto>)
-ENTRADA: protocolId, customItems (fechas y tipos de hito ajustados manualmente por la Presidencia)
+ENTRADA: protocolId, customItems (fechas y tipos de hito configurados por la Secretaría al emitir la carta)
 SALIDA: Agenda actualizada
 
 PASO 1: Eliminar o actualizar hitos no bloqueados de 'agenda_entregables' para el protocolo.
@@ -156,7 +156,7 @@ PASO 2: PARA CADA item EN customItems HACER
                 tipo_documento_requerido = item.requiredDocumentType
             WHERE id = item.id AND protocolo_id = protocolId;
         FIN PARA
-PASO 3: Marcar bandera 'es_personalizada_presidencia = true' en el protocolo.
+PASO 3: Marcar bandera 'configurada_por_secretaria = true' en la agenda.
 FIN ALGORITMO
 ```
 
@@ -186,38 +186,24 @@ FIN ALGORITMO
 
 ---
 
-### Algoritmo C: Transición a `VENCIDO`/`SUSPENDIDO` y Periodo de Gracia de 30 Días (EARS 3)
-```text
-ALGORITMO AuditExpiredDeliverablesAndGracePeriod()
-SALIDA: Entregables actualizados a VENCIDO/SUSPENDIDO y contadores de gracia activados
+### Algoritmo C: Transición directa a `VENCIDO` al expirar el plazo (EARS 3)
 
-PASO 1: Consultar entregables cuyo vencimiento haya sido superado sin recepción:
-        expiredItems = Query("SELECT * FROM agenda_entregables WHERE fecha_vencimiento < NOW() AND estado = 'PENDIENTE'")
+> **Decisión 08/12/2026**: sin gracia automática. La suspensión es una decisión del comité (Anexo 26). El parámetro `plazo_gracia_seguimiento_dias` no se usa en la fase 1.
+
+```text
+ALGORITMO CheckExpiredDeliverables()
+SALIDA: Hitos PENDIENTE vencidos marcados VENCIDO; Secretaría notificada
+
+PASO 1: Consultar hitos cuyo vencimiento haya sido superado sin recepción:
+        expiredItems = Query("SELECT * FROM agenda_entregables
+                              WHERE fecha_vencimiento < NOW() AND estado = 'PENDIENTE'")
 
 PASO 2: PARA CADA item EN expiredItems HACER
-            // Cambiar estado del entregable y protocolo
             UPDATE agenda_entregables 
-            SET estado = 'VENCIDO', 
-                inicio_periodo_gracia = NOW(),
-                fin_periodo_gracia = NOW() + 30 DÍAS
+            SET estado = 'VENCIDO'
             WHERE id = item.id;
 
-            UPDATE seguimiento_protocolos 
-            SET estado_seguimiento = 'SUSPENDIDO' 
-            WHERE protocolo_id = item.protocolo_id;
-
-            NotificarSecretariaYPresidencia(item.protocolo_id, "ENTREGABLE_VENCIDO_GRACIA_INICIADA")
-        FIN PARA
-
-PASO 3: Auditar los que ya están en periodo de gracia y superan los 30 días:
-        graceExpiredItems = Query("SELECT * FROM agenda_entregables WHERE estado = 'VENCIDO' AND fin_periodo_gracia < NOW()")
-        
-        PARA CADA item EN graceExpiredItems HACER
-            UPDATE seguimiento_protocolos 
-            SET estado_seguimiento = 'REVOCADO_DEFINITIVAMENTE' 
-            WHERE protocolo_id = item.protocolo_id;
-
-            NotificarEscalamientoSancionEtica(item.protocolo_id)
+            NotificarSecretaria(item.protocolo_id, "ENTREGABLE_VENCIDO")
         FIN PARA
 FIN ALGORITMO
 ```
@@ -226,7 +212,7 @@ FIN ALGORITMO
 
 ## 5. Contrato de API REST
 
-### Endpoint 1: Personalizar Agenda de Entregables (Presidencia)
+### Endpoint 1: Configurar Agenda de Entregables (Secretaría al emitir la carta)
 - **Método / Ruta**: `PUT /api/follow-up/protocols/:id/schedule`
 - **Guards**: `JwtAuthGuard`, `RolesGuard('PRESIDENTE', 'ADMIN')`
 - **Request DTO (`ConfigureScheduleDto`)**:
@@ -265,10 +251,10 @@ FIN ALGORITMO
 
 ## 6. Decisiones Técnicas Justificadas
 
-### Decisión: Agenda con Periodicidad Editable por Presidencia vs. Fórmula Cerrada Rígida
-- **Decisión**: El sistema pre-calcula sugerencias por defecto, pero habilita a la Presidencia la edición manual del número de informes y sus fechas límite antes de finalizar la resolución.
-- **Justificación**: Cumple con la realidad del CEISH observada en la documentación de campo. No todas las investigaciones con seres humanos tienen el mismo nivel de riesgo; ensayos clínicos de alto riesgo requieren informes trimestrales, mientras que estudios observacionales simples requieren solo reporte semestral o anual.
-- **Alternativa descartada**: Imponer una fórmula matemática rígida no modificable en el código. Descartada porque violaría la flexibilidad operativa requerida por la Presidencia.
+### Decisión: Agenda con Periodicidad Configurable por la Secretaría vs. Fórmula Cerrada Rígida
+- **Decisión**: El sistema pre-calcula sugerencias por defecto, pero la Secretaría elige la periodicidad al emitir la carta de aprobación (decisión de la usuaria, 08/12/2026).
+- **Justificación**: Cumple con la realidad del CEISH. No todas las investigaciones tienen el mismo nivel de riesgo; ensayos clínicos de alto riesgo requieren informes trimestrales, mientras que estudios observacionales simples requieren solo reporte semestral o anual.
+- **Alternativa descartada**: Imponer una fórmula matemática rígida. Descartada porque violaría la flexibilidad operativa requerida por la Secretaría.
 
 ---
 
@@ -276,9 +262,9 @@ FIN ALGORITMO
 
 1. **Pruebas Unitarias (`npm test`)**:
    - `generate-schedule.use-case.spec.ts`: Validar pre-cálculo sugerido para 12 meses.
-   - `audit-deliverable-grace.service.spec.ts`: Verificar el cálculo de los 30 días de gracia y activación de bandera `SUSPENDIDO`.
+   - `check-deliverable-deadlines.service.spec.ts`: Verificar el cambio directo a `VENCIDO` al expirar el plazo y la notificación a la Secretaría.
 2. **Pruebas E2E (`npm run test:e2e`)**:
-   - `follow-up.e2e-spec.ts`: Simular flujo post-aprobación, edición de agenda por Presidencia, carga de Anexo 17 / Anexo 18 por Investigador y verificación de estado `PRESENTADO`.
+   - `follow-up.e2e-spec.ts`: Simular flujo post-aprobación, configuración de agenda por Secretaría, carga de Anexo 17 / Anexo 18 por Investigador y verificación de estado `PRESENTADO`; hito vencido sin entrega → `VENCIDO`.
 
 ---
 
@@ -295,8 +281,7 @@ FIN ALGORITMO
 | `tipo_hito` | VARCHAR(30) | NOT NULL | `INFORME_INICIO`, `INFORME_AVANCE`, `INFORME_FINAL` |
 | `numero_secuencia` | INTEGER | NULL | Ordinal para `INFORME_AVANCE` (1, 2, …); NULL en los otros tipos |
 | `fecha_vencimiento` | DATE | NOT NULL | Fecha límite para la entrega del informe |
-| `fecha_gracia` | DATE | NULL | Calculada al pasar a `VENCIDO_EN_GRACIA` (`fecha_vencimiento + plazo_gracia_seguimiento_dias`) |
-| `estado` | VARCHAR(30) | NOT NULL, DEFAULT `PENDIENTE` | `PENDIENTE`, `PRESENTADO`, `APROBADO`, `OBSERVADO`, `CONVALIDADO`, `CIERRE_DEFINITIVO`, `VENCIDO_EN_GRACIA`, `VENCIDO`, `NO_VALIDO` |
+| `estado` | VARCHAR(30) | NOT NULL, DEFAULT `PENDIENTE` | `PENDIENTE`, `PRESENTADO`, `APROBADO`, `OBSERVADO`, `CONVALIDADO`, `CIERRE_DEFINITIVO`, `VENCIDO`, `NO_VALIDO` |
 | `created_at` | TIMESTAMP | DEFAULT NOW() | — |
 | `updated_at` | TIMESTAMP | DEFAULT NOW() | — |
 

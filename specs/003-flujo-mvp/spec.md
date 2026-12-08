@@ -2,7 +2,7 @@
 
 **Código de Especificación:** `specs/003-flujo-mvp/spec.md`  
 **Proyecto:** CEISH-ESPOCH Backend  
-**Versión:** 1.7.26  
+**Versión:** 1.7.27  
 **Estado:** Aprobado  
 **Historial:** 2026-10-10 — v1.4.0: alineado con decisiones de Secretaría/Tutor (ver Pendientes por confirmar)  
 **Historial:** 2026-10-10 — v1.4.1: RF-ALR renovación cambia a `alerta_renovacion_offsets_dias` [90, 60, 15]; HU-015 EARS 3 usa el parámetro  
@@ -46,6 +46,7 @@
 **Historial:** 2026-12-07 — v1.7.24: decisiones de la usuaria del 07/12/2026 sobre DT-20 (TSK-015-DT20). RF-14.16 se extiende a la **reasignación**: `POST /evaluations/reassign` (`ReassignEvaluatorUseCase`) responde `409` «El evaluador con ID X forma parte del equipo investigador del protocolo.» si el reemplazante tiene el conflicto crítico de `checkConflict` o es el investigador principal del protocolo, aunque no tenga fila en `protocolo_investigadores`. La revisión va después de la guarda N36 y antes de la comprobación de asignación activa en la versión; no se reasigna, no cambia la asignación saliente ni se escribe historial. El conflicto institucional no bloquea. El criterio y el mensaje se comparten con la asignación inicial en una sola función. H5 (RF-14.14, hallazgo 17) queda corregido por completo. La herencia v1 → v2 y su activación no revisan el conflicto y se registran como DT-25 (baja).  
 **Historial:** 2026-12-07 — v1.7.25: decisiones de la usuaria del 07/12/2026 sobre DT-23 (TSK-015-DT23). RF-14.17 se extiende al lado de la designación: si al designar el riesgo (por consenso en `submitPeerRiskLevel` canónico, o en pleno en `designatePlenumRiskLevel`) los dictámenes ya están completos (`calcularResultadoPleno` sobre las asignaciones activas de `versionActualId` da `CALCULADO`), el protocolo pasa a EVALUADO (14) en la misma transacción, sin necesitar `recalculate-status`. Sin `versionActualId` o con dictámenes incompletos, el estado queda en EN_EVALUACION (13) como hasta v1.7.24. Datos medidos por la usuaria en `ceish_db` (07/12/2026): 0 protocolos en 13 con riesgo designado y todos los dictámenes completos; no hace falta reparar datos.  
 **Historial:** 2026-12-08 — v1.7.26: RF-15 reescrito con reglas PET (4.4, 4.6, 4.7) y decisiones de la usuaria del 08/12/2026 (inicio de ejecución = fecha de aprobación; mismos pares en cualquier nivel de riesgo; EX sin seguimiento; sin renovación aprobada = protocolo nuevo); RF-16 (renovación) definido; anexos corregidos (Avance → Anexo 17, Final → Anexo 18, Evaluación del seguimiento → Anexo 19; Anexo 8 = estratificación de riesgos); pendiente de informe de inicio cerrado; tareas fase 2 marcadas.  
+**Historial:** 2026-12-08 — v1.7.27: vencimiento de informe no entregado → directo a `VENCIDO` + aviso a la Secretaría (sin gracia automática; la suspensión es decisión del comité, Anexo 26; los 30 días del PET son solo para justificar observaciones); periodicidad elegida por la Secretaría al emitir la carta (no la Presidencia); parámetro `plazo_gracia_seguimiento_dias` fuera de la fase 1; nota de RF-17 actualizada.  
 
 ---
 
@@ -69,7 +70,7 @@ Especificar las reglas operativas, funcionales y de integridad para:
 |---|---|---|
 | **Investigador Principal** | Docente, estudiante o investigador externo. | Consultar observaciones consolidadas, resometer requisitos observados en v2.0/v3.0 y cargar entregables de seguimiento (Informe de Inicio, Anexo 17 para Avance, Anexo 18 para Cierre Final). |
 | **Secretaria CEISH** | Personal administrativo operativo. | Agendar Convocatorias al Pleno con correlativo anual (`001-2026`), registrar las 3 fechas normativas, estructurar los puntos del Orden del Día en sus 4 secciones (Acta anterior, Evaluaciones, Informes de seguimiento, Varios), generar el PDF oficial y enviar correos consolidados. |
-| **Presidente CEISH** | Autoridad supervisora del comité. | Autorizar Convocatorias al Pleno, presidir sesiones del Pleno para dictamen de protocolos y conocimiento/pronunciamiento de informes de seguimiento, editar la agenda de entregables post-aprobación y emitir resoluciones finales. |
+| **Presidente CEISH** | Autoridad supervisora del comité. | Autorizar Convocatorias al Pleno, presidir sesiones del Pleno para dictamen de protocolos y conocimiento/pronunciamiento de informes de seguimiento, y emitir resoluciones finales. |
 | **Miembro del Pleno** | Evaluador / Vocal del comité. | Recibir notificación de convocatoria con Orden del Día oficial en PDF y acceder al expediente de evaluación y seguimiento antes de la fecha límite. |
 
 ---
@@ -139,18 +140,18 @@ Especificar las reglas operativas, funcionales y de integridad para:
 |---|---|
 | **Título** | Control de Agenda de Entregables, Informes de Inicio, Avance (Anexo 17), Fin (Anexo 18) y Elevación al Pleno |
 | **ID** | HU-015 |
-| **Descripción** | Pre-llena automáticamente la agenda de entregables post-aprobación (permitiendo edición por Presidencia), notifica según la parametrización del hito, gestiona la carga formal del Informe de Inicio, Informes de Avance (Anexo 17) e Informe Final (Anexo 18), y habilita su inclusión en la Convocatoria del Pleno para pronunciamiento oficial. |
+| **Descripción** | Pre-llena automáticamente la agenda de entregables post-aprobación (la Secretaría configura la periodicidad al emitir la carta), notifica según la parametrización del hito, gestiona la carga formal del Informe de Inicio, Informes de Avance (Anexo 17) e Informe Final (Anexo 18), y habilita su inclusión en la Convocatoria del Pleno para pronunciamiento oficial. |
 | **Prioridad** | ALTA |
 | **Requisitos origen** | RF-15.1, RF-15.2, RF-15.3 |
 
 #### 2. Pruebas de Aceptación (EARS)
-1. **Pre-llenado de Agenda y Edición por Presidencia**: **Cuando** se confirme la Resolución de Aprobación Ética, **el sistema debe** pre-llenar la agenda de entregables según el tipo de estudio (`catalogos.tipos_estudio`), permitiendo a la Presidencia ajustar libremente la periodicidad antes de emitir la resolución.
+1. **Pre-llenado de Agenda y Configuración por la Secretaría**: **Cuando** se confirme la Resolución de Aprobación Ética, **el sistema debe** pre-llenar la agenda de entregables según el tipo de estudio (`catalogos.tipos_estudio`), permitiendo a la Secretaría configurar la periodicidad al emitir la carta.
 2. **Recepción de Entregables de Seguimiento**: **Cuando** el Investigador rinda cuentas post-aprobación, **el sistema debe** recibir el **Informe de Inicio de Actividades**, el **Anexo 17 (Informe de Avance)** y el **Anexo 18 (Informe Final)**.
 3. **Disponibilidad para Pleno**: **Cuando** un entregable sea presentado, **el sistema debe** marcar su estado como `PRESENTADO` y dejarlo disponible en la bandeja de selección de la Secretaría para la Sección III del Orden del Día.
 4. **Pronunciamiento del Pleno sobre Seguimiento**: **Cuando** el Pleno delibere sobre un informe de seguimiento, **el sistema debe** registrar el pronunciamiento oficial entre 4 desenlaces normativos: `APROBADO`, `OBSERVADO`, `CONVALIDADO` o `CIERRE_DEFINITIVO`.
-5. **Alertas Parametrizadas y Período de Gracia**: Las alertas preventivas se rigen por RF-ALR. **Si** la fecha es superada sin entrega, **el sistema debe** cambiar a `VENCIDO`/`SUSPENDIDO`, notificar a la Secretaría según RF-ALR y activar 30 días de gracia.
+5. **Alertas Parametrizadas y Vencimiento**: Las alertas preventivas se rigen por RF-ALR. **Si** la fecha es superada sin entrega, **el sistema debe** cambiar el hito a `VENCIDO` y notificar a la Secretaría. No hay plazo de gracia automático; la suspensión del protocolo es una decisión del comité (Anexo 26, 15 días para justificar; sin respuesta, Anexo 27 revocatoria).
 6. **Informe de Inicio**: **Cuando** se confirme la resolución de aprobación, **el sistema debe** registrar la fecha de inicio del plazo y exigir la entrega del Informe de Inicio dentro de `plazo_informe_inicio_dias` días (inicial 30) desde la fecha de aprobación. Fuente: Secretaría (oct 2026).
-7. **Seguimiento Periódico**: La periodicidad se fija por protocolo en la carta de aprobación, editable por Secretaría/Presidencia, no solo por fórmula.
+7. **Seguimiento Periódico**: La periodicidad la elige la Secretaría al emitir la carta de aprobación; no se impone por fórmula.
 8. **Informe Final**: **Cuando** el plazo del informe final se abra, **el sistema debe** registrar la fecha y exigir la entrega dentro de `plazo_informe_final_dias` días (inicial 60).
 
 ---
@@ -492,30 +493,30 @@ Especificar las reglas operativas, funcionales y de integridad para:
 
 ### RF-15: Seguimiento Post-Aprobación (Agenda de Entregables, Informes e Incumplimiento)
 
-> **Decisiones de la usuaria (08/12/2026):** (1) La vigencia del aval es 1 año desde la aprobación (PET 4.3.2.a). (2) El inicio de ejecución se toma como la fecha de aprobación del protocolo (difiere del PET, que usa el inicio efectivo de ejecución); el informe de inicio vence `plazo_informe_inicio_dias` días (inicial 30) después de la aprobación. (3) Los informes los revisan los mismos pares evaluadores que evaluaron el protocolo, independientemente del nivel de riesgo (difiere del PET 4.4, que prevé dos miembros delegados para riesgo mayor al mínimo). (4) Los protocolos con tipo de estudio `EX` (exención) no tienen seguimiento ni agenda de entregables. (5) Sin renovación aprobada antes del vencimiento, el protocolo queda en estado `VENCIDO`; el investigador debe registrar un protocolo nuevo.
+> **Decisiones de la usuaria (08/12/2026):** (1) La vigencia del aval es 1 año desde la aprobación (PET 4.3.2.a). (2) El inicio de ejecución se toma como la fecha de aprobación del protocolo (difiere del PET, que usa el inicio efectivo de ejecución); el informe de inicio vence `plazo_informe_inicio_dias` días (inicial 30) después de la aprobación. (3) Los informes los revisan los mismos pares evaluadores que evaluaron el protocolo, independientemente del nivel de riesgo (difiere del PET 4.4, que prevé dos miembros delegados para riesgo mayor al mínimo). (4) Los protocolos con tipo de estudio `EX` (exención) no tienen seguimiento ni agenda de entregables. (5) Sin renovación aprobada antes del vencimiento, el protocolo queda en estado `VENCIDO`; el investigador debe registrar un protocolo nuevo. (6) La periodicidad de los informes la elige la Secretaría al emitir la carta de aprobación. (7) El informe no entregado a tiempo pasa directamente a `VENCIDO` con aviso a la Secretaría; no hay plazo de gracia automático; la suspensión del protocolo es una decisión del comité (Anexo 26).
 >
 > **Fuente PET (4.4, 4.6 y 4.7):** informes de avance con la periodicidad que fija el CEISH, nunca mayor a 1 año (Anexo 17); informe final en máximo 60 días desde que terminó el estudio o perdió vigencia (Anexo 18); evaluación del seguimiento (Anexo 19). Con observaciones, el investigador justifica en máximo 30 días; sin respuesta válida, el CEISH revoca. Suspensión con Anexo 26 (15 días para justificar); sin respuesta, revocatoria (Anexo 27).
 
-- **RF-15.1 (Generación de la agenda post-aprobación)**: Al confirmar la carta firmada de tipo `APROBADO_DEFINITIVO`, el sistema debe crear automáticamente la agenda de entregables del protocolo en `seguimiento.agenda_entregables`, usando `vigencia_aprobacion_anios = 1` y `periodo_seguimiento_dias` de `resolucion.resoluciones`; si `periodo_seguimiento_dias` es NULL, usa `catalogos.tipos_estudio.periodicidad_informe_dias`. Los protocolos con tipo `EX` no reciben agenda. La Presidencia o la Secretaría puede modificar las fechas antes de que el protocolo inicie la ejecución.
+- **RF-15.1 (Generación de la agenda post-aprobación)**: Al confirmar la carta firmada de tipo `APROBADO_DEFINITIVO`, el sistema debe crear automáticamente la agenda de entregables del protocolo en `seguimiento.agenda_entregables`, usando `vigencia_aprobacion_anios = 1` y `periodo_seguimiento_dias` de `resolucion.resoluciones`; si `periodo_seguimiento_dias` es NULL, usa `catalogos.tipos_estudio.periodicidad_informe_dias`. Los protocolos con tipo `EX` no reciben agenda. La Secretaría puede configurar las fechas al emitir la carta.
   - **Hito INFORME_INICIO**: vence `plazo_informe_inicio_dias` días (inicial 30) desde `fecha_aprobacion`.
   - **Hitos INFORME_AVANCE**: uno por cada período de `periodo_seguimiento_dias` dentro del año de vigencia; formato de solicitud: **Anexo 17**.
   - **Hito INFORME_FINAL**: vence `plazo_informe_final_dias` días (inicial 60) después del fin de la vigencia (`fecha_aprobacion + 1 año`); formato de solicitud: **Anexo 18**.
 
-- **RF-15.2 (Subida de informes por el investigador)**: El investigador principal sube el documento (PDF) al hito correspondiente. El sistema valida que el hito esté en estado `PENDIENTE` o `VENCIDO_EN_GRACIA`; si está `VENCIDO`, bloquea la subida. El informe presentado queda en estado `PRESENTADO` y queda disponible en la bandeja de la Sección III del Orden del Día.
+- **RF-15.2 (Subida de informes por el investigador)**: El investigador principal sube el documento (PDF) al hito correspondiente. El sistema valida que el hito esté en estado `PENDIENTE`; si está `VENCIDO`, bloquea la subida. El informe presentado queda en estado `PRESENTADO` y queda disponible en la bandeja de la Sección III del Orden del Día.
 
 - **RF-15.3 (Pronunciamiento del pleno)**: La Secretaría incluye el informe en la Sección III de la Convocatoria al Pleno (RF-09.2). El Pleno emite pronunciamiento: `APROBADO`, `OBSERVADO` (el investigador justifica en máximo `plazo_observaciones_seguimiento_dias` días hábiles, inicial 30 días hábiles; PET 4.6: 60 días calendario), `CONVALIDADO` o `CIERRE_DEFINITIVO`. Los pronunciamientos `APROBADO`, `CONVALIDADO` y `CIERRE_DEFINITIVO` cierran el hito. El informe evaluado equivale al **Anexo 19** (evaluación del seguimiento).
 
 - **RF-15.4 (No válido → revocatoria)**: Si el pronunciamiento es `OBSERVADO` y el investigador no responde en el plazo, el sistema marca el hito como `NO_VALIDO` y notifica a la Secretaría para que inicie el procedimiento de revocatoria (Anexo 27 según PET 4.6).
 
-- **RF-15.5 (Vencimiento y gracia)**: Si un hito llega a su `fecha_vencimiento` sin que el investigador haya subido el informe, el sistema cambia el estado a `VENCIDO_EN_GRACIA`, notifica a la Secretaría e inicia un plazo de gracia de `plazo_gracia_seguimiento_dias` días (inicial 30). Si el plazo de gracia vence sin entrega, el hito pasa a `VENCIDO` (subida bloqueada) y el protocolo puede ser suspendido (Anexo 26).
+- **RF-15.5 (Vencimiento)**: Si un hito llega a su `fecha_vencimiento` sin que el investigador haya subido el informe, el sistema cambia el estado directamente a `VENCIDO` (subida bloqueada) y notifica a la Secretaría. No hay plazo de gracia automático. La suspensión del protocolo es una decisión del comité (Anexo 26, 15 días para justificar; sin respuesta válida, revocatoria con Anexo 27). El parámetro `plazo_gracia_seguimiento_dias` no se usa en la fase 1.
 
 - **RF-15.6 (Visibilidad)**: El investigador ve sus propias fechas, el estado de cada hito y el resultado del pronunciamiento. La Secretaría y la Presidencia ven toda la información. `RESOLUCION_HISTORIAL` ve el historial completo.
 
 - **Fase 2 (fuera del alcance de esta fase):** eventos adversos, enmiendas, terminación anticipada y la suspensión formal con Anexo 26/27 desde el sistema (hoy solo se notifica a la Secretaría).
 
 - **Criterio EARS (RF-15.1)**: **Cuando** se confirme la carta firmada de tipo `APROBADO_DEFINITIVO`, **el sistema debe** crear la agenda de entregables con los hitos INFORME_INICIO, INFORME_AVANCE(s) e INFORME_FINAL calculados, siempre que el protocolo no sea EX.
-- **Criterio EARS (RF-15.2)**: **Cuando** el investigador suba un documento al hito, **el sistema debe** validar que el hito esté `PENDIENTE` o `VENCIDO_EN_GRACIA`, registrar la entrega con estado `PRESENTADO` y dejarlo disponible en la Sección III.
-- **Criterio EARS (RF-15.5)**: **Si** vence la `fecha_vencimiento` de un hito sin entrega, **el sistema debe** cambiarlo a `VENCIDO_EN_GRACIA`, notificar a la Secretaría e iniciar el contador de `plazo_gracia_seguimiento_dias` días.
+- **Criterio EARS (RF-15.2)**: **Cuando** el investigador suba un documento al hito, **el sistema debe** validar que el hito esté `PENDIENTE`, registrar la entrega con estado `PRESENTADO` y dejarlo disponible en la Sección III.
+- **Criterio EARS (RF-15.5)**: **Si** vence la `fecha_vencimiento` de un hito sin entrega, **el sistema debe** cambiarlo directamente a `VENCIDO`, bloquear la subida y notificar a la Secretaría.
 
 ---
 
@@ -525,7 +526,7 @@ Especificar las reglas operativas, funcionales y de integridad para:
 >
 > **Decisiones de la usuaria (08/12/2026):** sin renovación aprobada antes del vencimiento, el protocolo queda en estado `VENCIDO`; el investigador debe registrar un protocolo nuevo (no hay reactivación).
 
-- **RF-16.1 (Solicitud de renovación)**: El investigador puede solicitar la renovación del aval a partir de los 90 días antes del vencimiento (primer offset de `alerta_renovacion_offsets_dias`) y hasta 60 días antes. La solicitud exige que todos los informes de seguimiento debidos (inicio y avances) estén en estado `APROBADO`, `CONVALIDADO` o `PRESENTADO`; con un informe en estado `VENCIDO` o `VENCIDO_EN_GRACIA`, la solicitud se rechaza. El documento de solicitud es el **Anexo 25**.
+- **RF-16.1 (Solicitud de renovación)**: El investigador puede solicitar la renovación del aval a partir de los 90 días antes del vencimiento (primer offset de `alerta_renovacion_offsets_dias`) y hasta 60 días antes. La solicitud exige que todos los informes de seguimiento debidos (inicio y avances) estén en estado `APROBADO`, `CONVALIDADO` o `PRESENTADO`; con un informe en estado `VENCIDO`, la solicitud se rechaza. El documento de solicitud es el **Anexo 25**.
 
 - **RF-16.2 (Verificación por la Secretaría)**: La Secretaría verifica que los informes estén al día y lleva la solicitud de renovación a la Sección III de la Convocatoria al Pleno.
 
@@ -543,7 +544,7 @@ Especificar las reglas operativas, funcionales y de integridad para:
 
 - **v1.6.7 (26/11/2026, TSK-015-N25)**: contexto de la etapa Resolución para el frontend, `GET /api/resolutions/protocol/:protocolId/contexto`. Devuelve la lista completa de convocatorias del protocolo (`fecha_reunion` descendente) con resultado, anexo esperado, carta vigente y permisos de botón. Visibilidad: el investigador principal ve `resultado` y `anexoEsperado` solo con carta vigente, sin `motivo` ni `observaciones`; `RESOLUCION_HISTORIAL` ve todo. `claveArchivo` solo dentro de `cartaVigente`. Ids no UUID en cartas y en el PATCH de resultado responden «Identificador inválido.».
 
-> Decisiones de la reunión del 24/11/2026. La resolución se firma **fuera del sistema**; el sistema solo recibe la carta firmada. RF-16 implementado (ver sección RF-16 arriba).
+> Decisiones de la reunión del 24/11/2026. La resolución se firma **fuera del sistema**; el sistema solo recibe la carta firmada. RF-16 especificado en v1.7.26 (sin implementar; tareas TSK-016-SG13 y TSK-016-SG14).
 
 > **Decisión 27/11/2026 (v1.6.8)**: reemplaza la decisión 3 de RF-17.1 de la reunión del 24/11/2026 («el pleno decide y la Secretaría registra el resultado»). El resultado del pleno lo **calcula el sistema** a partir de los dictámenes de los pares y es **inmutable**; la Secretaría solo sube la carta firmada consolidada (Anexos 13 a 16). Los bullets de RF-17.1 que describen el registro manual quedan superados, como indica cada uno.
 
@@ -686,9 +687,9 @@ Especificar las reglas operativas, funcionales y de integridad para:
 - **RF-ALR.b**: Los avisos se envían por correo y como notificación interna. Los destinatarios por hito son parametrizables (investigador, Secretaría, Presidencia). Valores iniciales:
   - Documentos faltantes: al notificar; 7 y 1 días antes; vence = archivo; investigador con copia a Secretaría.
   - Aprobado con condición (`plazo_condicion_dias`, inicial 30 días hábiles): al notificar la carta; 7 y 1; vence = archivo; investigador con copia a Secretaría.
-  - Informe de inicio: al aprobar; `aviso_previo_plazo_dias` días antes y el mismo día del plazo; vence = vencido/suspendido y 30 días de gracia; investigador y Secretaría. — CS-11, rediseño 27/10/2026
-  - Seguimiento: al fijar el calendario; `aviso_previo_plazo_dias` días antes y el mismo día del plazo; vence = vencido/suspendido y gracia; investigador y Secretaría. — CS-11, rediseño 27/10/2026
-  - Informe final: al abrirse; `aviso_previo_plazo_dias` días antes y el mismo día del plazo; vence = vencido/suspendido y gracia; investigador y Secretaría. — CS-11, rediseño 27/10/2026
+  - Informe de inicio: al aprobar; `aviso_previo_plazo_dias` días antes y el mismo día del plazo; vence = `VENCIDO` + aviso a la Secretaría (sin gracia automática; decisión 08/12/2026); investigador y Secretaría. — CS-11, rediseño 27/10/2026
+  - Seguimiento: al fijar el calendario; `aviso_previo_plazo_dias` días antes y el mismo día del plazo; vence = `VENCIDO` + aviso a la Secretaría (sin gracia automática; decisión 08/12/2026); investigador y Secretaría. — CS-11, rediseño 27/10/2026
+  - Informe final: al abrirse; `aviso_previo_plazo_dias` días antes y el mismo día del plazo; vence = `VENCIDO` + aviso a la Secretaría (sin gracia automática; decisión 08/12/2026); investigador y Secretaría. — CS-11, rediseño 27/10/2026
   - Renovación (`alerta_renovacion_offsets_dias` [90, 60, 15]): aviso a 90 días antes del vencimiento (equivale a "3 meses antes"), aviso a 60 días antes (fecha límite para presentar la solicitud) y aviso a 15 días antes (recordatorio final); investigador y Secretaría.
 - **RF-ALR.c**: Un proceso diario debe evaluar los plazos. Cada alerta se envía una sola vez; el sistema registra las enviadas para evitar duplicados.
 - **RF-ALR.d**: El correo debe incluir el código del protocolo, el hito, la fecha límite y un enlace al sistema, sin contenido confidencial del protocolo.
@@ -817,7 +818,7 @@ Especificar las reglas operativas, funcionales y de integridad para:
 - **Concurrencia en Numeración**: Manejo controlado de códigos de error PostgreSQL `23505` (unique violation) y `40001` (serialization failure) mediante reintentos automáticos con backoff exponencial suave.
 - **Cambio de Año Calendario**: El correlativo debe reiniciarse automáticamente a `001-AAAA` al registrar la primera convocatoria de un nuevo año lectivo/calendario.
 - **Doble Envío / Idempotencia**: Detección de solicitudes repetidas para evitar la creación de convocatorias duplicadas idénticas en la misma fecha y lugar.
-- **Expiración de Periodo de Gracia**: Si tras 30 días de gracia no se remite el informe de seguimiento, el sistema escala el expediente para revocatoria o suspensión ética por Presidencia.
+- ~~**Expiración de Periodo de Gracia**: Si tras 30 días de gracia no se remite el informe de seguimiento, el sistema escala el expediente.~~ → **ELIMINADO 08/12/2026**: el vencimiento va directo a `VENCIDO`; sin gracia automática. La suspensión es una decisión del comité (Anexo 26).
 
 ---
 

@@ -10,9 +10,9 @@
 
 ## Leyenda de Notaciones
 - `[P]`: Tarea ejecutable en paralelo con otras del mismo bloque (sin dependencias cruzadas).
-- `EARS 1`: Pre-llenado de agenda (Inicio 30 días, Avances, Renovación 60 días antes, Cierre 60 días) y edición libre por Presidencia.
+- `EARS 1`: Pre-llenado de agenda (Inicio 30 días, Avances, Renovación 60 días antes, Cierre 60 días) y configuración por la Secretaría al emitir la carta.
 - `EARS 2`: Recepción de Anexo 18 (Avances) y Anexo 8 (Cierre Final).
-- `EARS 3`: Alertas preventivas parametrizadas según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y cambio a `VENCIDO`/`SUSPENDIDO` con 30 días de gracia.
+- `EARS 3`: Alertas preventivas parametrizadas según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y cambio directo a `VENCIDO` + aviso a la Secretaría al vencer el plazo. Sin gracia automática (decisión 08/12/2026).
 
 ---
 
@@ -51,7 +51,7 @@
 - **Cobertura Plan**: Sección 4 (Algoritmo A.1), `EARS 1`
 
 ### Task T005 [P]
-- **Descripción**: Escribir prueba unitaria en ROJO para la personalización de la agenda por la Presidencia.
+- **Descripción**: Escribir prueba unitaria en ROJO para la configuración de la agenda por la Secretaría al emitir la carta.
 - **Archivos Afectados**: `src/modules/follow-up/application/services/update-schedule.use-case.spec.ts`
 - **Dependencias**: T001
 - **Cobertura Plan**: Sección 4 (Algoritmo A.2), `EARS 1`
@@ -63,7 +63,7 @@
 - **Cobertura Plan**: Sección 4 (Algoritmos), `EARS 2`
 
 ### Task T007 [P]
-- **Descripción**: Escribir prueba unitaria en ROJO para la auditoría de alertas preventivas por hito según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y el paso a `VENCIDO`/`SUSPENDIDO` con activación del contador de 30 días de gracia.
+- **Descripción**: Escribir prueba unitaria en ROJO para la auditoría de alertas preventivas por hito según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y el cambio directo a `VENCIDO` + aviso a la Secretaría al vencer el plazo (sin gracia, sin SUSPENDIDO automático).
 - **Archivos Afectados**: `src/modules/follow-up/application/services/audit-deliverable-grace.service.spec.ts`
 - **Dependencias**: T001
 - **Cobertura Plan**: Sección 4 (Algoritmos B y C), `EARS 3`
@@ -91,7 +91,7 @@
 - **Cobertura Plan**: Sección 4, `EARS 2`
 
 ### Task T011
-- **Descripción**: Implementar `AuditDeliverableGraceService` respondiendo a la prueba T007 (alertas preventivas, paso a `VENCIDO`/`SUSPENDIDO`, 30 días de gracia y revocatoria si expira la gracia).
+- **Descripción**: Implementar `CheckDeliverableDeadlinesService` respondiendo a la prueba T007 (alertas preventivas, cambio directo a `VENCIDO` y notificación a la Secretaría al expirar el plazo; sin gracia automática).
 - **Archivos Afectados**: `src/modules/follow-up/application/services/audit-deliverable-grace.service.ts`
 - **Dependencias**: T007
 - **Cobertura Plan**: Sección 4 (Algoritmos B y C), `EARS 3`
@@ -101,7 +101,7 @@
 ## Fase 4: API REST, DTOs e Integración de Cron / Job
 
 ### Task T012 [P]
-- **Descripción**: Crear DTO `ConfigureScheduleDto` para la edición de agenda por Presidencia.
+- **Descripción**: Crear DTO `ConfigureScheduleDto` para la configuración de agenda por la Secretaría al emitir la carta.
 - **Archivos Afectados**: `src/modules/follow-up/application/dtos/configure-schedule.dto.ts`
 - **Dependencias**: T001
 - **Cobertura Plan**: Sección 5 (Contrato API REST)
@@ -129,7 +129,7 @@
 ## Fase 5: Pruebas E2E y Verificación Obligatoria
 
 ### Task T016
-- **Descripción**: Crear prueba E2E `follow-up.e2e-spec.ts` probando la edición de agenda por Presidencia, la recepción del Anexo 18 y el cambio a `VENCIDO` tras vencer la fecha límite.
+- **Descripción**: Crear prueba E2E `follow-up.e2e-spec.ts` probando la configuración de agenda por Secretaría, la recepción del Anexo 17 y el cambio directo a `VENCIDO` tras vencer la fecha límite (sin gracia).
 - **Archivos Afectados**: `test/follow-up.e2e-spec.ts`
 - **Dependencias**: T015
 - **Cobertura Plan**: Sección 7 (Estrategia E2E), `EARS 1`, `EARS 2`, `EARS 3`
@@ -179,7 +179,7 @@
 - **Dependencias**: Ninguna (esta tarea es prerrequisito de `TSK-015-N01` y `TSK-015-N02` para offsets configurables, y de PR-C para feriados)
 - **Descripción**: Crear la tabla `sistema.parametros_sistema` y su entidad/servicio en NestJS para almacenar parámetros configurables del sistema. Sembrar los valores iniciales derivados de las constantes en `deadline-rules.ts`.
   - **Hallazgo Paso 1 (b)**: No existe ninguna entidad, repositorio ni servicio para `sistema.parametros_sistema` en el código actual (búsqueda en `src/` sin resultados). Las tareas `TSK-015-N01` y `TSK-015-N02` que requieren leer offsets desde configuración quedan bloqueadas hasta que esta tarea esté completa.
-  - Parámetros mínimos a sembrar: `alerta_offsets_dias` ([7, 1]), `alerta_renovacion_offsets_dias` ([90, 60, 15]), `plazo_gracia_seguimiento_dias` (30), `dias_max_sin_convocatoria` (8), `plazo_revision_oficio_dias` (8).
+  - Parámetros mínimos a sembrar: `alerta_offsets_dias` ([7, 1]), `alerta_renovacion_offsets_dias` ([90, 60, 15]), `dias_max_sin_convocatoria` (8), `plazo_revision_oficio_dias` (8). (`plazo_gracia_seguimiento_dias` no se usa en la fase 1.)
   - Feriados del Ecuador 2026: **Pendiente de verificar** — lista oficial de feriados a obtener de fuente autorizada (IESS/gobierno) antes de sembrar.
 - **Tests**: Prueba unitaria del servicio de lectura de parámetros; verificación de migración (`up`/`down`).
 - **Criterio "Hecho cuando:"**: `SystemParamsService.get(key)` retorna el valor sembrado para los parámetros numéricos; la tabla `sistema.parametros_sistema` existe con los 5 parámetros del flujo de evaluación: `plazo_subsanacion_documental_dias`, `plazo_revision_oficio_dias`, `entrega_evaluacion_dias_habiles_tras_reunion`, `evaluador_urgente_umbral_dias` (PR-C1) y `plazo_condicion_dias` (PR-C2). Los parámetros tipo array (`alerta_offsets_dias`, `alerta_renovacion_offsets_dias`) se difieren a `TSK-015-N01`, que extenderá el esquema de valor para soportar arrays.
@@ -223,7 +223,7 @@
     - `evaluador_urgente_umbral_dias` = 2 (RF-09.1) — valor provisional, **pendiente de confirmar con presidente/secretaria** — fallback: `EVALUADOR_URGENTE_UMBRAL_DIAS` ✅ C1
     - `alerta_offsets_dias` = [7, 1] (RF-ALR) 🔲 C5 (TSK-015-N01, requiere soporte array)
     - `alerta_renovacion_offsets_dias` = [90, 60, 15] (RF-16.1) 🔲 C5 (TSK-015-N01, requiere soporte array)
-    - `plazo_gracia_seguimiento_dias` = 30 (RF-15.2) — fallback: `PLAZO_GRACIA_SEGUIMIENTO_DIAS` 🔲 C5
+    - `plazo_gracia_seguimiento_dias` — **no se usa en la fase 1** (vencimiento directo a VENCIDO; decisión 08/12/2026)
     - `plazo_informe_inicio_dias` = 30 (RF-15.1) — fallback: `PLAZO_INFORME_INICIO_DIAS` 🔲 C5
     - `dias_max_sin_convocatoria` = 8 (RF-12.7(d)) — fallback: `DIAS_MAX_SIN_CONVOCATORIA` 🔲 C4
     - **`DIAS_ALERTA_NORMATIVO_SIN_CONVOCATORIA`**: sin valor definido aún — **parametrizable, valor pendiente de confirmación con presidente/secretaria** 🔲 C4
@@ -1683,15 +1683,15 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
-### TSK-016-SG05: `PUT /api/follow-up/protocols/:id/schedule` — editar agenda (Presidencia/Secretaría)
+### TSK-016-SG05: `PUT /api/follow-up/protocols/:id/schedule` — configurar agenda (Secretaría al emitir la carta)
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG04
-- **Descripción**: Endpoint que permite a Presidencia o Secretaría modificar las fechas de vencimiento de los hitos antes de que el protocolo inicie la ejecución. No permite cambiar `tipo_hito`.
+- **Descripción**: Endpoint que permite a la Secretaría configurar las fechas de vencimiento de los hitos al emitir la carta. No permite cambiar `tipo_hito`.
 - **Requisito**: RF-15.1
 - **Archivos afectados**:
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (PUT `:id/schedule`)
   - Acción CREAR: `src/modules/follow-up/application/use-cases/update-schedule.use-case.ts`
-- **Tests**: E2E: Presidencia puede editar fechas; Investigador recibe 403; fechas anteriores a hoy son rechazadas
+- **Tests**: E2E: Secretaría puede configurar fechas; Investigador recibe 403; fechas anteriores a hoy son rechazadas
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
 
 ---
@@ -1712,12 +1712,12 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ### TSK-016-SG07: `POST /api/follow-up/protocols/:id/deliverables/:deliverableId/submit` — subida de informe
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG06
-- **Descripción**: El investigador sube el PDF del informe al hito correspondiente. El sistema valida que el hito esté `PENDIENTE` o `VENCIDO_EN_GRACIA`; si está `VENCIDO`, responde 409. Registra en `informes_entregados` y cambia el estado del hito a `PRESENTADO`.
+- **Descripción**: El investigador sube el PDF del informe al hito correspondiente. El sistema valida que el hito esté `PENDIENTE`; si está `VENCIDO`, responde 409. Registra en `informes_entregados` y cambia el estado del hito a `PRESENTADO`.
 - **Requisito**: RF-15.2 (Criterio EARS RF-15.2)
 - **Archivos afectados**:
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
   - Acción CREAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.ts`
-- **Tests**: E2E: hito PENDIENTE → estado PRESENTADO; hito VENCIDO → 409 con mensaje en español; solo el investigador del protocolo puede subir
+- **Tests**: E2E: hito PENDIENTE → estado PRESENTADO; hito VENCIDO → 409 con mensaje en español; solo el investigador del protocolo puede subir; hito previamente VENCIDO no acepta subida
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
 
 ---
@@ -1758,14 +1758,14 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
-### TSK-016-SG11: Proceso de vencimiento (PENDIENTE → VENCIDO_EN_GRACIA → VENCIDO)
+### TSK-016-SG11: Proceso de vencimiento (PENDIENTE → VENCIDO directo)
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG03
-- **Descripción**: Cron diario que detecta hitos `PENDIENTE` con `fecha_vencimiento` pasada y los cambia a `VENCIDO_EN_GRACIA`, notificando a la Secretaría. Si el plazo de gracia (`plazo_gracia_seguimiento_dias`, inicial 30) vence sin entrega, el hito pasa a `VENCIDO`.
+- **Descripción**: Cron diario que detecta hitos `PENDIENTE` con `fecha_vencimiento` pasada y los cambia directamente a `VENCIDO`, bloqueando la subida y notificando a la Secretaría. No hay paso intermedio VENCIDO_EN_GRACIA; el parámetro `plazo_gracia_seguimiento_dias` no se usa en la fase 1 (decisión 08/12/2026).
 - **Requisito**: RF-15.5 (Criterio EARS RF-15.5)
 - **Archivos afectados**:
   - Acción CREAR: `src/modules/follow-up/application/use-cases/check-deliverable-deadlines.use-case.ts`
-- **Tests**: unitario: hito con `fecha_vencimiento` pasada → `VENCIDO_EN_GRACIA`; hito en gracia con plazo expirado → `VENCIDO`; hito PRESENTADO no cambia
+- **Tests**: unitario: hito `PENDIENTE` con `fecha_vencimiento` pasada → `VENCIDO`; Secretaría notificada; hito `PRESENTADO` no cambia; hito `APROBADO` no cambia
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
 
 ---
@@ -1773,7 +1773,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ### TSK-016-SG12: Dashboard — fila "Informe no entregado" (RF-ALR.f)
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG11
-- **Descripción**: Añadir la fila «Informe no entregado» en el dashboard de pendientes (RF-ALR.f): cuenta protocolos con al menos un hito en estado `VENCIDO` o `VENCIDO_EN_GRACIA`. Acceso: Secretaría.
+- **Descripción**: Añadir la fila «Informe no entregado» en el dashboard de pendientes (RF-ALR.f): cuenta protocolos con al menos un hito en estado `VENCIDO`. Acceso: Secretaría.
 - **Requisito**: RF-ALR.f
 - **Archivos afectados**: a determinar en Paso 0 (depende del módulo de dashboard existente)
 - **Tests**: E2E: protocolo con hito VENCIDO aparece en la fila; protocolo con todos los hitos en orden no aparece
