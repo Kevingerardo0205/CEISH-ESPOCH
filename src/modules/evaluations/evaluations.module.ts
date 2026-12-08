@@ -183,12 +183,18 @@ import {
       useFactory: (
         repo: IEvaluationRepository,
         mailer: MailerNotificationAdapter,
+        conflicts: ConflictOfInterestService,
       ): ReassignEvaluatorUseCase =>
         new ReassignEvaluatorUseCase(
           repo,
           buildEvaluatorAssignedBridge(mailer, 'PR-G'),
+          conflicts,
         ),
-      inject: [IEvaluationRepository, MailerNotificationAdapter],
+      inject: [
+        IEvaluationRepository,
+        MailerNotificationAdapter,
+        ConflictOfInterestService,
+      ],
     },
     {
       provide: SubmitEvaluationUseCase,

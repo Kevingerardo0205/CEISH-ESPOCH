@@ -22,7 +22,12 @@ import {
 } from '../../domain/enums/assignment-status.enum';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
 import { AssignmentHistoryOrmEntity } from '../../infrastructure/database/entities/assignment-history.orm-entity';
-import { EvaluatorEnrichmentInfo } from '../../domain/ports/evaluation.repository.port';
+import {
+  EvaluatorEnrichmentInfo,
+  ReplenishmentContext,
+} from '../../domain/ports/evaluation.repository.port';
+import type { ConflictOfInterestService } from '../services/conflict-of-interest.service';
+import { rejectResearchTeamMembers } from './research-team-conflict';
 
 export interface IReassignmentRepository {
   findAssignmentById(
@@ -50,6 +55,9 @@ export interface IReassignmentRepository {
     evaluatorId: number,
     protocolId: number,
   ): Promise<EvaluatorEnrichmentInfo | null>;
+  findReplenishmentContext?(
+    protocolId: number,
+  ): Promise<ReplenishmentContext | null>;
 }
 
 export interface IEventEmitter {
@@ -100,6 +108,10 @@ export class ReassignEvaluatorUseCase {
   constructor(
     private readonly reassignmentRepository: IReassignmentRepository,
     private readonly eventEmitter: IEventEmitter,
+    private readonly conflicts: Pick<
+      ConflictOfInterestService,
+      'checkConflict'
+    >,
   ) {}
 
   /**
@@ -191,6 +203,18 @@ export class ReassignEvaluatorUseCase {
         'El evaluador reemplazante no puede ser el mismo que el evaluador saliente cuando el motivo es conflicto de interés.',
       );
     }
+
+    // RF-14.16 (TSK-015-DT20): el reemplazante no puede ser del equipo investigador → 409
+    const protocolId = Number(currentAssignment.protocolId);
+    const context = this.reassignmentRepository.findReplenishmentContext
+      ? await this.reassignmentRepository.findReplenishmentContext(protocolId)
+      : null;
+    await rejectResearchTeamMembers(
+      protocolId,
+      [numReplacementId],
+      context?.principalInvestigatorId ?? null,
+      this.conflicts,
+    );
 
     // Validación 1: El evaluador de reemplazo no debe estar ya asignado activamente a esta versión
     if (this.reassignmentRepository.findActiveAssignmentsByVersionId) {
