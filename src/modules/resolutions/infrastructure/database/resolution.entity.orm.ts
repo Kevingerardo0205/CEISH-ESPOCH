@@ -55,6 +55,13 @@ export class ResolutionOrmEntity {
   @Column({ name: 'archivo_carta_pdf', length: 500, nullable: true })
   letterFilePath?: string;
 
+  @Column({
+    name: 'fecha_vencimiento_aprobacion',
+    type: 'date',
+    nullable: true,
+  })
+  fechaVencimientoAprobacion?: Date;
+
   @Column({ name: 'creado_por', nullable: true })
   createdByUserId?: number;
 
