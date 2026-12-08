@@ -1630,17 +1630,49 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
-### TSK-016-SG01: Enviar periodicidad desde la carta firmada (prerequisito de todo el seguimiento)
-- **Estado**: PENDIENTE
+### TSK-016-SG01: Guardar la periodicidad de seguimiento desde la carta de aprobación (backend; prerequisito de todo el seguimiento)
+- **Estado**: HECHA (rama `feat/SG01-periodicidad-carta`; resultados del 08/12/2026 abajo)
 - **Prioridad**: CRÍTICA — bloquea SG02-SG14
-- **Descripción**: El frontend ya tiene `periodicidadSeleccionada` (signal en `resolution-generator.page.ts:573`) pero nunca lo envía al backend en el flujo nuevo de carta (`cartas-firmadas.service.ts`). La columna `resolucion.resoluciones.periodo_seguimiento_dias` siempre queda NULL. Esta tarea conecta el frontend con el backend sin migración de esquema (la columna ya existe).
-- **Requisito**: RF-15.1 (campo `periodo_seguimiento_dias`)
-- **Archivos afectados (backend)**:
-  - Acción EDITAR: `src/modules/resolutions/application/services/cartas-firmadas.service.ts` — leer `followUpPeriodDays` del payload (ya mapeado en `CreateResolutionPayload`) y persistirlo en `resolucion.resoluciones` (hoy hardcodeado a NULL en línea ~1114)
-- **Archivos afectados (frontend, solo lectura)**:
-  - Verificar: `src/features/resolutions/presentation/pages/resolution-generator/resolution-generator.page.ts` — confirmar que `periodicidadSeleccionada` se convierte a días y se incluye en el payload `followUpPeriodDays` antes de llamar al backend
-- **Tests**: unitario en `cartas-firmadas.service.spec.ts`: cuando el payload incluye `followUpPeriodDays`, la resolución creada tiene ese valor; cuando no lo incluye, queda NULL
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; test unitario pasa; `resolucion.resoluciones.periodo_seguimiento_dias` recibe el valor enviado
+- **División (08/12/2026)**: SG01 se divide en **SG01** (backend, esta tarea) y **SG01b** (frontend). El retiro del selector de `resolution-generator` va en una tarea aparte del frontend.
+- **Descripción**: el registro de la carta firmada (`RegistrarCartaFirmadaDto`, `cartas-firmadas.service.ts`) no recibe la periodicidad, y `puenteResoluciones` escribe `periodo_seguimiento_dias = NULL` en el INSERT y en el UPDATE. Sin migración (la columna ya existe).
+- **Requisito**: RF-15.1 v1.7.28 (periodicidad en el registro de la carta)
+- **Decisiones de la usuaria (08/12/2026)**:
+  - Campo nuevo opcional `followUpPeriodDays?: number` en `RegistrarCartaFirmadaDto`; solo 90, 180 o 365. Otro valor → 400 «La periodicidad debe ser de 90, 180 o 365 días.».
+  - Solo con resultado `APROBADO_DEFINITIVO`; con otro resultado → 400 «La periodicidad solo aplica a la carta de aprobación definitiva.».
+  - Con `APROBADO_DEFINITIVO`, `puenteResoluciones` guarda el valor; sin él queda NULL (el respaldo del tipo de estudio es de SG03).
+  - Reemplazo: el valor nuevo reemplaza al anterior; sin valor se conserva el que había.
+  - Valores en una sola constante (`PERIODOS_SEGUIMIENTO_DIAS`, `src/shared/deadlines/deadline-rules.ts`) usada por el DTO.
+  - El legacy `POST /resolutions` no se toca.
+- **Archivos afectados**:
+  - Acción EDITAR: `src/shared/deadlines/deadline-rules.ts` — constante `PERIODOS_SEGUIMIENTO_DIAS`
+  - Acción EDITAR: `src/modules/resolutions/application/dtos/cartas-firmadas.dto.ts` — campo `followUpPeriodDays`
+  - Acción EDITAR: `src/modules/resolutions/application/services/cartas-firmadas.service.ts` — restricción al aprobado definitivo y escritura en `puenteResoluciones`
+  - Acción EDITAR: `src/modules/resolutions/application/services/cartas-firmadas.service.spec.ts`, `test/cartas-firmadas.e2e-spec.ts`
+- **Tests**: unitarios (90 → 90; sin campo → NULL; 120 → 400; con condición o no aprobado con el campo → 400; reemplazo con valor nuevo → se actualiza; reemplazo sin valor → se conserva). E2E: carta aprobada con 180 → columna 180; valor no permitido → 400.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E de cartas pasan; mutaciones detectadas.
+- [x] **Resultados (08/12/2026)**. Commits: `b4fb3e6` (docs), `cad9bd2` (código y pruebas).
+  - Línea base (Paso 0): `tsc` con 2 errores preexistentes; 89 suites y 1395 pruebas unitarias.
+  - Verificación, dos rondas con resultados iguales:
+    - `npx tsc --noEmit`: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048).
+    - `npx jest`: `Test Suites: 89 passed, 89 total`; `Tests: 1402 passed, 1402 total` (+7 pruebas SG01-U-01 a SG01-U-07).
+    - E2E `cartas-firmadas`: `Tests: 31 passed, 31 total` (+1 prueba del 400 y aserciones de la columna en 180 y de su conservación en el reemplazo).
+    - E2E `cartas-firmadas-solicitudes`: `Tests: 13 passed, 13 total`.
+    - E2E `ciclo-v1-completo`: `Tests: 1 todo, 59 passed, 60 total` (corrida a las 13:06 y 13:15 de Ecuador, antes de las 19:00 de DT-22; la prueba 6 pasó).
+  - ESLint sobre los 5 archivos tocados: 0 problemas (en `dev` también 0).
+  - Mutaciones (cada una revertida editando; `git diff --stat` igual al original después de revertir):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: código anterior en `puenteResoluciones` (`periodo_seguimiento_dias = NULL` en el UPDATE y `NULL` en el INSERT) | Ya no guarda la periodicidad ni la conserva | Unitarias: SG01-U-01, SG01-U-02, SG01-U-06, SG01-U-07. E2E: «201 registra la versión 1, fija estado 17 y envía el correo sin adjuntos extra» y «201 registra la versión 2 con motivo, deja la 1 no vigente y el protocolo sigue en 17» | Unitarias `Tests: 4 failed, 70 passed, 74 total`; E2E `Tests: 2 failed, 29 passed, 31 total` |
+| M2: sin `@IsIn(PERIODOS_SEGUIMIENTO_DIAS)` en el DTO | Acepta cualquier número | Unitaria: SG01-U-03. E2E: «400 si followUpPeriodDays no es 90, 180 ni 365 (TSK-016-SG01)» | Unitarias `Tests: 1 failed, 73 passed, 74 total`; E2E `Tests: 1 failed, 30 passed, 31 total` |
+| M3: sin la restricción a `APROBADO_DEFINITIVO` (condición en `false`) | Acepta la periodicidad con condición o no aprobado | Unitarias: SG01-U-04, SG01-U-05 | `Tests: 2 failed, 72 passed, 74 total` |
+
+  - Notas: en el UPDATE, `COALESCE($4::int, periodo_seguimiento_dias)` conserva el valor anterior cuando el reemplazo no trae el campo. Con otro resultado el campo nunca llega (400), y la primera carta con una fila legacy en `resoluciones` ya responde 409 (bloqueo legacy), así que la columna sigue en NULL para esos resultados. NO EJECUTADO: controles de residuos y convocatorias huérfanas en `ceish_test_db` (requieren credenciales de la base; las suites limpian lo que crean).
+
+### TSK-016-SG01b: Selector de periodicidad en la etapa de resolución (frontend, repo aparte)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG01
+- **Descripción**: selector de periodicidad (90, 180, 365 días) en `resolution-stage`, visible solo cuando el resultado es aprobado definitivo; envía `followUpPeriodDays` en el registro de la carta. El retiro del selector de `resolution-generator` (`periodicidadSeleccionada`) va en una tarea aparte.
 
 ---
 

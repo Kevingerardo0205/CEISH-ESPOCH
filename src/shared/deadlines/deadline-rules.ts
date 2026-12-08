@@ -53,6 +53,12 @@ export const ALERTA_OFFSETS_DIAS = [7, 1] as const;
 /** RF-16.1 (spec-003): Offsets en días para alertas preventivas de renovación. */
 export const ALERTA_RENOVACION_OFFSETS_DIAS = [90, 60, 15] as const;
 
+/**
+ * RF-15.1 v1.7.28 (spec-003, TSK-016-SG01): periodicidades de seguimiento admitidas en la carta de
+ * aprobación definitiva, en días (cada 3 meses, cada 6 meses o anual; el PET no permite más de un año).
+ */
+export const PERIODOS_SEGUIMIENTO_DIAS = [90, 180, 365] as const;
+
 /** RF-15.2 / RF-16.1 (spec-003): Días de gracia antes de pasar a VENCIDO / SUSPENDIDO. */
 export const PLAZO_GRACIA_SEGUIMIENTO_DIAS = 30 as const;
 

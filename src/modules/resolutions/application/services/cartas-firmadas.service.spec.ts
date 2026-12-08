@@ -9,6 +9,10 @@ import { VersionSubsanacionService } from './version-subsanacion.service';
 import { IStorageService } from '../../../../shared/storage/domain/ports/storage.service.port';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import { Permission } from '../../../../shared/enums/permission.enum';
+import 'reflect-metadata';
+import { validate } from 'class-validator';
+import { plainToInstance } from 'class-transformer';
+import { RegistrarCartaFirmadaDto } from '../dtos/cartas-firmadas.dto';
 
 /** TSK-015-N09 — pruebas unitarias de CartasFirmadasService (RF-17.2, RF-17.4, RF-17.7 v1.6.6). */
 
@@ -1483,5 +1487,166 @@ describe('CartasFirmadasService — aviso de evaluadores omitidos (TSK-015-N28-6
 
       expect(vs.notifyFloor).not.toHaveBeenCalled();
     });
+  });
+});
+
+/** TSK-016-SG01 (RF-15.1 v1.7.28): periodicidad de seguimiento en la carta de aprobación. */
+describe('CartasFirmadasService — periodicidad de seguimiento (TSK-016-SG01)', () => {
+  const MENSAJE_SOLO_DEFINITIVO =
+    'La periodicidad solo aplica a la carta de aprobación definitiva.';
+
+  /** Puente: simula la fila de resoluciones de la versión (reemplazo) y captura sus escrituras. */
+  function conPuente(base: Handler, existente: boolean): Handler {
+    return (sql, params) => {
+      if (
+        sql.includes('FROM resolucion.resoluciones WHERE version_id = $1') &&
+        sql.includes('FOR UPDATE')
+      ) {
+        return existente ? [{ id: 44 }] : [];
+      }
+      return base(sql, params);
+    };
+  }
+
+  function escrituraPuente(query: jest.Mock): {
+    sql: string;
+    params: unknown[];
+  } {
+    const llamada = query.mock.calls.find(([sql]) =>
+      /(INSERT INTO|UPDATE)\s+resolucion\.resoluciones/.test(String(sql)),
+    ) as [string, unknown[]] | undefined;
+    if (!llamada) throw new Error('sin escritura en resolucion.resoluciones');
+    return { sql: llamada[0], params: llamada[1] };
+  }
+
+  const REEMPLAZO = {
+    claveArchivo: CLAVE_V2,
+    motivoReemplazo: 'Corrección de la periodicidad',
+  };
+
+  it('SG01-U-01: aprobado definitivo con 90 → la resolución se inserta con 90', async () => {
+    const { svc, qr } = servicio(conPuente(escenario(DEFINITIVO_IO), false));
+    const vista = await svc.registrar(
+      'conv',
+      CP,
+      { ...CARTA_V1, followUpPeriodDays: 90 },
+      7,
+    );
+    expect(vista.resultado).toBe('APROBADO_DEFINITIVO');
+    const { sql, params } = escrituraPuente(qr.query);
+    expect(sql).toContain('INSERT INTO resolucion.resoluciones');
+    expect(sql).toMatch(/VALUES \(\$1, \$2, \$3, \$4, 1, \$5, \$6\)/);
+    expect(params).toEqual([5, 9, 1, null, 90, 7]);
+    expect(qr.commitTransaction).toHaveBeenCalled();
+  });
+
+  it('SG01-U-02: aprobado definitivo sin el campo → periodo_seguimiento_dias NULL', async () => {
+    const { svc, qr } = servicio(conPuente(escenario(DEFINITIVO_IO), false));
+    await svc.registrar('conv', CP, CARTA_V1, 7);
+    const { sql, params } = escrituraPuente(qr.query);
+    expect(sql).toContain('INSERT INTO resolucion.resoluciones');
+    expect(params[4]).toBeNull();
+  });
+
+  it('SG01-U-03: valor no permitido (120) → 400 con el mensaje; 90, 180 y 365 se aceptan', async () => {
+    const errores = await validate(
+      plainToInstance(RegistrarCartaFirmadaDto, {
+        claveArchivo: CLAVE_V1,
+        followUpPeriodDays: 120,
+      }),
+    );
+    const error = errores.find((e) => e.property === 'followUpPeriodDays');
+    expect(Object.values(error?.constraints ?? {})).toEqual([
+      'La periodicidad debe ser de 90, 180 o 365 días.',
+    ]);
+    for (const dias of [90, 180, 365]) {
+      const ok = await validate(
+        plainToInstance(RegistrarCartaFirmadaDto, {
+          claveArchivo: CLAVE_V1,
+          followUpPeriodDays: dias,
+        }),
+      );
+      expect(ok).toEqual([]);
+    }
+  });
+
+  it('SG01-U-04: con condición y el campo → 400; no inserta la carta ni crea la v2.0', async () => {
+    const { svc, qr, vs } = servicio(
+      conSolicitudes(conPuente(escenario(CONDICION_IO), false), {}),
+    );
+    const promesa = svc.registrar(
+      'conv',
+      CP,
+      {
+        ...CARTA_V1,
+        followUpPeriodDays: 180,
+        solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }],
+      },
+      7,
+    );
+    await expect(promesa).rejects.toThrow(BadRequestException);
+    await expect(promesa).rejects.toThrow(MENSAJE_SOLO_DEFINITIVO);
+    const sqls = qr.query.mock.calls.map(([sql]) => String(sql));
+    expect(
+      sqls.some((s) => s.includes('INSERT INTO resolucion.cartas_firmadas')),
+    ).toBe(false);
+    expect(vs.crearSiguiente).not.toHaveBeenCalled();
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+  });
+
+  it('SG01-U-05: no aprobado con el campo → 400; no inserta la carta', async () => {
+    const { svc, qr } = servicio(conPuente(escenario(NO_APROBADO_IO), false));
+    const promesa = svc.registrar(
+      'conv',
+      CP,
+      { ...CARTA_V1, followUpPeriodDays: 365 },
+      7,
+    );
+    await expect(promesa).rejects.toThrow(BadRequestException);
+    await expect(promesa).rejects.toThrow(MENSAJE_SOLO_DEFINITIVO);
+    const sqls = qr.query.mock.calls.map(([sql]) => String(sql));
+    expect(
+      sqls.some((s) => s.includes('INSERT INTO resolucion.cartas_firmadas')),
+    ).toBe(false);
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+  });
+
+  it('SG01-U-06: reemplazo con valor nuevo → el UPDATE escribe el valor nuevo', async () => {
+    const { svc, qr } = servicio(
+      conPuente(
+        escenario({ tipo: 'IO', vigente: 'APROBADO_DEFINITIVO', maximo: 1 }),
+        true,
+      ),
+    );
+    await svc.registrar(
+      'conv',
+      CP,
+      { ...REEMPLAZO, followUpPeriodDays: 365 },
+      7,
+    );
+    const { sql, params } = escrituraPuente(qr.query);
+    expect(sql).toContain('UPDATE resolucion.resoluciones');
+    expect(sql).toContain(
+      'periodo_seguimiento_dias = COALESCE($4::int, periodo_seguimiento_dias)',
+    );
+    expect(params).toEqual([44, 1, null, 365]);
+  });
+
+  it('SG01-U-07: reemplazo sin valor → el UPDATE conserva el periodo anterior (COALESCE con NULL)', async () => {
+    const { svc, qr } = servicio(
+      conPuente(
+        escenario({ tipo: 'IO', vigente: 'APROBADO_DEFINITIVO', maximo: 1 }),
+        true,
+      ),
+    );
+    await svc.registrar('conv', CP, REEMPLAZO, 7);
+    const { sql, params } = escrituraPuente(qr.query);
+    expect(sql).toContain('UPDATE resolucion.resoluciones');
+    expect(sql).toContain(
+      'periodo_seguimiento_dias = COALESCE($4::int, periodo_seguimiento_dias)',
+    );
+    expect(sql).not.toContain('periodo_seguimiento_dias = NULL');
+    expect(params).toEqual([44, 1, null, null]);
   });
 });
