@@ -312,6 +312,10 @@ describe('Evaluations Assignment Workflow (e2e integration)', () => {
     reassignUseCase = new ReassignEvaluatorUseCase(
       repositoryMock,
       eventEmitterMock,
+      {
+        checkConflict: () =>
+          Promise.resolve({ hasConflict: false, critical: false }),
+      },
     );
     submitUseCase = new SubmitEvaluationUseCase(
       repositoryMock,

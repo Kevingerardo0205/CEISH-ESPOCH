@@ -13,6 +13,7 @@ import { ReassignEvaluatorDto } from '../dtos/evaluator-dtos';
 describe('ReassignEvaluatorUseCase (TSK-002-10)', () => {
   let repositoryMock: any;
   let eventEmitterMock: any;
+  let conflictsMock: any;
   let useCase: ReassignEvaluatorUseCase;
 
   // ORM-like plain object (not instanceof EvaluationAssignmentEntity).
@@ -34,6 +35,13 @@ describe('ReassignEvaluatorUseCase (TSK-002-10)', () => {
       findAssignmentById: jest.fn().mockResolvedValue(ormEntityMock),
       findActiveAssignmentsByVersionId: jest.fn().mockResolvedValue([]),
       hasActiveProfile: jest.fn().mockResolvedValue(true),
+      findReplenishmentContext: jest.fn().mockResolvedValue({
+        protocolCode: 'CEISH-ESPOCH-EI-001-2026',
+        principalInvestigatorId: 40,
+        versionId: 99,
+        versionNumber: 1,
+        receptionStatusId: null,
+      }),
       findEnrichmentInfo: jest.fn().mockResolvedValue({
         evaluatorEmail: 'nuevo.eval@espoch.edu.ec',
         evaluatorFullName: 'Dr. Nuevo Evaluador',
@@ -71,7 +79,16 @@ describe('ReassignEvaluatorUseCase (TSK-002-10)', () => {
     eventEmitterMock = {
       emit: jest.fn(),
     };
-    useCase = new ReassignEvaluatorUseCase(repositoryMock, eventEmitterMock);
+    conflictsMock = {
+      checkConflict: jest
+        .fn()
+        .mockResolvedValue({ hasConflict: false, critical: false }),
+    };
+    useCase = new ReassignEvaluatorUseCase(
+      repositoryMock,
+      eventEmitterMock,
+      conflictsMock,
+    );
   });
 
   it('should successfully execute reassignment transaction with ORM entity (non-dev profileId=8) and emit notification event', async () => {
@@ -559,6 +576,91 @@ describe('ReassignEvaluatorUseCase (TSK-002-10)', () => {
       expect(
         repositoryMock.executeReassignmentTransaction,
       ).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('TSK-015-DT20: el reemplazante no puede ser del equipo investigador (RF-14.16)', () => {
+    const reassignTo = (
+      replacementEvaluatorId: number,
+    ): ReassignEvaluatorDto => ({
+      currentAssignmentId: 101,
+      replacementEvaluatorId,
+      replacementEvaluatorProfile: EvaluatorProfile.JURIDICO,
+      reason: ReassignmentReason.CONFLICTO_INTERES,
+      reasonDescription: 'Prueba DT-20',
+    });
+    const rejection = (promise: Promise<unknown>): Promise<Error> =>
+      promise.then(
+        () => {
+          throw new Error('Se esperaba un rechazo');
+        },
+        (e: Error) => e,
+      );
+
+    it('DT20-U-01: reemplazante del equipo investigador → 409 con su ID, sin reasignar ni escribir historial ni avisar', async () => {
+      conflictsMock.checkConflict.mockResolvedValue({
+        hasConflict: true,
+        critical: true,
+      });
+
+      const error = await rejection(useCase.execute(reassignTo(25), 1));
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.message).toBe(
+        'El evaluador con ID 25 forma parte del equipo investigador del protocolo.',
+      );
+      expect(conflictsMock.checkConflict).toHaveBeenCalledWith(10, 25);
+      expect(
+        repositoryMock.executeReassignmentTransaction,
+      ).not.toHaveBeenCalled();
+      expect(eventEmitterMock.emit).not.toHaveBeenCalled();
+    });
+
+    it('DT20-U-02: el investigador principal sin fila en el equipo → 409', async () => {
+      const error = await rejection(useCase.execute(reassignTo(40), 1));
+
+      expect(repositoryMock.findReplenishmentContext).toHaveBeenCalledWith(10);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.message).toBe(
+        'El evaluador con ID 40 forma parte del equipo investigador del protocolo.',
+      );
+      expect(
+        repositoryMock.executeReassignmentTransaction,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('DT20-U-03: un conflicto institucional no bloquea: la reasignación sigue', async () => {
+      conflictsMock.checkConflict.mockResolvedValue({
+        hasConflict: true,
+        critical: false,
+      });
+
+      const result = await useCase.execute(reassignTo(25), 1);
+
+      expect(
+        repositoryMock.executeReassignmentTransaction,
+      ).toHaveBeenCalledTimes(1);
+      expect(result.newAssignment.evaluatorId).toBe(25);
+    });
+
+    it('DT20-U-04: la guarda N36 responde antes que la revisión del equipo', async () => {
+      const error = await rejection(useCase.execute(reassignTo(15), 1));
+
+      expect(error.message).toBe(
+        'El evaluador reemplazante no puede ser el mismo que el evaluador saliente cuando el motivo es conflicto de interés.',
+      );
+      expect(conflictsMock.checkConflict).not.toHaveBeenCalled();
+    });
+
+    it('DT20-U-05: sin conflicto, la Validación 1 (ya asignado en la versión) responde como antes', async () => {
+      repositoryMock.findActiveAssignmentsByVersionId.mockResolvedValue([
+        { id: 102, evaluatorId: 25, statusId: AssignmentStatus.ASSIGNED },
+      ]);
+
+      await expect(useCase.execute(reassignTo(25), 1)).rejects.toThrow(
+        'El evaluador de reemplazo ya se encuentra asignado a este protocolo.',
+      );
+      expect(conflictsMock.checkConflict).toHaveBeenCalledWith(10, 25);
     });
   });
 

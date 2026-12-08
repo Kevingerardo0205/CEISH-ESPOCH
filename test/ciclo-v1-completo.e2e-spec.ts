@@ -267,6 +267,8 @@ describe('TSK-015-N30 — ciclo completo de la v1 (ceish_test_db)', () => {
       `DELETE FROM evaluacion.evaluacion_respuestas_detalles WHERE evaluacion_id IN (${EVALUACIONES})`,
       `DELETE FROM evaluacion.evaluaciones WHERE asignacion_id IN (${ASIGNACIONES})`,
       `DELETE FROM evaluacion.herencia_evaluadores WHERE version_id IN (${VERSIONES})`,
+      `DELETE FROM evaluacion.asignacion_historial
+        WHERE asignacion_anterior_id IN (${ASIGNACIONES}) OR asignacion_nueva_id IN (${ASIGNACIONES})`,
       `DELETE FROM evaluacion.asignaciones_evaluacion WHERE version_id IN (${VERSIONES})`,
       `DELETE FROM public.protocolo_investigadores WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM public.protocolo_instituciones WHERE protocolo_id IN (${PROTOCOLOS})`,
@@ -1353,6 +1355,65 @@ describe('TSK-015-N30 — ciclo completo de la v1 (ceish_test_db)', () => {
           estado: 409,
           mensaje: `El evaluador con ID ${evaluadores.COI.id} forma parte del equipo investigador del protocolo.`,
           asignaciones: 0,
+        });
+      }, 120_000);
+
+      // TSK-015-DT20 (RF-14.16): la reasignación aplica la misma regla al reemplazante.
+      const reasignarA = async (
+        nombre: string,
+        reemplazanteId: number,
+        opciones: OpcionesCiclo = {},
+      ) => {
+        const c = await cicloV1Hasta(nombre, 'asignado', opciones);
+        const antes = await asignaciones(c.v1Id);
+        const saliente = antes.find(
+          (a) => a.evaluador_id === evaluadores.EVA.id,
+        );
+        if (!saliente) throw new Error('Sin la asignación de EVA');
+        const res = await api()
+          .post('/api/evaluations/reassign')
+          .set(auth('SEC'))
+          .send({
+            currentAssignmentId: saliente.id,
+            replacementEvaluatorId: reemplazanteId,
+            replacementEvaluatorProfile: perfilDe.EVA.valor,
+            reason: 'CONFLICTO_INTERES',
+            reasonDescription: `${PREFIX}DT-20`,
+          });
+        const [historial] = await consulta<{ n: number }>(
+          `SELECT count(*)::int AS n FROM evaluacion.asignacion_historial
+            WHERE asignacion_anterior_id = $1`,
+          [saliente.id],
+        );
+        return {
+          estado: res.status,
+          mensaje: mensaje(res),
+          asignacionesSinCambio:
+            JSON.stringify(await asignaciones(c.v1Id)) ===
+            JSON.stringify(antes),
+          historial: historial.n,
+        };
+      };
+
+      it('DT-20: reasignar proponiendo al co-investigador del mismo protocolo responde 409 sin asignación nueva ni historial', async () => {
+        expect(
+          await reasignarA('reasig-coi', evaluadores.COI.id, {
+            coInvestigador: evaluadores.COI,
+          }),
+        ).toEqual({
+          estado: 409,
+          mensaje: `El evaluador con ID ${evaluadores.COI.id} forma parte del equipo investigador del protocolo.`,
+          asignacionesSinCambio: true,
+          historial: 0,
+        });
+      }, 120_000);
+
+      it('DT-20: reasignar proponiendo al investigador principal responde 409 sin asignación nueva ni historial', async () => {
+        expect(await reasignarA('reasig-ip', investigador.id)).toEqual({
+          estado: 409,
+          mensaje: `El evaluador con ID ${investigador.id} forma parte del equipo investigador del protocolo.`,
+          asignacionesSinCambio: true,
+          historial: 0,
         });
       }, 120_000);
     });

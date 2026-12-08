@@ -27,6 +27,7 @@ import {
   SystemParamsService,
 } from '../../../sistema/application/services/system-params.service';
 import type { ConflictOfInterestService } from '../services/conflict-of-interest.service';
+import { rejectResearchTeamMembers } from './research-team-conflict';
 
 /** Comando interno de asignación por la PRESIDENTE (TSK-002-N52). */
 export interface AssignEvaluatorsCommand {
@@ -237,9 +238,13 @@ export class AssignEvaluatorsUseCase {
     });
 
     // 3. Conflicto de interés (RF-14.16, TSK-015-DT14) → 409 sin crear asignaciones
-    await this.rejectResearchTeamMembers(
+    const context =
+      await this.evaluationRepository.findReplenishmentContext(protocolId);
+    await rejectResearchTeamMembers(
       protocolId,
       resolved.map((r) => r.evaluatorId),
+      context?.principalInvestigatorId ?? null,
+      this.conflicts,
     );
 
     // 4. Comprobaciones del protocolo y guardado en una transacción con bloqueo
@@ -314,38 +319,5 @@ export class AssignEvaluatorsUseCase {
     }
 
     return saved;
-  }
-
-  /**
-   * RF-14.16: rechaza a quien forma parte del equipo investigador del protocolo (conflicto crítico
-   * de `checkConflict`) o es su investigador principal, aunque no tenga fila en el equipo. El
-   * conflicto institucional no bloquea. Revisa a todos antes de responder.
-   */
-  private async rejectResearchTeamMembers(
-    protocolId: number,
-    evaluatorIds: number[],
-  ): Promise<void> {
-    const context =
-      await this.evaluationRepository.findReplenishmentContext(protocolId);
-    const principalInvestigatorId = context?.principalInvestigatorId ?? null;
-    const inConflict: number[] = [];
-    for (const evaluatorId of evaluatorIds) {
-      const conflict = await this.conflicts.checkConflict(
-        protocolId,
-        evaluatorId,
-      );
-      if (
-        evaluatorId === principalInvestigatorId ||
-        (conflict.hasConflict && conflict.critical)
-      ) {
-        inConflict.push(evaluatorId);
-      }
-    }
-    if (inConflict.length === 0) return;
-    throw new ConflictException(
-      inConflict.length === 1
-        ? `El evaluador con ID ${inConflict[0]} forma parte del equipo investigador del protocolo.`
-        : `Los evaluadores con ID ${inConflict.join(', ')} forman parte del equipo investigador del protocolo.`,
-    );
   }
 }
