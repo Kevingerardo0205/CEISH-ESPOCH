@@ -1,4 +1,4 @@
-# Desglose de Tareas de Implementación (TDD): RF-15 Seguimiento Post-Aprobación, Anexo 18 y Anexo 8
+﻿# Desglose de Tareas de Implementación (TDD): RF-15 Seguimiento Post-Aprobación, Anexo 18 y Anexo 8
 
 **Especificación de Referencia:** `specs/003-flujo-mvp/spec.md` (Versión 1.4.1, HU-015, RF-15.1, RF-15.2)  
 **Plan Técnico de Referencia:** `specs/003-flujo-mvp/plan-rf15-seguimiento.md`  
@@ -10,9 +10,9 @@
 
 ## Leyenda de Notaciones
 - `[P]`: Tarea ejecutable en paralelo con otras del mismo bloque (sin dependencias cruzadas).
-- `EARS 1`: Pre-llenado de agenda (Inicio 30 días, Avances, Renovación 60 días antes, Cierre 60 días) y edición libre por Presidencia.
+- `EARS 1`: Pre-llenado de agenda (Inicio 30 días, Avances, Renovación 60 días antes, Cierre 60 días) y configuración por la Secretaría al emitir la carta.
 - `EARS 2`: Recepción de Anexo 18 (Avances) y Anexo 8 (Cierre Final).
-- `EARS 3`: Alertas preventivas parametrizadas según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y cambio a `VENCIDO`/`SUSPENDIDO` con 30 días de gracia.
+- `EARS 3`: Alertas preventivas parametrizadas según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y cambio directo a `VENCIDO` + aviso a la Secretaría al vencer el plazo. Sin gracia automática (decisión 08/12/2026).
 
 ---
 
@@ -51,7 +51,7 @@
 - **Cobertura Plan**: Sección 4 (Algoritmo A.1), `EARS 1`
 
 ### Task T005 [P]
-- **Descripción**: Escribir prueba unitaria en ROJO para la personalización de la agenda por la Presidencia.
+- **Descripción**: Escribir prueba unitaria en ROJO para la configuración de la agenda por la Secretaría al emitir la carta.
 - **Archivos Afectados**: `src/modules/follow-up/application/services/update-schedule.use-case.spec.ts`
 - **Dependencias**: T001
 - **Cobertura Plan**: Sección 4 (Algoritmo A.2), `EARS 1`
@@ -63,7 +63,7 @@
 - **Cobertura Plan**: Sección 4 (Algoritmos), `EARS 2`
 
 ### Task T007 [P]
-- **Descripción**: Escribir prueba unitaria en ROJO para la auditoría de alertas preventivas por hito según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y el paso a `VENCIDO`/`SUSPENDIDO` con activación del contador de 30 días de gracia.
+- **Descripción**: Escribir prueba unitaria en ROJO para la auditoría de alertas preventivas por hito según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y el cambio directo a `VENCIDO` + aviso a la Secretaría al vencer el plazo (sin gracia, sin SUSPENDIDO automático).
 - **Archivos Afectados**: `src/modules/follow-up/application/services/audit-deliverable-grace.service.spec.ts`
 - **Dependencias**: T001
 - **Cobertura Plan**: Sección 4 (Algoritmos B y C), `EARS 3`
@@ -91,7 +91,7 @@
 - **Cobertura Plan**: Sección 4, `EARS 2`
 
 ### Task T011
-- **Descripción**: Implementar `AuditDeliverableGraceService` respondiendo a la prueba T007 (alertas preventivas, paso a `VENCIDO`/`SUSPENDIDO`, 30 días de gracia y revocatoria si expira la gracia).
+- **Descripción**: Implementar `CheckDeliverableDeadlinesService` respondiendo a la prueba T007 (alertas preventivas, cambio directo a `VENCIDO` y notificación a la Secretaría al expirar el plazo; sin gracia automática).
 - **Archivos Afectados**: `src/modules/follow-up/application/services/audit-deliverable-grace.service.ts`
 - **Dependencias**: T007
 - **Cobertura Plan**: Sección 4 (Algoritmos B y C), `EARS 3`
@@ -101,7 +101,7 @@
 ## Fase 4: API REST, DTOs e Integración de Cron / Job
 
 ### Task T012 [P]
-- **Descripción**: Crear DTO `ConfigureScheduleDto` para la edición de agenda por Presidencia.
+- **Descripción**: Crear DTO `ConfigureScheduleDto` para la configuración de agenda por la Secretaría al emitir la carta.
 - **Archivos Afectados**: `src/modules/follow-up/application/dtos/configure-schedule.dto.ts`
 - **Dependencias**: T001
 - **Cobertura Plan**: Sección 5 (Contrato API REST)
@@ -129,7 +129,7 @@
 ## Fase 5: Pruebas E2E y Verificación Obligatoria
 
 ### Task T016
-- **Descripción**: Crear prueba E2E `follow-up.e2e-spec.ts` probando la edición de agenda por Presidencia, la recepción del Anexo 18 y el cambio a `VENCIDO` tras vencer la fecha límite.
+- **Descripción**: Crear prueba E2E `follow-up.e2e-spec.ts` probando la configuración de agenda por Secretaría, la recepción del Anexo 17 y el cambio directo a `VENCIDO` tras vencer la fecha límite (sin gracia).
 - **Archivos Afectados**: `test/follow-up.e2e-spec.ts`
 - **Dependencias**: T015
 - **Cobertura Plan**: Sección 7 (Estrategia E2E), `EARS 1`, `EARS 2`, `EARS 3`
@@ -179,7 +179,7 @@
 - **Dependencias**: Ninguna (esta tarea es prerrequisito de `TSK-015-N01` y `TSK-015-N02` para offsets configurables, y de PR-C para feriados)
 - **Descripción**: Crear la tabla `sistema.parametros_sistema` y su entidad/servicio en NestJS para almacenar parámetros configurables del sistema. Sembrar los valores iniciales derivados de las constantes en `deadline-rules.ts`.
   - **Hallazgo Paso 1 (b)**: No existe ninguna entidad, repositorio ni servicio para `sistema.parametros_sistema` en el código actual (búsqueda en `src/` sin resultados). Las tareas `TSK-015-N01` y `TSK-015-N02` que requieren leer offsets desde configuración quedan bloqueadas hasta que esta tarea esté completa.
-  - Parámetros mínimos a sembrar: `alerta_offsets_dias` ([7, 1]), `alerta_renovacion_offsets_dias` ([90, 60, 15]), `plazo_gracia_seguimiento_dias` (30), `dias_max_sin_convocatoria` (8), `plazo_revision_oficio_dias` (8).
+  - Parámetros mínimos a sembrar: `alerta_offsets_dias` ([7, 1]), `alerta_renovacion_offsets_dias` ([90, 60, 15]), `dias_max_sin_convocatoria` (8), `plazo_revision_oficio_dias` (8). (`plazo_gracia_seguimiento_dias` no se usa en la fase 1.)
   - Feriados del Ecuador 2026: **Pendiente de verificar** — lista oficial de feriados a obtener de fuente autorizada (IESS/gobierno) antes de sembrar.
 - **Tests**: Prueba unitaria del servicio de lectura de parámetros; verificación de migración (`up`/`down`).
 - **Criterio "Hecho cuando:"**: `SystemParamsService.get(key)` retorna el valor sembrado para los parámetros numéricos; la tabla `sistema.parametros_sistema` existe con los 5 parámetros del flujo de evaluación: `plazo_subsanacion_documental_dias`, `plazo_revision_oficio_dias`, `entrega_evaluacion_dias_habiles_tras_reunion`, `evaluador_urgente_umbral_dias` (PR-C1) y `plazo_condicion_dias` (PR-C2). Los parámetros tipo array (`alerta_offsets_dias`, `alerta_renovacion_offsets_dias`) se difieren a `TSK-015-N01`, que extenderá el esquema de valor para soportar arrays.
@@ -223,7 +223,7 @@
     - `evaluador_urgente_umbral_dias` = 2 (RF-09.1) — valor provisional, **pendiente de confirmar con presidente/secretaria** — fallback: `EVALUADOR_URGENTE_UMBRAL_DIAS` ✅ C1
     - `alerta_offsets_dias` = [7, 1] (RF-ALR) 🔲 C5 (TSK-015-N01, requiere soporte array)
     - `alerta_renovacion_offsets_dias` = [90, 60, 15] (RF-16.1) 🔲 C5 (TSK-015-N01, requiere soporte array)
-    - `plazo_gracia_seguimiento_dias` = 30 (RF-15.2) — fallback: `PLAZO_GRACIA_SEGUIMIENTO_DIAS` 🔲 C5
+    - `plazo_gracia_seguimiento_dias` — **no se usa en la fase 1** (vencimiento directo a VENCIDO; decisión 08/12/2026)
     - `plazo_informe_inicio_dias` = 30 (RF-15.1) — fallback: `PLAZO_INFORME_INICIO_DIAS` 🔲 C5
     - `dias_max_sin_convocatoria` = 8 (RF-12.7(d)) — fallback: `DIAS_MAX_SIN_CONVOCATORIA` 🔲 C4
     - **`DIAS_ALERTA_NORMATIVO_SIN_CONVOCATORIA`**: sin valor definido aún — **parametrizable, valor pendiente de confirmación con presidente/secretaria** 🔲 C4
@@ -1619,3 +1619,188 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 9. **Días hábiles (TSK-015-N13)**: AGENTS.md dice que los días hábiles se calculan solo con `BusinessDayCalculator`, pero `protocol-deadline.service.ts` usa un `addBusinessDays` propio (salta fines de semana, sin feriados). Confirmar qué cálculo se usa para `plazo_condicion_dias`.
 10. **Cierre canónico (TSK-015-N16)**: ¿qué permiso protege el cierre (propuesta `PLENO_CERRAR`, solo SECRETARIA) y el cierre pasa la convocatoria a `CONCLUIDA`? Hoy solo el legacy lo hace (`calls.service.ts:472`).
 11. **Conteo previo a la migración de esquema (TSK-015-N08)**: la usuaria corre en `ceish_db` la consulta de conteo de `dictamen_resultado`. Si hay valores no NULL, el CHECK fallaría y se decide antes de aplicar.
+
+---
+
+## Fase 1 — Seguimiento y Renovación (TSK-016-SGxx)
+
+> **Fuente spec**: `specs/003-flujo-mvp/spec.md` v1.7.26, RF-15, RF-16.  
+> **Prerequisito de cualquier tarea SG**: que `periodo_seguimiento_dias` sea enviado desde el frontend y almacenado (TSK-016-SG01).  
+> **Restricción**: solo tareas listadas aquí; no crear módulos, tablas ni endpoints no descritos.
+
+---
+
+### TSK-016-SG01: Enviar periodicidad desde la carta firmada (prerequisito de todo el seguimiento)
+- **Estado**: PENDIENTE
+- **Prioridad**: CRÍTICA — bloquea SG02-SG14
+- **Descripción**: El frontend ya tiene `periodicidadSeleccionada` (signal en `resolution-generator.page.ts:573`) pero nunca lo envía al backend en el flujo nuevo de carta (`cartas-firmadas.service.ts`). La columna `resolucion.resoluciones.periodo_seguimiento_dias` siempre queda NULL. Esta tarea conecta el frontend con el backend sin migración de esquema (la columna ya existe).
+- **Requisito**: RF-15.1 (campo `periodo_seguimiento_dias`)
+- **Archivos afectados (backend)**:
+  - Acción EDITAR: `src/modules/resolutions/application/services/cartas-firmadas.service.ts` — leer `followUpPeriodDays` del payload (ya mapeado en `CreateResolutionPayload`) y persistirlo en `resolucion.resoluciones` (hoy hardcodeado a NULL en línea ~1114)
+- **Archivos afectados (frontend, solo lectura)**:
+  - Verificar: `src/features/resolutions/presentation/pages/resolution-generator/resolution-generator.page.ts` — confirmar que `periodicidadSeleccionada` se convierte a días y se incluye en el payload `followUpPeriodDays` antes de llamar al backend
+- **Tests**: unitario en `cartas-firmadas.service.spec.ts`: cuando el payload incluye `followUpPeriodDays`, la resolución creada tiene ese valor; cuando no lo incluye, queda NULL
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; test unitario pasa; `resolucion.resoluciones.periodo_seguimiento_dias` recibe el valor enviado
+
+---
+
+### TSK-016-SG02: Migración — `seguimiento.agenda_entregables` + `fecha_vencimiento_aprobacion`
+- **Estado**: PENDIENTE
+- **Bloquea**: SG03, SG04, SG05
+- **Descripción**: Crear la tabla `seguimiento.agenda_entregables` (ver modelo en plan-rf15-seguimiento.md § 8) y añadir la columna `fecha_vencimiento_aprobacion DATE NULL` a `resolucion.resoluciones`.
+- **Requisito**: RF-15.1
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/migrations/<timestamp>-create-agenda-entregables.ts`
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/agenda-entregable.orm-entity.ts`
+- **Tests**: la migración aplica y revierte sin error en `ceish_test_db`
+- **Hecho cuando**: `npm run migration:run` sin errores; la tabla existe con columnas y FK correctas; `npm run migration:revert` restaura el estado anterior
+
+---
+
+### TSK-016-SG03: `GenerateScheduleUseCase` — crear agenda al confirmar carta de aprobación
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG01, SG02
+- **Descripción**: Al subir la carta firmada de tipo `APROBADO_DEFINITIVO`, generar automáticamente los hitos de `seguimiento.agenda_entregables` (INFORME_INICIO, INFORME_AVANCE×N, INFORME_FINAL) usando `vigencia_aprobacion_anios`, `periodo_seguimiento_dias` (o `periodicidad_informe_dias` como respaldo) y los plazos de los parámetros. Protocolos EX no reciben agenda.
+- **Requisito**: RF-15.1 (Criterio EARS RF-15.1)
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/generate-schedule.use-case.ts`
+  - Acción EDITAR: `src/modules/resolutions/application/services/cartas-firmadas.service.ts` — invocar `GenerateScheduleUseCase` tras confirmar la carta
+- **Tests**: unitario `generate-schedule.use-case.spec.ts`: protocolo no-EX genera hitos correctos; protocolo EX no genera nada; cuando `periodo_seguimiento_dias` es NULL usa `periodicidad_informe_dias`
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan; al confirmar la carta en test E2E se crean los hitos esperados
+
+---
+
+### TSK-016-SG04: `GET /api/follow-up/protocols/:id/schedule` — agenda del protocolo
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG03
+- **Descripción**: Endpoint que devuelve la lista de hitos de `seguimiento.agenda_entregables` del protocolo, con estado, fecha de vencimiento y datos del informe presentado si lo hay. Acceso: investigador principal ve solo sus hitos; Secretaría y Presidencia ven todos.
+- **Requisito**: RF-15.6
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (GET `:id/schedule`)
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/get-schedule.use-case.ts`
+- **Tests**: E2E: investigador ve solo sus hitos; Secretaría ve todos; 404 si protocolo inexistente
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG05: `PUT /api/follow-up/protocols/:id/schedule` — configurar agenda (Secretaría al emitir la carta)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG04
+- **Descripción**: Endpoint que permite a la Secretaría configurar las fechas de vencimiento de los hitos al emitir la carta. No permite cambiar `tipo_hito`.
+- **Requisito**: RF-15.1
+- **Archivos afectados**:
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (PUT `:id/schedule`)
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/update-schedule.use-case.ts`
+- **Tests**: E2E: Secretaría puede configurar fechas; Investigador recibe 403; fechas anteriores a hoy son rechazadas
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG06: Migración — `seguimiento.informes_entregados`
+- **Estado**: PENDIENTE
+- **Bloquea**: SG07
+- **Descripción**: Crear la tabla `seguimiento.informes_entregados` (ver modelo en plan-rf15-seguimiento.md § 8).
+- **Requisito**: RF-15.2
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/migrations/<timestamp>-create-informes-entregados.ts`
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/informe-entregado.orm-entity.ts`
+- **Tests**: migración aplica y revierte sin error
+- **Hecho cuando**: tabla existe con columnas y FK correctas; `migration:revert` restaura
+
+---
+
+### TSK-016-SG07: `POST /api/follow-up/protocols/:id/deliverables/:deliverableId/submit` — subida de informe
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG06
+- **Descripción**: El investigador sube el PDF del informe al hito correspondiente. El sistema valida que el hito esté `PENDIENTE`; si está `VENCIDO`, responde 409. Registra en `informes_entregados` y cambia el estado del hito a `PRESENTADO`.
+- **Requisito**: RF-15.2 (Criterio EARS RF-15.2)
+- **Archivos afectados**:
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.ts`
+- **Tests**: E2E: hito PENDIENTE → estado PRESENTADO; hito VENCIDO → 409 con mensaje en español; solo el investigador del protocolo puede subir; hito previamente VENCIDO no acepta subida
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG08: Conectar informes en Sección III de la Convocatoria
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG07
+- **Descripción**: La Secretaría puede incluir informes de seguimiento (`PRESENTADO`) en la Sección III de una Convocatoria al Pleno. Requiere análisis de columnas adicionales en `evaluacion.convocatoria_protocolos` (pendiente 9 del spec). Coordinar con RF-09.2.
+- **Requisito**: RF-15.2 (Criterio EARS RF-15.2), RF-09.2
+- **Archivos afectados**: a determinar en Paso 0 (depende del análisis de pendiente #9 del spec)
+- **Tests**: E2E: informe PRESENTADO aparece en Sección III; informe sin PRESENTADO no aparece
+- **Hecho cuando**: spec pendiente #9 cerrado; E2E pasa
+
+---
+
+### TSK-016-SG09: Pronunciamiento del pleno sobre informe de seguimiento
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG08
+- **Descripción**: El pleno emite pronunciamiento sobre un informe de seguimiento: `APROBADO`, `OBSERVADO` o `CIERRE_DEFINITIVO`. Los pronunciamientos `APROBADO` y `CIERRE_DEFINITIVO` cierran el hito. `OBSERVADO` abre un plazo de `plazo_observaciones_seguimiento_dias` días hábiles (inicial 30). Ver Sección 9 pendiente #24 para desenlaces adicionales (informe no válido, condicionamiento) y la discrepancia del plazo en días hábiles vs. calendario.
+- **Requisito**: RF-15.3
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/record-deliverable-verdict.use-case.ts`
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
+- **Tests**: E2E: APROBADO cierra el hito; OBSERVADO abre plazo; CIERRE_DEFINITIVO cierra; pronunciamiento con valor no admitido rechazado con 400
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG10: Alertas de hitos de seguimiento (TSK-015-N01, RF-ALR)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG03
+- **Descripción**: Conectar el cron de alertas (RF-ALR) con los hitos de `agenda_entregables`: enviar aviso `aviso_previo_plazo_dias` días antes del vencimiento y el mismo día. Prerequisito de N01 (seguimiento de alertas parametrizadas).
+- **Requisito**: RF-ALR, RF-15.1
+- **Archivos afectados**:
+  - Acción EDITAR: servicio de alertas existente (a identificar en Paso 0 de esta tarea)
+- **Tests**: unitario: cron dispara alertas en los offsets correctos para hitos PENDIENTE; no dispara para hitos cerrados
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
+
+---
+
+### TSK-016-SG11: Proceso de vencimiento (PENDIENTE → VENCIDO directo)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG03
+- **Descripción**: Cron diario que detecta hitos `PENDIENTE` con `fecha_vencimiento` pasada y los cambia directamente a `VENCIDO`, bloqueando la subida y notificando a la Secretaría. No hay paso intermedio VENCIDO_EN_GRACIA; el parámetro `plazo_gracia_seguimiento_dias` no se usa en la fase 1 (decisión 08/12/2026).
+- **Requisito**: RF-15.5 (Criterio EARS RF-15.5)
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/check-deliverable-deadlines.use-case.ts`
+- **Tests**: unitario: hito `PENDIENTE` con `fecha_vencimiento` pasada → `VENCIDO`; Secretaría notificada; hito `PRESENTADO` no cambia; hito `APROBADO` no cambia
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
+
+---
+
+### TSK-016-SG12: Dashboard — fila "Informe no entregado" (RF-ALR.f)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG11
+- **Descripción**: Añadir la fila «Informe no entregado» en el dashboard de pendientes (RF-ALR.f): cuenta protocolos con al menos un hito en estado `VENCIDO`. Acceso: Secretaría.
+- **Requisito**: RF-ALR.f
+- **Archivos afectados**: a determinar en Paso 0 (depende del módulo de dashboard existente)
+- **Tests**: E2E: protocolo con hito VENCIDO aparece en la fila; protocolo con todos los hitos en orden no aparece
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-016-SG13: Alertas de renovación (TSK-015-N02, RF-16.5 y RF-ALR)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG02 (columna `fecha_vencimiento_aprobacion`)
+- **Descripción**: Cron que envía alertas de renovación a 90, 60 y 15 días antes del vencimiento (`alerta_renovacion_offsets_dias` [90, 60, 15]). Destinatarios: investigador principal y Secretaría. Prerequisito de N02.
+- **Requisito**: RF-16.5, RF-ALR
+- **Archivos afectados**:
+  - Acción CREAR o EDITAR: `RenewalAlertService` (a crear si no existe)
+- **Tests**: unitario: alertas se disparan en los offsets correctos; no se disparan si el protocolo ya tiene renovación aprobada
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
+
+---
+
+### TSK-016-SG14: Flujo de renovación — solicitud, evaluación y extensión de vigencia
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG09, SG13
+- **Descripción**: Implementar el flujo completo de RF-16: (1) El investigador solicita renovación (Anexo 25) entre 90 y 60 días antes del vencimiento, con validación de informes; (2) La Secretaría lleva la solicitud a Sección III; (3) El Pleno pronuncia APROBADO o RECHAZADO; si APROBADO, la vigencia se extiende 1 año y se genera nueva agenda; (4) Si llega el vencimiento sin renovación aprobada, el protocolo pasa a VENCIDO.
+- **Requisito**: RF-16.1 a RF-16.4 (Criterios EARS RF-16.1 y RF-16.4)
+- **Archivos afectados**:
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/request-renewal.use-case.ts`
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/process-renewal-verdict.use-case.ts`
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
+- **Tests**: E2E: solicitud con informes al día y 70 días antes → 201; solicitud con informe VENCIDO → 409; solicitud a 55 días → 409 (fuera de ventana); renovación APROBADA extiende 1 año y crea nueva agenda; vencimiento sin renovación pasa protocolo a VENCIDO
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
