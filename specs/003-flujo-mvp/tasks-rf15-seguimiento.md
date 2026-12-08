@@ -1462,6 +1462,30 @@
     - **Hallazgo (sin entrada, a decidir)**: el contexto de la etapa Resolución (`puedeSubirCarta`) no mira el riesgo; para un protocolo sin riesgo puede indicar que se puede subir y la subida responder el 409 nuevo.
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
 
+### Task TSK-015-DT20 - [ ] PENDIENTE (DT-20, gravedad alta, conflicto de interés en la reasignación; rama fix/DT-20-conflicto-interes-reasignacion)
+- **ID Único**: `TSK-015-DT20`
+- **Requisito Relacionado**: `RF-14.16` (spec-003 v1.7.24, «Reasignación»). Completa H5 (RF-14.14, hallazgo 17). Origen: `deuda-tecnica.md`, DT-20 (registrada en TSK-015-DT14, sin prueba).
+- **Descripción**: `ReassignEvaluatorUseCase` (`POST /evaluations/reassign`) no llama a `ConflictOfInterestService`: el reemplazante puede ser un integrante del equipo investigador del protocolo o su investigador principal. Solo impide repetir al saliente cuando el motivo es conflicto de interés (guarda N36). Su fábrica en `evaluations.module.ts` solo inyecta el repositorio y el correo.
+- **Decisiones de la usuaria (07/12/2026)**:
+  1. Guarda compartida (opción A): archivo nuevo `src/modules/evaluations/application/use-cases/research-team-conflict.ts` con una función que recibe el `protocolId`, la lista de evaluadores, el id del investigador principal y `Pick<ConflictOfInterestService, 'checkConflict'>`, y lanza el `409` con el criterio y los mensajes de DT-14 («El evaluador con ID X…» / «Los evaluadores con ID X, Y…»). Sin dependencias de otros archivos de la aplicación (solo `@nestjs/common` y `import type` del servicio), para no crear ciclos.
+  2. `AssignEvaluatorsUseCase` usa esa función en lugar de su método privado `rejectResearchTeamMembers`, sin cambiar su comportamiento: `DT14-U-01` a `DT14-U-06` y los E2E de DT-14 siguen pasando sin modificarse.
+  3. Reasignación: la guarda va en `ReassignEvaluatorUseCase.execute`, entre la guarda N36 y la Validación 1 (asignación activa en la versión). `409` sin reasignar ni escribir historial.
+  4. Investigador principal: `findReplenishmentContext` como método opcional de `IReassignmentRepository` (la implementación real ya lo tiene), con el `protocolId` de la asignación saliente.
+  5. Inyección: `ConflictOfInterestService` (ya registrado en el módulo) se añade a la fábrica de `ReassignEvaluatorUseCase`; se ajusta la construcción directa en `test/evaluations-assignment.e2e-spec.ts`.
+  6. Fuera de alcance: la herencia v1 → v2 (`InheritEvaluatorsUseCase`) y su activación (`ActivateInheritedEvaluatorsUseCase`) no revisan el conflicto; se registra como DT-25 (baja).
+- **Archivos afectados**:
+  - `src/modules/evaluations/application/use-cases/research-team-conflict.ts` — `CREAR` (función compartida).
+  - `src/modules/evaluations/application/use-cases/research-team-conflict.spec.ts` — `CREAR` (unitarias de la función: uno, varios y ningún conflicto).
+  - `src/modules/evaluations/application/use-cases/assign-evaluators.use-case.ts` — `MODIFICAR` (usa la función; se retira el método privado).
+  - `src/modules/evaluations/application/use-cases/reassign-evaluator.use-case.ts` — `MODIFICAR` (constructor, `findReplenishmentContext` opcional en `IReassignmentRepository` y la guarda).
+  - `src/modules/evaluations/application/use-cases/reassign-evaluator.use-case.spec.ts` — `MODIFICAR` (constructor y pruebas nuevas).
+  - `src/modules/evaluations/evaluations.module.ts` — `MODIFICAR` (fábrica de `ReassignEvaluatorUseCase`).
+  - `test/evaluations-assignment.e2e-spec.ts` — `MODIFICAR` (solo la construcción directa).
+  - `test/ciclo-v1-completo.e2e-spec.ts` — `MODIFICAR` (dos pruebas DT-20 en el bloque «conflicto de interés»).
+  - `specs/003-flujo-mvp/deuda-tecnica.md` — `MODIFICAR` (DT-20 cerrada, DT-25 nueva).
+- **Tests**: unitarias de la reasignación (reemplazante del equipo → 409 sin escritura ni historial; investigador principal sin fila en el equipo → 409; conflicto institucional → la reasignación sigue; la guarda N36 y la Validación 1 responden como antes). Unitarias de la función (uno, varios, ninguno). E2E en `ciclo-v1-completo`: reasignar proponiendo al co-investigador → 409 sin asignación nueva; proponiendo al investigador principal → 409. Mutaciones: quitar la guarda de la reasignación (código anterior), quitar la revisión del investigador principal, bloquear también el institucional; y comprobar que las pruebas de DT-14 siguen detectando «quitar la guarda» en la asignación.
+- **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`), `ciclo-v1-completo`, `evaluations-assignment`, `reassignment-history` y `reassignment-read-auth` pasan, ESLint no empeora en ningún archivo tocado y DT-20 queda cerrada en `deuda-tecnica.md`.
+
 ### Task TSK-015-N30 - [x] COMPLETADO (solo pruebas; rama test/N30-ciclo-v1; sin cambios en `src/`)
 - **ID Único**: `TSK-015-N30`
 - **Descripción**: E2E del ciclo completo de la v1 con el método de N28-8. Parte A: todo por HTTP desde el registro real. Parte B: `N30 adversarial`. No se corrige código: los bugs quedan como `it.failing` y los casos sin regla como `it.todo`, todos registrados en [`deuda-tecnica.md`](deuda-tecnica.md).
