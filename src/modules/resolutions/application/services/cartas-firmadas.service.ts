@@ -290,6 +290,16 @@ export class CartasFirmadasService {
         ctxInicial,
         true,
       ));
+      // TSK-016-SG01 (RF-15.1 v1.7.28): la periodicidad solo aplica a la aprobación definitiva.
+      const periodoSeguimientoDias = dto.followUpPeriodDays ?? null;
+      if (
+        periodoSeguimientoDias !== null &&
+        resultado !== 'APROBADO_DEFINITIVO'
+      ) {
+        throw new BadRequestException(
+          'La periodicidad solo aplica a la carta de aprobación definitiva.',
+        );
+      }
       // TSK-015-N28-4 (RF-14.3 v1.7.4): solicitudes de M2, validadas con el resultado ya congelado.
       const solicitudesResueltas = await this.resolverSolicitudesM2(
         qr,
@@ -377,6 +387,7 @@ export class CartasFirmadasService {
         tipo,
         observaciones: null,
         usuarioId,
+        periodoSeguimientoDias,
       });
       await qr.commitTransaction();
     } catch (error) {
@@ -1091,7 +1102,10 @@ export class CartasFirmadasService {
   /**
    * Puente con `resolucion.resoluciones`: lo lee el pendiente «Subir resolución» de secretaría
    * (`resolution_emitted`, por `version_id`). Una fila por versión evaluada: upsert bajo
-   * `FOR UPDATE`. `vigencia_aprobacion_anios` = 1 (NOT NULL) y `periodo_seguimiento_dias` = NULL.
+   * `FOR UPDATE`. `vigencia_aprobacion_anios` = 1 (NOT NULL).
+   * TSK-016-SG01 (RF-15.1 v1.7.28): `periodo_seguimiento_dias` recibe la periodicidad de la carta
+   * (solo llega con APROBADO_DEFINITIVO); sin ella queda NULL en el alta y en un reemplazo se
+   * conserva el valor anterior.
    */
   private async puenteResoluciones(
     qr: QueryRunner,
@@ -1101,6 +1115,7 @@ export class CartasFirmadasService {
       tipo: TipoResolucion;
       observaciones: string | null;
       usuarioId: number;
+      periodoSeguimientoDias: number | null;
     },
   ): Promise<void> {
     const [existente] = (await qr.query(
@@ -1111,9 +1126,10 @@ export class CartasFirmadasService {
       await qr.query(
         `UPDATE resolucion.resoluciones
             SET tipo_resolucion_id = $2, observaciones = $3,
-                vigencia_aprobacion_anios = 1, periodo_seguimiento_dias = NULL
+                vigencia_aprobacion_anios = 1,
+                periodo_seguimiento_dias = COALESCE($4::int, periodo_seguimiento_dias)
           WHERE id = $1`,
-        [existente.id, p.tipo, p.observaciones],
+        [existente.id, p.tipo, p.observaciones, p.periodoSeguimientoDias],
       );
       return;
     }
@@ -1121,8 +1137,15 @@ export class CartasFirmadasService {
       `INSERT INTO resolucion.resoluciones
          (protocolo_id, version_id, tipo_resolucion_id, observaciones,
           vigencia_aprobacion_anios, periodo_seguimiento_dias, creado_por)
-       VALUES ($1, $2, $3, $4, 1, NULL, $5)`,
-      [p.protocoloId, p.versionId, p.tipo, p.observaciones, p.usuarioId],
+       VALUES ($1, $2, $3, $4, 1, $5, $6)`,
+      [
+        p.protocoloId,
+        p.versionId,
+        p.tipo,
+        p.observaciones,
+        p.periodoSeguimientoDias,
+        p.usuarioId,
+      ],
     );
   }
 

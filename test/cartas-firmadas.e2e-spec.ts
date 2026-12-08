@@ -458,6 +458,26 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
       expect(objetos.has(clave)).toBe(false);
     });
 
+    it('400 si followUpPeriodDays no es 90, 180 ni 365 (TSK-016-SG01)', async () => {
+      const res = await api()
+        .post(base())
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({
+          claveArchivo: `protocols/${protocoloId}/resolutions/${cpId}/v1/x.pdf`,
+          followUpPeriodDays: 120,
+        });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain(
+        'La periodicidad debe ser de 90, 180 o 365 días.',
+      );
+      const cartas = await ds.query(
+        `SELECT count(*)::int AS c FROM resolucion.cartas_firmadas
+          WHERE convocatoria_protocolo_id = $1`,
+        [cpId],
+      );
+      expect(cartas[0].c).toBe(0);
+    });
+
     it('201 registra la versión 1, fija estado 17 y envía el correo sin adjuntos extra', async () => {
       const up = await api()
         .post(`${base()}/upload-url`)
@@ -474,9 +494,19 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
       const res = await api()
         .post(base())
         .set('Authorization', `Bearer ${secretariaToken}`)
-        .send({ claveArchivo: claveV1 });
+        .send({ claveArchivo: claveV1, followUpPeriodDays: 180 });
       expect(res.status).toBe(201);
       expect(res.body.data.numeroVersion).toBe(1);
+
+      // TSK-016-SG01 (RF-15.1 v1.7.28): la periodicidad queda en el puente con resoluciones.
+      const puente = await ds.query(
+        `SELECT r.periodo_seguimiento_dias
+           FROM resolucion.resoluciones r
+           JOIN public.protocolos p ON p.version_actual_id = r.version_id
+          WHERE p.id = $1`,
+        [protocoloId],
+      );
+      expect(puente).toEqual([{ periodo_seguimiento_dias: 180 }]);
       expect(res.body.data.vigente).toBe(true);
 
       // Mismo efecto que el legacy al aprobar (resolutions.service.ts:203-210): estado 17,
@@ -530,6 +560,16 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
         { numero_version: 2, vigente: true },
       ]);
       expect(emailSpy).toHaveBeenCalledTimes(2);
+
+      // TSK-016-SG01: el reemplazo sin followUpPeriodDays conserva la periodicidad anterior.
+      const puente = await ds.query(
+        `SELECT r.periodo_seguimiento_dias
+           FROM resolucion.resoluciones r
+           JOIN public.protocolos p ON p.version_actual_id = r.version_id
+          WHERE p.id = $1`,
+        [protocoloId],
+      );
+      expect(puente).toEqual([{ periodo_seguimiento_dias: 180 }]);
     });
   });
 

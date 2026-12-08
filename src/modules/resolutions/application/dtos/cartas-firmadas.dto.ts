@@ -13,6 +13,7 @@ import {
 import { Type } from 'class-transformer';
 import { TIPOS_SOLICITUD } from '../services/carta-firmada-rules';
 import type { TipoSolicitud } from '../services/carta-firmada-rules';
+import { PERIODOS_SEGUIMIENTO_DIAS } from '../../../../shared/deadlines/deadline-rules';
 
 const MAX_CLAVE = 500;
 const MAX_MOTIVO = 2000;
@@ -76,4 +77,14 @@ export class RegistrarCartaFirmadaDto {
   @ValidateNested({ each: true })
   @Type(() => SolicitudRequisitoDto)
   solicitudes?: SolicitudRequisitoDto[];
+
+  /**
+   * TSK-016-SG01 (RF-15.1 v1.7.28): periodicidad de los informes de seguimiento, en días. Opcional y
+   * aditivo; solo con resultado APROBADO_DEFINITIVO (lo valida el servicio con el resultado congelado).
+   */
+  @IsOptional()
+  @IsIn(PERIODOS_SEGUIMIENTO_DIAS, {
+    message: 'La periodicidad debe ser de 90, 180 o 365 días.',
+  })
+  followUpPeriodDays?: number;
 }
