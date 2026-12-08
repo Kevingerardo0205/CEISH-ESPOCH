@@ -8,7 +8,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, IsNull, In, DataSource } from 'typeorm';
+import { Repository, IsNull, In, DataSource, EntityManager } from 'typeorm';
 import { Permission } from '../../../../shared/enums/permission.enum';
 
 /**
@@ -1398,7 +1398,13 @@ export class EvaluationsService {
                 if (finalRiskLevel) {
                   protocol.riskLevelId = finalRiskLevelId;
                   protocol.isRiskLevelDesignated = true;
-                  protocol.statusId = ProtocolStatus.EN_EVALUACION;
+                  // TSK-015-DT23: si los dictamenes ya estan completos pasa directamente a 14
+                  protocol.statusId = protocol.versionActualId
+                    ? await this.resolverEstadoTrasDesignacion(
+                        manager,
+                        protocol.versionActualId,
+                      )
+                    : ProtocolStatus.EN_EVALUACION;
                   await protocolOrmRepo.save(protocol);
 
                   // RF-12.2d — auditoría de designación automática (origen SISTEMA)
@@ -1748,7 +1754,13 @@ export class EvaluationsService {
 
       protocol.riskLevelId = dto.riskLevelId;
       protocol.isRiskLevelDesignated = true;
-      protocol.statusId = ProtocolStatus.EN_EVALUACION;
+      // TSK-015-DT23: si los dictamenes ya estan completos pasa directamente a 14
+      protocol.statusId = protocol.versionActualId
+        ? await this.resolverEstadoTrasDesignacion(
+            manager,
+            protocol.versionActualId,
+          )
+        : ProtocolStatus.EN_EVALUACION;
       await protocolRepo.save(protocol);
 
       await auditRepo.save(
@@ -1769,7 +1781,7 @@ export class EvaluationsService {
         message: 'Nivel de riesgo designado en pleno exitosamente.',
         riskLevelId: dto.riskLevelId,
         reviewType: protocol.reviewType ?? ReviewType.PLENO,
-        statusId: ProtocolStatus.EN_EVALUACION,
+        statusId: protocol.statusId,
       };
     });
 
@@ -2175,5 +2187,46 @@ export class EvaluationsService {
       versionNumber: version.versionNumber,
       observations,
     };
+  }
+  // TSK-015-DT23 (RF-14.17 v1.7.25): comprueba si las asignaciones activas (5,6,7) de la version
+  // ya estan todas en COMPLETED con dictamen valido, usando el manager de la transaccion en curso.
+  private async resolverEstadoTrasDesignacion(
+    manager: EntityManager,
+    versionActualId: number,
+  ): Promise<ProtocolStatus.EN_EVALUACION | ProtocolStatus.EVALUADO> {
+    const assignmentRepo = manager.getRepository(EvaluationAssignmentOrmEntity);
+    const evaluationRepo = manager.getRepository(EvaluationOrmEntity);
+    const filas = await assignmentRepo.find({
+      where: {
+        versionId: versionActualId,
+        statusId: In([
+          AssignmentStatus.SUGGESTED,
+          AssignmentStatus.ASSIGNED,
+          AssignmentStatus.COMPLETED,
+        ]),
+      },
+      select: ['id', 'statusId'],
+    });
+    if (filas.length === 0) return ProtocolStatus.EN_EVALUACION;
+    const evaluaciones = await evaluationRepo.find({
+      where: { assignmentId: In(filas.map((f) => f.id)) },
+      select: ['assignmentId', 'result'],
+      order: { id: 'DESC' },
+    });
+    const resultadoPorAsignacion = new Map<number, number | null>();
+    for (const ev of evaluaciones) {
+      if (!resultadoPorAsignacion.has(ev.assignmentId)) {
+        resultadoPorAsignacion.set(ev.assignmentId, ev.result ?? null);
+      }
+    }
+    const calculo = calcularResultadoPleno(
+      filas.map((f) => ({
+        estadoId: f.statusId,
+        resultadoId: resultadoPorAsignacion.get(f.id) ?? null,
+      })),
+    );
+    return calculo.estado === 'CALCULADO'
+      ? ProtocolStatus.EVALUADO
+      : ProtocolStatus.EN_EVALUACION;
   }
 }

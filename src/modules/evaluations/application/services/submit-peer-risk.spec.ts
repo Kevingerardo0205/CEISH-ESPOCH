@@ -18,6 +18,7 @@ import { EvaluatorProfileUserOrmEntity } from '../../infrastructure/database/eva
 import { RiskProposalOrmEntity } from '../../infrastructure/database/entities/risk-proposal.orm-entity';
 import { ConvocatoriaProtocoloOrmEntity } from '../../infrastructure/database/entities/convocatoria-protocolo.orm-entity';
 import { AuditLogOrmEntity } from '../../../audit/infrastructure/database/audit-log.entity.orm';
+import { EvaluationOrmEntity } from '../../infrastructure/database/evaluation.entity.orm';
 import { IEvaluationRepository } from '../../domain/ports/evaluation.repository.port';
 import { IProtocolRepository } from '../../../protocols/domain/ports/protocol.repository.port';
 import { ProtocolDeadlineService } from '../../../protocols/application/services/protocol-deadline.service';
@@ -70,9 +71,11 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
   };
   let mockFilterVersionIds: jest.Mock;
   let mockFilterProtocolIds: jest.Mock;
+  let mockMgrEvalRepo: { find: jest.Mock };
 
   beforeEach(async () => {
     mockFilterVersionIds = jest.fn().mockResolvedValue([100]); // versión 100 en convocatoria activa (N48)
+    mockMgrEvalRepo = { find: jest.fn().mockResolvedValue([]) };
     mockFilterProtocolIds = jest.fn().mockResolvedValue([50]); // protocolo 50 en convocatoria activa (N48)
     mockQueryBuilder = {
       setLock: jest.fn().mockReturnThis(),
@@ -129,6 +132,7 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
         if (entity === RiskLevelOrmEntity) return mockRiskLevelRepo;
         if (entity === ProtocolOrmEntity) return mockProtocolOrmRepo;
         if (entity === AuditLogOrmEntity) return mockAuditLogRepo;
+        if (entity === EvaluationOrmEntity) return mockMgrEvalRepo;
         return {};
       }),
     };
@@ -1189,6 +1193,119 @@ describe('EvaluationsService - submitPeerRiskLevel', () => {
       expect(res).toEqual([]);
     });
   });
+
+  // ─── TSK-015-DT23: RF-14.17 v1.7.25 — resolverEstadoTrasDesignacion (consenso) ───
+
+  it('DT23-U-01: consenso con dictamenes completos → protocolo pasa a EVALUADO (14)', async () => {
+    const canonicalAssignment: Partial<EvaluationAssignmentOrmEntity> = {
+      id: 2,
+      evaluatorId: 20,
+      versionId: 100,
+      isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
+      version: {
+        id: 100,
+        protocolId: 50,
+      } as unknown as ProtocolVersionOrmEntity,
+    };
+    mockEvalAssignmentRepo.findOne.mockResolvedValue(canonicalAssignment);
+    mockRiskLevelRepo.findOne.mockResolvedValue({
+      id: 2,
+      name: 'Riesgo Minimo',
+      reviewType: 'EXPEDITA',
+      isActive: true,
+    });
+    // La primera llamada a evalAssignmentRepo.find() la hace resolverEstadoTrasDesignacion
+    mockEvalAssignmentRepo.find.mockResolvedValueOnce([
+      { id: 1, statusId: AssignmentStatus.COMPLETED },
+      { id: 2, statusId: AssignmentStatus.COMPLETED },
+    ]);
+    mockRiskProposalRepo.findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        assignmentId: 1,
+        riskLevelId: 2,
+        isCurrent: true,
+      })
+      .mockResolvedValueOnce({
+        assignmentId: 2,
+        riskLevelId: 2,
+        isCurrent: true,
+      })
+      .mockResolvedValueOnce({ id: 2, reviewType: 'EXPEDITA' });
+    mockMgrEvalRepo.find.mockResolvedValueOnce([
+      { assignmentId: 1, result: 1 },
+      { assignmentId: 2, result: 2 },
+    ]);
+    const mockProtocol: Partial<ProtocolOrmEntity> = {
+      id: 50,
+      versionActualId: 100,
+      riskLevelId: undefined,
+      reviewType: undefined,
+      isRiskLevelDesignated: false,
+      statusId: 12,
+      ceishCode: 'CEISH-2025-010',
+    };
+    mockProtocolOrmRepo.findOne.mockResolvedValue(mockProtocol);
+
+    await service.submitPeerRiskLevel(2, 20, { riskLevelId: 2 });
+
+    expect(mockProtocol.statusId).toBe(ProtocolStatus.EVALUADO);
+  });
+
+  it('DT23-U-02: consenso con dictamenes incompletos → protocolo queda en EN_EVALUACION (13)', async () => {
+    const canonicalAssignment: Partial<EvaluationAssignmentOrmEntity> = {
+      id: 2,
+      evaluatorId: 20,
+      versionId: 100,
+      isAssignedForAnnex10: true,
+      statusId: AssignmentStatus.ASSIGNED,
+      version: {
+        id: 100,
+        protocolId: 50,
+      } as unknown as ProtocolVersionOrmEntity,
+    };
+    mockEvalAssignmentRepo.findOne.mockResolvedValue(canonicalAssignment);
+    mockRiskLevelRepo.findOne.mockResolvedValue({
+      id: 2,
+      name: 'Riesgo Minimo',
+      reviewType: 'EXPEDITA',
+      isActive: true,
+    });
+    // Note: consensus logic uses createQueryBuilder().getMany(), not evalAssignmentRepo.find()
+    mockEvalAssignmentRepo.find.mockResolvedValueOnce([
+      { id: 1, statusId: AssignmentStatus.COMPLETED },
+      { id: 2, statusId: AssignmentStatus.ASSIGNED },
+    ]);
+    mockRiskProposalRepo.findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        assignmentId: 1,
+        riskLevelId: 2,
+        isCurrent: true,
+      })
+      .mockResolvedValueOnce({
+        assignmentId: 2,
+        riskLevelId: 2,
+        isCurrent: true,
+      })
+      .mockResolvedValueOnce({ id: 2, reviewType: 'EXPEDITA' });
+    mockMgrEvalRepo.find.mockResolvedValueOnce([]);
+    const mockProtocol: Partial<ProtocolOrmEntity> = {
+      id: 50,
+      versionActualId: 100,
+      riskLevelId: undefined,
+      reviewType: undefined,
+      isRiskLevelDesignated: false,
+      statusId: 12,
+      ceishCode: 'CEISH-2025-010',
+    };
+    mockProtocolOrmRepo.findOne.mockResolvedValue(mockProtocol);
+
+    await service.submitPeerRiskLevel(2, 20, { riskLevelId: 2 });
+
+    expect(mockProtocol.statusId).toBe(ProtocolStatus.EN_EVALUACION);
+  });
 });
 
 // ─── TSK-002-N25: RF-12.2f — designatePlenumRiskLevel (servicio) ─────────────
@@ -1203,6 +1320,8 @@ describe('EvaluationsService - designatePlenumRiskLevel', () => {
   let mockUserRepo: { find: jest.Mock };
   let mockEmailService: { sendRiskLevelDesignated: jest.Mock };
   let mockDataSource: { transaction: jest.Mock };
+  let mockMgrAssignmentRepo: { find: jest.Mock };
+  let mockMgrEvalRepo: { find: jest.Mock };
 
   const PROTOCOL_ID = 169;
   const MEETING_ID = '123e4567-e89b-42d3-a456-426614174000';
@@ -1229,11 +1348,16 @@ describe('EvaluationsService - designatePlenumRiskLevel', () => {
     mockEmailService = {
       sendRiskLevelDesignated: jest.fn().mockResolvedValue(undefined),
     };
+    mockMgrAssignmentRepo = { find: jest.fn().mockResolvedValue([]) };
+    mockMgrEvalRepo = { find: jest.fn().mockResolvedValue([]) };
 
     const mockManager = {
       getRepository: jest.fn().mockImplementation((entity) => {
         if (entity === ProtocolOrmEntity) return mockProtocolOrmRepo;
         if (entity === AuditLogOrmEntity) return mockAuditLogRepo;
+        if (entity === EvaluationAssignmentOrmEntity)
+          return mockMgrAssignmentRepo;
+        if (entity === EvaluationOrmEntity) return mockMgrEvalRepo;
         return {};
       }),
     };
@@ -1422,5 +1546,69 @@ describe('EvaluationsService - designatePlenumRiskLevel', () => {
         USER_ID,
       ),
     ).rejects.toThrow('no encontrado o inactivo');
+  });
+
+  // ─── TSK-015-DT23: RF-14.17 v1.7.25 — resolverEstadoTrasDesignacion (pleno) ────
+
+  it('DT23-U-03: pleno con dictamenes completos → protocolo pasa a EVALUADO (14)', async () => {
+    mockProtocolOrmRepo.findOne.mockResolvedValue(baseProtocol());
+    mockRiskLevelRepo.findOne.mockResolvedValue(baseRiskLevel());
+    mockConvocatoriaProtoRepo.findOne.mockResolvedValue({ id: 'conv-item' });
+    mockMgrAssignmentRepo.find.mockResolvedValueOnce([
+      { id: 10, statusId: AssignmentStatus.COMPLETED },
+      { id: 11, statusId: AssignmentStatus.COMPLETED },
+    ]);
+    mockMgrEvalRepo.find.mockResolvedValueOnce([
+      { assignmentId: 10, result: 1 },
+      { assignmentId: 11, result: 1 },
+    ]);
+
+    const result = await service.designatePlenumRiskLevel(
+      PROTOCOL_ID,
+      { riskLevelId: 5, meetingId: MEETING_ID },
+      USER_ID,
+    );
+
+    expect(result).toMatchObject({ statusId: ProtocolStatus.EVALUADO });
+  });
+
+  it('DT23-U-04: pleno con dictamenes incompletos → protocolo queda en EN_EVALUACION (13)', async () => {
+    mockProtocolOrmRepo.findOne.mockResolvedValue(baseProtocol());
+    mockRiskLevelRepo.findOne.mockResolvedValue(baseRiskLevel());
+    mockConvocatoriaProtoRepo.findOne.mockResolvedValue({ id: 'conv-item' });
+    mockMgrAssignmentRepo.find.mockResolvedValueOnce([
+      { id: 10, statusId: AssignmentStatus.COMPLETED },
+      { id: 11, statusId: AssignmentStatus.ASSIGNED },
+    ]);
+    mockMgrEvalRepo.find.mockResolvedValueOnce([
+      { assignmentId: 10, result: 1 },
+    ]);
+
+    const result = await service.designatePlenumRiskLevel(
+      PROTOCOL_ID,
+      { riskLevelId: 5, meetingId: MEETING_ID },
+      USER_ID,
+    );
+
+    expect(result).toMatchObject({ statusId: ProtocolStatus.EN_EVALUACION });
+  });
+
+  it('DT23-U-05: sin versionActualId en el protocolo → queda en EN_EVALUACION (13)', async () => {
+    mockProtocolOrmRepo.findOne.mockResolvedValue({
+      ...baseProtocol(),
+      versionActualId: null,
+    });
+    mockRiskLevelRepo.findOne.mockResolvedValue(baseRiskLevel());
+    mockConvocatoriaProtoRepo.findOne.mockResolvedValue({ id: 'conv-item' });
+
+    const result = await service.designatePlenumRiskLevel(
+      PROTOCOL_ID,
+      { riskLevelId: 5, meetingId: MEETING_ID },
+      USER_ID,
+    );
+
+    expect(result).toMatchObject({ statusId: ProtocolStatus.EN_EVALUACION });
+    // manager assignment repo never called when versionActualId is null
+    expect(mockMgrAssignmentRepo.find).not.toHaveBeenCalled();
   });
 });
