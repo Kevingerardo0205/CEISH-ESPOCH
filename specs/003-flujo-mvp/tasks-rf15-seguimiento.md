@@ -1700,7 +1700,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ---
 
 ### TSK-016-SG03: `GenerateScheduleUseCase` — crear agenda al confirmar carta de aprobación
-- **Estado**: EN PROGRESO (rama `feat/SG03-generar-agenda`)
+- **Estado**: HECHA (rama `feat/SG03-generar-agenda`; resultados del 09/12/2026 abajo)
 - **Prerequisito**: SG01, SG02
 - **Descripción**: al registrar la carta firmada `APROBADO_DEFINITIVO`, dentro de la misma transacción de `registrar()` (después de `puenteResoluciones()` y antes del commit), generar los hitos de `seguimiento.agenda_entregables` (INFORME_INICIO, INFORME_AVANCE×N, INFORME_FINAL) y guardar `resoluciones.fecha_vencimiento_aprobacion`, con las reglas de RF-15.1 v1.7.30 (plan § 4, Algoritmo A). Si la agenda falla, se revierte todo el registro. Protocolos EX no reciben agenda. Si el protocolo ya tiene agenda, no hace nada. Corrige `ResultadoResolucionService.aplicar()` para que el reemplazo no sobrescriba `fecha_aprobacion`. Sin migración.
 - **Requisito**: RF-15.1 v1.7.30 (Criterio EARS RF-15.1)
@@ -1719,6 +1719,36 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
   - Acción EDITAR (solo limpieza, por la FK de `agenda_entregables` a `protocolos`): `test/cartas-firmadas-solicitudes.e2e-spec.ts`, `test/ciclo-v1-completo.e2e-spec.ts`, `test/ciclo-v2-completo.e2e-spec.ts`
 - **Tests**: dominio (ejemplo de control; 90, 180 y 365; NULL con respaldo del tipo de estudio; 0; inicio o final desactivados; 31/01 + 30 días; aprobación el 29/02/2028; período con 29 de febrero y 365 sin avances; el día del vencimiento no cuenta). Caso de uso (filas y vencimiento; EX sin filas; agenda existente sin cambios). `ResultadoResolucionService` (la primera aprobación fija la fecha; el reemplazo la conserva). E2E (carta aprobada con 180 → filas y vencimiento; reemplazo sin cambios en la fecha de aprobación ni en la agenda; con condición o no aprobado sin agenda).
 - **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; tests unitarios pasan; al confirmar la carta en test E2E se crean los hitos esperados; mutaciones detectadas
+- [x] **Resultados (09/12/2026)**. Commits: `2eeea6e` (docs), `3fd4273` (código y pruebas).
+  - Línea base (Paso 0): `tsc` con 2 errores preexistentes; 90 suites y 1407 pruebas unitarias.
+  - Verificación, dos rondas con resultados iguales (entre las 22:32 y las 22:52 de Ecuador):
+    - `npx tsc --noEmit`: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048).
+    - `npx jest`: `Test Suites: 92 passed, 92 total`; `Tests: 1433 passed, 1433 total` (+2 suites y +26 pruebas: 13 de la función de dominio SG03-D-01 a D-13, 6 del caso de uso SG03-C-01 a C-06, 5 en `cartas-firmadas.service.spec.ts` SG03-U-01 a U-05 y 2 de las constantes).
+    - E2E `cartas-firmadas`: `Tests: 32 passed, 32 total` (+1 prueba: con condición o no aprobado no hay agenda; aserciones de la agenda con 180 días y del vencimiento en la carta v1, y de la fecha de aprobación, la agenda y el vencimiento sin cambios en el reemplazo).
+    - E2E `cartas-firmadas-solicitudes`: `Tests: 13 passed, 13 total`.
+    - E2E `ciclo-v1-completo`: `Tests: 1 todo, 59 passed, 60 total` (corrida después de las 19:00 de Ecuador, a las 22:33 y a las 22:51; la prueba 6 de DT-22 pasó en las dos).
+    - E2E `ciclo-v2-completo`: `Tests: 2 todo, 52 passed, 54 total`.
+    - E2E adicionales, una corrida (el legacy `POST /resolutions` también usa `ResultadoResolucionService.aplicar()`): `resolutions-legacy-v1-v3` `Tests: 2 passed, 2 total`; `resolutions-legacy-v2` `Tests: 1 passed, 1 total`.
+  - ESLint sobre los 15 archivos tocados: 0 problemas.
+  - Mutaciones (cada una revertida editando; `git diff --stat` igual al original después de revertir: `11 files changed, 294 insertions(+), 18 deletions(-)` más los 5 archivos nuevos sin seguimiento):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: contar el día del vencimiento (`due > vencimiento` en lugar de `due >= vencimiento`, es decir `<=`) | Un avance que cae el día del vencimiento entra en la agenda | Unitaria: «SG03-D-07 el día del vencimiento no cuenta (73 días: el quinto cae el 15/01/2028)» | `Tests: 1 failed, 23 passed, 24 total` |
+| M2: sin el respaldo del tipo de estudio (`period = resolutionPeriodDays`) | Con `periodo_seguimiento_dias` NULL no hay avances | Unitarias: «SG03-D-04 periodicidad NULL en la resolución: usa la del tipo de estudio» y «SG03-C-02: periodicidad NULL en la resolución → usa la del tipo de estudio (90)» | `Tests: 2 failed, 22 passed, 24 total` |
+| M3: sin la exclusión de EX en el caso de uso | Un EX recibe agenda y vencimiento | Unitaria: «SG03-C-03: EX no inserta nada ni toca resoluciones» | `Tests: 1 failed, 23 passed, 24 total` |
+| M4: código anterior de `aplicar()` (sobrescribe `fecha_aprobacion` con la fecha del día en cada aprobación) | El reemplazo cambia la fecha de aprobación | Unitaria: «SG03-U-05: un reemplazo de la carta aprobada conserva la fecha de aprobación». E2E: «201 registra la versión 2 con motivo, deja la 1 no vigente y el protocolo sigue en 17» | Unitarias `Tests: 1 failed, 161 passed, 162 total`; E2E `Tests: 1 failed, 31 passed, 32 total` |
+| M5: regenerar la agenda en el reemplazo (borra la agenda existente y la vuelve a crear) | El reemplazo cambia la agenda y el vencimiento | Unitaria: «SG03-C-04: con agenda existente (reemplazo de la carta) no hace nada». E2E: «201 registra la versión 2 con motivo, deja la 1 no vigente y el protocolo sigue en 17» | Unitarias `Tests: 1 failed, 161 passed, 162 total`; E2E `Tests: 1 failed, 31 passed, 32 total` |
+
+  - Notas:
+    - M1 solo se detecta con una periodicidad que no es de las permitidas (73 días, la prueba D-07): con 90 y 180 ningún avance cae en el vencimiento, y con 365 la regla de «anual sin avances» ya los excluye.
+    - «Anual sin avances» se implementa como «periodicidad de 365 días o más no genera avances» (`PERIODICIDAD_ANUAL_DIAS = 365`, constante local de `compute-follow-up-schedule.ts`): sin ella, con un período de 366 días (29 de febrero) el avance de 365 días caería un día antes del vencimiento (prueba D-12).
+    - Las pruebas de `ResultadoResolucionService` (SG03-U-04 y U-05) van en `cartas-firmadas.service.spec.ts`: el servicio no tiene spec propio y no estaba autorizado crearlo.
+    - La corrección de `aplicar()` también aplica al legacy `POST /resolutions` (comparte el servicio); sus E2E pasan.
+    - Además de `test/cartas-firmadas.e2e-spec.ts`, la limpieza de `cartas-firmadas-solicitudes`, `ciclo-v1-completo` y `ciclo-v2-completo` borra `seguimiento.agenda_entregables` antes que los protocolos (FK); sin esa línea, su limpieza fallaría.
+    - En el E2E del reemplazo, la `fecha_aprobacion` del protocolo de prueba (`ZZ_TEST_CAR_`) se adelanta 40 días con SQL antes del reemplazo, para que una sobrescritura con la fecha del día sea visible.
+    - Fuera de la lista de verificación: `resolutions-herencia-evaluadores-v2` da `Tests: 33 failed, 18 passed, 51 total` (409 en `upload-url`, antes del registro) tanto en esta rama como en `dev` (`8316313`, worktree temporal ya borrado). No es de esta tarea.
+    - NO EJECUTADO: controles de residuos y convocatorias huérfanas con consultas directas a `ceish_test_db`. El `afterAll` de `cartas-firmadas` comprueba 0 protocolos `ZZ_TEST_CAR_` (con la FK, eso implica 0 filas de agenda de esos protocolos).
 
 ---
 
