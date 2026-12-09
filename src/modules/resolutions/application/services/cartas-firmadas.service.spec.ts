@@ -1,4 +1,4 @@
-import {
+﻿import {
   BadRequestException,
   ConflictException,
   NotFoundException,
@@ -6,6 +6,10 @@ import {
 import { DataSource } from 'typeorm';
 import { CartasFirmadasService } from './cartas-firmadas.service';
 import { VersionSubsanacionService } from './version-subsanacion.service';
+import { ResultadoResolucionService } from './resultado-resolucion.service';
+import { GenerateScheduleUseCase } from '../../../follow-up/application/use-cases/generate-schedule.use-case';
+import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
+import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
 import { IStorageService } from '../../../../shared/storage/domain/ports/storage.service.port';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import { Permission } from '../../../../shared/enums/permission.enum';
@@ -126,14 +130,19 @@ function servicio(handler: Handler, storage = almacenamiento({})) {
     notifyOmitted: jest.fn().mockResolvedValue(undefined),
     notifyFloor: jest.fn().mockResolvedValue(undefined),
   };
+  // TSK-016-SG03: caso de uso de la agenda de seguimiento (se prueba aparte).
+  const agenda = {
+    execute: jest.fn().mockResolvedValue({ status: 'SKIPPED_EXISTING' }),
+  };
   const svc = new CartasFirmadasService(
     ds,
     storage as unknown as IStorageService,
     email as unknown as IEmailServicePort,
     { aplicar: jest.fn() },
     vs as unknown as VersionSubsanacionService,
+    agenda as unknown as GenerateScheduleUseCase,
   );
-  return { svc, storage, email, query, qr, vs };
+  return { svc, storage, email, query, qr, vs, agenda };
 }
 
 interface Escenario {
@@ -1648,5 +1657,97 @@ describe('CartasFirmadasService — periodicidad de seguimiento (TSK-016-SG01)',
     );
     expect(sql).not.toContain('periodo_seguimiento_dias = NULL');
     expect(params).toEqual([44, 1, null, null]);
+  });
+});
+
+describe('CartasFirmadasService — agenda de seguimiento (TSK-016-SG03)', () => {
+  it('SG03-U-01: aprobado definitivo → genera la agenda con el QueryRunner antes del commit', async () => {
+    const { svc, qr, agenda } = servicio(escenario(DEFINITIVO_IO));
+    await svc.registrar('conv', CP, CARTA_V1, 7);
+    expect(agenda.execute).toHaveBeenCalledTimes(1);
+    expect(agenda.execute).toHaveBeenCalledWith(qr, {
+      protocolId: 5,
+      versionId: 9,
+    });
+    const [ordenAgenda] = agenda.execute.mock.invocationCallOrder;
+    const [ordenCommit] = qr.commitTransaction.mock.invocationCallOrder;
+    expect(ordenAgenda).toBeLessThan(ordenCommit);
+  });
+
+  it('SG03-U-02: con condición o no aprobado → no genera agenda', async () => {
+    const condicion = servicio(conSolicitudes(escenario(CONDICION_IO), {}));
+    await condicion.svc.registrar(
+      'conv',
+      CP,
+      { ...CARTA_V1, solicitudes: [{ tipo: 'AGREGAR', tipoDocumentoId: 7 }] },
+      7,
+    );
+    expect(condicion.qr.commitTransaction).toHaveBeenCalled();
+    expect(condicion.agenda.execute).not.toHaveBeenCalled();
+
+    const noAprobado = servicio(escenario(NO_APROBADO_IO));
+    await noAprobado.svc.registrar('conv', CP, CARTA_V1, 7);
+    expect(noAprobado.qr.commitTransaction).toHaveBeenCalled();
+    expect(noAprobado.agenda.execute).not.toHaveBeenCalled();
+  });
+
+  it('SG03-U-03: si la agenda falla, se revierte el registro de la carta', async () => {
+    const { svc, qr, agenda } = servicio(escenario(DEFINITIVO_IO));
+    agenda.execute.mockRejectedValueOnce(new Error('fallo de agenda'));
+    await expect(svc.registrar('conv', CP, CARTA_V1, 7)).rejects.toThrow(
+      'fallo de agenda',
+    );
+    expect(qr.commitTransaction).not.toHaveBeenCalled();
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+  });
+});
+
+describe('ResultadoResolucionService — fecha de aprobación (TSK-016-SG03)', () => {
+  function manager() {
+    return {
+      update: jest.fn().mockResolvedValue(undefined),
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+  }
+
+  it('SG03-U-04: la primera aprobación fija la fecha de aprobación (día de Ecuador)', async () => {
+    jest.useFakeTimers({ now: new Date('2027-01-16T03:00:00Z') });
+    try {
+      const m = manager();
+      const protocolOrm = { id: 5, statusId: 3 } as ProtocolOrmEntity;
+      await new ResultadoResolucionService().aplicar(m as never, {
+        protocolOrm,
+        versionId: 9,
+        tipo: 1,
+      });
+      expect(protocolOrm.statusId).toBe(ProtocolStatus.APROBADO);
+      // 03:00 UTC del 16/01 = 22:00 del 15/01 en Ecuador.
+      expect(protocolOrm.approvalDate).toEqual(new Date(2027, 0, 15));
+      expect(m.save).toHaveBeenCalledWith(ProtocolOrmEntity, protocolOrm);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('SG03-U-05: un reemplazo de la carta aprobada conserva la fecha de aprobación', async () => {
+    jest.useFakeTimers({ now: new Date('2027-03-10T15:00:00Z') });
+    try {
+      const m = manager();
+      const original = new Date(2027, 0, 15);
+      const protocolOrm = {
+        id: 5,
+        statusId: ProtocolStatus.APROBADO,
+        approvalDate: original,
+      } as ProtocolOrmEntity;
+      await new ResultadoResolucionService().aplicar(m as never, {
+        protocolOrm,
+        versionId: 9,
+        tipo: 1,
+      });
+      expect(protocolOrm.approvalDate).toBe(original);
+      expect(m.save).toHaveBeenCalledWith(ProtocolOrmEntity, protocolOrm);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

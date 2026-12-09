@@ -1,4 +1,4 @@
-import {
+﻿import {
   BadRequestException,
   ConflictException,
   Inject,
@@ -55,6 +55,7 @@ import {
   SolicitudRequisitoDto,
 } from '../dtos/cartas-firmadas.dto';
 import { CartaFirmada } from '../../domain/entities/carta-firmada.entity';
+import { GenerateScheduleUseCase } from '../../../follow-up/application/use-cases/generate-schedule.use-case';
 
 /** Validez de la URL de subida (segundos). */
 const EXPIRA_SUBIDA_SEGUNDOS = 900;
@@ -186,6 +187,7 @@ export class CartasFirmadasService {
     private readonly email: IEmailServicePort,
     private readonly resultadoResolucion: ResultadoResolucionService,
     private readonly versionSubsanacion: VersionSubsanacionService,
+    private readonly generateSchedule: GenerateScheduleUseCase,
   ) {}
 
   /**
@@ -389,6 +391,14 @@ export class CartasFirmadasService {
         usuarioId,
         periodoSeguimientoDias,
       });
+      // TSK-016-SG03 (RF-15.1 v1.7.30): agenda de seguimiento en la misma transacción; si falla,
+      // se revierte el registro. En un reemplazo con agenda existente no hace nada.
+      if (resultado === 'APROBADO_DEFINITIVO') {
+        await this.generateSchedule.execute(qr, {
+          protocolId: ctxInicial.protocoloId,
+          versionId: ctxInicial.versionId,
+        });
+      }
       await qr.commitTransaction();
     } catch (error) {
       await qr.rollbackTransaction();

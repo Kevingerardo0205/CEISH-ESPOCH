@@ -1,0 +1,127 @@
+import {
+  PLAZO_INFORME_FINAL_DIAS,
+  PLAZO_INFORME_INICIO_DIAS,
+} from '../../../shared/deadlines/deadline-rules';
+import { TipoHitoSeguimiento } from './agenda-entregable.enums';
+
+/**
+ * TSK-016-SG03 — spec-003 RF-15.1 v1.7.30. Cálculo puro de la agenda de seguimiento.
+ *
+ * Todas las fechas son de calendario (`YYYY-MM-DD`, America/Guayaquil): la aritmética se hace con
+ * `Date.UTC` sobre año, mes y día, sin horas ni zona, así que no depende de la zona del proceso.
+ *
+ * - Vencimiento de la aprobación = aprobación + `vigencia` años (29/02 → 28/02 si no es bisiesto).
+ * - INFORME_INICIO = aprobación + PLAZO_INFORME_INICIO_DIAS, solo si `requiresStartReport`.
+ * - INFORME_AVANCE k = aprobación + periodicidad × k, solo mientras sea anterior al vencimiento.
+ *   Periodicidad: la de la resolución o, si es null, la del tipo de estudio. La anual (365 días o
+ *   más) no genera avances aunque el período incluya un 29 de febrero; 0 o null tampoco.
+ * - INFORME_FINAL = vencimiento + PLAZO_INFORME_FINAL_DIAS, solo si `requiresFinalReport`.
+ */
+
+/** Periodicidad desde la cual no hay avances: el año de vigencia lo cubre el informe final. */
+const PERIODICIDAD_ANUAL_DIAS = 365;
+
+export interface FollowUpScheduleInput {
+  /** `protocolos.fecha_aprobacion` en formato `YYYY-MM-DD`. */
+  approvalDate: string;
+  /** `resoluciones.vigencia_aprobacion_anios`. */
+  validityYears: number;
+  /** `resoluciones.periodo_seguimiento_dias` (puede ser null). */
+  resolutionPeriodDays: number | null;
+  /** `tipos_estudio.periodicidad_informe_dias`: respaldo cuando la resolución no tiene periodicidad. */
+  studyTypePeriodDays: number | null;
+  /** `tipos_estudio.requiere_informe_inicio`. */
+  requiresStartReport: boolean;
+  /** `tipos_estudio.requiere_informe_final`. */
+  requiresFinalReport: boolean;
+}
+
+export interface FollowUpMilestone {
+  tipoHito: TipoHitoSeguimiento;
+  numeroSecuencia: number;
+  /** `YYYY-MM-DD`. */
+  fechaVencimiento: string;
+}
+
+export interface FollowUpSchedule {
+  /** `YYYY-MM-DD`: va a `resoluciones.fecha_vencimiento_aprobacion`. */
+  approvalExpiryDate: string;
+  milestones: FollowUpMilestone[];
+}
+
+interface CalendarDate {
+  year: number;
+  month: number; // 1-12
+  day: number;
+}
+
+function parseCalendarDate(value: string): CalendarDate {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    throw new Error(
+      `Fecha de aprobación inválida para la agenda de seguimiento: '${value}'.`,
+    );
+  }
+  return { year: +match[1], month: +match[2], day: +match[3] };
+}
+
+function formatCalendarDate(date: Date): string {
+  const year = String(date.getUTCFullYear()).padStart(4, '0');
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function addCalendarDays(base: CalendarDate, days: number): string {
+  return formatCalendarDate(
+    new Date(Date.UTC(base.year, base.month - 1, base.day + days)),
+  );
+}
+
+function addCalendarYears(base: CalendarDate, years: number): CalendarDate {
+  const year = base.year + years;
+  // Día 0 del mes siguiente = último día del mes de destino (28 o 29 en febrero).
+  const lastDay = new Date(Date.UTC(year, base.month, 0)).getUTCDate();
+  return { year, month: base.month, day: Math.min(base.day, lastDay) };
+}
+
+export function computeFollowUpSchedule(
+  input: FollowUpScheduleInput,
+): FollowUpSchedule {
+  const approval = parseCalendarDate(input.approvalDate);
+  const expiry = addCalendarYears(approval, input.validityYears);
+  const approvalExpiryDate = addCalendarDays(expiry, 0);
+  const milestones: FollowUpMilestone[] = [];
+
+  if (input.requiresStartReport) {
+    milestones.push({
+      tipoHito: TipoHitoSeguimiento.INFORME_INICIO,
+      numeroSecuencia: 1,
+      fechaVencimiento: addCalendarDays(approval, PLAZO_INFORME_INICIO_DIAS),
+    });
+  }
+
+  const period = input.resolutionPeriodDays ?? input.studyTypePeriodDays;
+  if (period !== null && period > 0 && period < PERIODICIDAD_ANUAL_DIAS) {
+    // Las fechas `YYYY-MM-DD` se comparan como texto: el orden lexicográfico es el cronológico.
+    for (let k = 1; ; k++) {
+      const due = addCalendarDays(approval, period * k);
+      if (due >= approvalExpiryDate) break;
+      milestones.push({
+        tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+        numeroSecuencia: k,
+        fechaVencimiento: due,
+      });
+    }
+  }
+
+  if (input.requiresFinalReport) {
+    milestones.push({
+      tipoHito: TipoHitoSeguimiento.INFORME_FINAL,
+      numeroSecuencia: 1,
+      fechaVencimiento: addCalendarDays(expiry, PLAZO_INFORME_FINAL_DIAS),
+    });
+  }
+
+  return { approvalExpiryDate, milestones };
+}

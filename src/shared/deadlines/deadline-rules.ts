@@ -64,3 +64,9 @@ export const PLAZO_GRACIA_SEGUIMIENTO_DIAS = 30 as const;
 
 /** RF-15.1 (spec-003): Días desde aprobación hasta el primer informe de inicio. */
 export const PLAZO_INFORME_INICIO_DIAS = 30 as const;
+
+/**
+ * RF-15.1 v1.7.30 (spec-003, TSK-016-SG03): días calendario desde el vencimiento de la aprobación
+ * hasta el informe final (PET 4.6: máximo 60 días desde que el estudio perdió vigencia).
+ */
+export const PLAZO_INFORME_FINAL_DIAS = 60 as const;
