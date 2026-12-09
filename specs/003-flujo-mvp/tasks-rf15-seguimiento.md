@@ -1677,15 +1677,25 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ---
 
 ### TSK-016-SG02: Migración — `seguimiento.agenda_entregables` + `fecha_vencimiento_aprobacion`
-- **Estado**: PENDIENTE
+- **Estado**: HECHA
 - **Bloquea**: SG03, SG04, SG05
-- **Descripción**: Crear la tabla `seguimiento.agenda_entregables` (ver modelo en plan-rf15-seguimiento.md § 8) y añadir la columna `fecha_vencimiento_aprobacion DATE NULL` a `resolucion.resoluciones`.
+- **Descripción**: Crear la tabla `seguimiento.agenda_entregables` (ver modelo en plan-rf15-seguimiento.md § 8) y añadir la columna `fecha_vencimiento_aprobacion DATE NULL` a `resolucion.resoluciones`. Las migraciones van en `src/migrations/` (TypeORM solo lee esa ruta; ver typeorm-cli.config.ts).
 - **Requisito**: RF-15.1
 - **Archivos afectados**:
-  - Acción CREAR: `src/modules/follow-up/infrastructure/database/migrations/<timestamp>-create-agenda-entregables.ts`
-  - Acción CREAR: `src/modules/follow-up/infrastructure/database/agenda-entregable.orm-entity.ts`
-- **Tests**: la migración aplica y revierte sin error en `ceish_test_db`
-- **Hecho cuando**: `npm run migration:run` sin errores; la tabla existe con columnas y FK correctas; `npm run migration:revert` restaura el estado anterior
+  - Acción CREAR: `src/migrations/2000000000008-CreateAgendaEntregables.ts`
+  - Acción CREAR: `src/modules/follow-up/domain/agenda-entregable.enums.ts`
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/entities/agenda-entregable.orm-entity.ts`
+  - Acción EDITAR: `src/modules/resolutions/infrastructure/database/resolution.entity.orm.ts` — añadir `fechaVencimientoAprobacion?: Date` (opcional)
+- **Tests**: la migración aplica y revierte sin error en `ceish_test_db`; los CHECK y UNIQUE rechazan datos inválidos; la entidad ORM se instancia con los valores correctos
+- **Hecho cuando**: `npm run migration:run` sin errores; la tabla existe con columnas, FK, CHECK, UNIQUE e índices correctos; `npm run migration:revert` restaura el estado anterior; `npx tsc --noEmit` sin errores nuevos; prueba unitaria de la entidad pasa
+- **Resultados (08/12/2026)**:
+  - `npx tsc --noEmit`: 2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts`; sin errores nuevos.
+  - `npx jest`: **90 suites, 1407 tests**, todos verdes (+1 suite, +5 tests respecto a línea base 89/1402).
+  - E2E `cartas-firmadas.e2e-spec.ts`: 31/31. E2E `cartas-firmadas-solicitudes.e2e-spec.ts`: 13/13. Ambos en dos pasadas.
+  - ESLint: sin errores en los archivos tocados.
+  - Migración aplica/revierte/aplica correctamente en `ceish_test_db`; CHECK y UNIQUE validados con transacción ROLLBACK.
+  - Commits: `6bc2d81` docs, `1e1dee3` feat.
+  - **Mutaciones**: (1) añadir `RENOVACION_AVAL` al enum `TipoHitoSeguimiento` → falla `TipoHitoSeguimiento solo contiene los tres valores canónicos`; (2) añadir `NO_VALIDO` al enum `EstadoHitoSeguimiento` → falla `EstadoHitoSeguimiento contiene exactamente los seis estados canónicos (sin NO_VALIDO)`.
 
 ---
 

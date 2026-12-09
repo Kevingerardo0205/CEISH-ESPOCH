@@ -270,6 +270,8 @@ FIN ALGORITMO
 
 ## 8. Modelo de Datos (Fase 1)
 
+> **Decisiones de la usuaria (08/12/2026, TSK-016-SG02):** `numero_secuencia` NOT NULL (1 para inicio y final; 1, 2, 3… para avances); estados canónicos sin `NO_VALIDO` (pendiente #24); sin columna `configurada_por_secretaria`; `fecha_vencimiento_aprobacion` se calcula a partir de `protocolos.fecha_aprobacion` (no de `resoluciones.fecha_emision`); restricción UNIQUE en (protocolo_id, tipo_hito, numero_secuencia); índice parcial para el proceso de vencimiento SG11.
+
 ### Tablas nuevas
 
 **`seguimiento.agenda_entregables`**
@@ -277,13 +279,22 @@ FIN ALGORITMO
 | Columna | Tipo | Restricciones | Descripción |
 |---|---|---|---|
 | `id` | SERIAL | PK | — |
-| `protocolo_id` | INTEGER | NOT NULL, FK `protocolos.id` | Protocolo al que pertenece el hito |
-| `tipo_hito` | VARCHAR(30) | NOT NULL | `INFORME_INICIO`, `INFORME_AVANCE`, `INFORME_FINAL` |
-| `numero_secuencia` | INTEGER | NULL | Ordinal para `INFORME_AVANCE` (1, 2, …); NULL en los otros tipos |
+| `protocolo_id` | INTEGER | NOT NULL, FK `public.protocolos(id)` | Protocolo al que pertenece el hito |
+| `tipo_hito` | VARCHAR(30) | NOT NULL, CHECK (`INFORME_INICIO`, `INFORME_AVANCE`, `INFORME_FINAL`) | Tipo de hito de seguimiento |
+| `numero_secuencia` | INTEGER | NOT NULL | Ordinal del hito: 1 para `INFORME_INICIO` e `INFORME_FINAL`; 1, 2, 3… para cada `INFORME_AVANCE` |
 | `fecha_vencimiento` | DATE | NOT NULL | Fecha límite para la entrega del informe |
-| `estado` | VARCHAR(30) | NOT NULL, DEFAULT `PENDIENTE` | `PENDIENTE`, `PRESENTADO`, `APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`, `VENCIDO`, `NO_VALIDO` |
-| `created_at` | TIMESTAMP | DEFAULT NOW() | — |
-| `updated_at` | TIMESTAMP | DEFAULT NOW() | — |
+| `estado` | VARCHAR(30) | NOT NULL, DEFAULT `PENDIENTE`, CHECK (`PENDIENTE`, `PRESENTADO`, `APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`, `VENCIDO`) | Estado del hito |
+| `created_at` | TIMESTAMP | NOT NULL, DEFAULT NOW() | — |
+| `updated_at` | TIMESTAMP | NOT NULL, DEFAULT NOW() | — |
+
+**Restricciones e índices de `seguimiento.agenda_entregables`**
+
+| Nombre | Tipo | Columnas / Expresión |
+|---|---|---|
+| `pk_agenda_entregables` | PK | `id` |
+| `uq_ae_protocolo_hito_seq` | UNIQUE | `(protocolo_id, tipo_hito, numero_secuencia)` |
+| `idx_ae_protocolo_id` | ÍNDICE | `protocolo_id` |
+| `idx_ae_pendientes_vencimiento` | ÍNDICE PARCIAL | `(estado, fecha_vencimiento) WHERE estado = 'PENDIENTE'` — para el proceso de vencimiento SG11 |
 
 **`seguimiento.informes_entregados`**
 
@@ -305,7 +316,7 @@ FIN ALGORITMO
 
 | Tabla | Columna | Estado actual | Uso en seguimiento |
 |---|---|---|---|
-| `resolucion.resoluciones` | `vigencia_aprobacion_anios` | Existe, DEFAULT 1 | Calcula `fecha_vencimiento_aprobacion = fecha_emision + vigencia_aprobacion_anios años` |
+| `resolucion.resoluciones` | `vigencia_aprobacion_anios` | Existe, DEFAULT 1 | Calcula `fecha_vencimiento_aprobacion = protocolos.fecha_aprobacion + vigencia_aprobacion_anios años` (fuente: `protocolos.fecha_aprobacion`, no `resoluciones.fecha_emision`; lo escribe SG03) |
 | `resolucion.resoluciones` | `periodo_seguimiento_dias` | Existe, siempre NULL en el flujo nuevo | Periodicidad de hitos INFORME_AVANCE; si NULL, se usa `tipos_estudio.periodicidad_informe_dias`; TSK-016-SG01 lo poblará |
 | `catalogos.tipos_estudio` | `periodicidad_informe_dias` | Existe | Periodicidad de respaldo cuando `periodo_seguimiento_dias` es NULL |
 | `catalogos.tipos_estudio` | `requiere_informe_inicio` | Existe | Determina si se genera hito INFORME_INICIO |
