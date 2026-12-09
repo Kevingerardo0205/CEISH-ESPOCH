@@ -1700,15 +1700,25 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ---
 
 ### TSK-016-SG03: `GenerateScheduleUseCase` — crear agenda al confirmar carta de aprobación
-- **Estado**: PENDIENTE
+- **Estado**: EN PROGRESO (rama `feat/SG03-generar-agenda`)
 - **Prerequisito**: SG01, SG02
-- **Descripción**: Al subir la carta firmada de tipo `APROBADO_DEFINITIVO`, generar automáticamente los hitos de `seguimiento.agenda_entregables` (INFORME_INICIO, INFORME_AVANCE×N, INFORME_FINAL) usando `vigencia_aprobacion_anios`, `periodo_seguimiento_dias` (o `periodicidad_informe_dias` como respaldo) y los plazos de los parámetros. Protocolos EX no reciben agenda.
-- **Requisito**: RF-15.1 (Criterio EARS RF-15.1)
+- **Descripción**: al registrar la carta firmada `APROBADO_DEFINITIVO`, dentro de la misma transacción de `registrar()` (después de `puenteResoluciones()` y antes del commit), generar los hitos de `seguimiento.agenda_entregables` (INFORME_INICIO, INFORME_AVANCE×N, INFORME_FINAL) y guardar `resoluciones.fecha_vencimiento_aprobacion`, con las reglas de RF-15.1 v1.7.30 (plan § 4, Algoritmo A). Si la agenda falla, se revierte todo el registro. Protocolos EX no reciben agenda. Si el protocolo ya tiene agenda, no hace nada. Corrige `ResultadoResolucionService.aplicar()` para que el reemplazo no sobrescriba `fecha_aprobacion`. Sin migración.
+- **Requisito**: RF-15.1 v1.7.30 (Criterio EARS RF-15.1)
+- **Decisiones de la usuaria (08 y 09/12/2026)**: ver RF-15.1 v1.7.30. Catálogo en `ceish_db` (consulta de la usuaria del 09/12/2026): IO 180 días, inicio sí, final sí; EI 90 días, inicio sí, final sí; EC 90 días, inicio no, final sí; EX 0 días, inicio no, final sí. El catálogo no se modifica.
 - **Archivos afectados**:
-  - Acción CREAR: `src/modules/follow-up/application/use-cases/generate-schedule.use-case.ts`
-  - Acción EDITAR: `src/modules/resolutions/application/services/cartas-firmadas.service.ts` — invocar `GenerateScheduleUseCase` tras confirmar la carta
-- **Tests**: unitario `generate-schedule.use-case.spec.ts`: protocolo no-EX genera hitos correctos; protocolo EX no genera nada; cuando `periodo_seguimiento_dias` es NULL usa `periodicidad_informe_dias`
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan; al confirmar la carta en test E2E se crean los hitos esperados
+  - Acción CREAR: `src/modules/follow-up/follow-up.module.ts` — registra y exporta `GenerateScheduleUseCase`
+  - Acción CREAR: `src/modules/follow-up/domain/compute-follow-up-schedule.ts` — función pura del cálculo de fechas
+  - Acción CREAR: `src/modules/follow-up/domain/compute-follow-up-schedule.spec.ts`
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/generate-schedule.use-case.ts` — recibe el `QueryRunner`; no importa nada de `resolutions`
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/generate-schedule.use-case.spec.ts`
+  - Acción EDITAR: `src/shared/deadlines/deadline-rules.ts` y `deadline-rules.spec.ts` — `PLAZO_INFORME_FINAL_DIAS = 60`
+  - Acción EDITAR: `src/modules/resolutions/application/services/cartas-firmadas.service.ts` y `cartas-firmadas.service.spec.ts` — invocar el caso de uso con `APROBADO_DEFINITIVO`; las pruebas de `ResultadoResolucionService` van en este spec (el servicio no tiene spec propio)
+  - Acción EDITAR: `src/modules/resolutions/application/services/resultado-resolucion.service.ts` — no sobrescribir `fecha_aprobacion`
+  - Acción EDITAR: `src/modules/resolutions/resolutions.module.ts` — importar `FollowUpModule`
+  - Acción EDITAR: `test/cartas-firmadas.e2e-spec.ts` — pruebas E2E de la agenda
+  - Acción EDITAR (solo limpieza, por la FK de `agenda_entregables` a `protocolos`): `test/cartas-firmadas-solicitudes.e2e-spec.ts`, `test/ciclo-v1-completo.e2e-spec.ts`, `test/ciclo-v2-completo.e2e-spec.ts`
+- **Tests**: dominio (ejemplo de control; 90, 180 y 365; NULL con respaldo del tipo de estudio; 0; inicio o final desactivados; 31/01 + 30 días; aprobación el 29/02/2028; período con 29 de febrero y 365 sin avances; el día del vencimiento no cuenta). Caso de uso (filas y vencimiento; EX sin filas; agenda existente sin cambios). `ResultadoResolucionService` (la primera aprobación fija la fecha; el reemplazo la conserva). E2E (carta aprobada con 180 → filas y vencimiento; reemplazo sin cambios en la fecha de aprobación ni en la agenda; con condición o no aprobado sin agenda).
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; tests unitarios pasan; al confirmar la carta en test E2E se crean los hitos esperados; mutaciones detectadas
 
 ---
 
