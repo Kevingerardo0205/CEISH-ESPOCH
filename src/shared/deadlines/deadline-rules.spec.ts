@@ -1,8 +1,23 @@
-import { PLAZO_RESOLUCION_FIRMADA_HORAS } from './deadline-rules';
+import {
+  PLAZO_INFORME_FINAL_DIAS,
+  PLAZO_INFORME_INICIO_DIAS,
+  PLAZO_RESOLUCION_FIRMADA_HORAS,
+} from './deadline-rules';
 
 /** TSK-015-N15 — RF-17.3 (spec-003 v1.6.5): plazo de 96 horas corridas para subir la carta firmada. */
 describe('TSK-015-N15 — PLAZO_RESOLUCION_FIRMADA_HORAS', () => {
   it('vale 96 horas corridas', () => {
     expect(PLAZO_RESOLUCION_FIRMADA_HORAS).toBe(96);
+  });
+});
+
+/** TSK-016-SG03 — RF-15.1 (spec-003 v1.7.30): plazos de la agenda de seguimiento, en días calendario. */
+describe('TSK-016-SG03 — plazos de la agenda de seguimiento', () => {
+  it('el informe de inicio vence 30 días después de la aprobación', () => {
+    expect(PLAZO_INFORME_INICIO_DIAS).toBe(30);
+  });
+
+  it('el informe final vence 60 días después del vencimiento de la aprobación', () => {
+    expect(PLAZO_INFORME_FINAL_DIAS).toBe(60);
   });
 });

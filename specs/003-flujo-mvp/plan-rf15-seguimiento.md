@@ -1,6 +1,6 @@
 ﻿# Plan de Arquitectura y Diseño Técnico: RF-15/RF-16 Seguimiento Post-Aprobación y Renovación (Anexo 17 Avance, Anexo 18 Final, Anexo 19 Evaluación, Anexo 25 Renovación)
 
-**Especificación de Referencia:** `specs/003-flujo-mvp/spec.md` (Versión 1.7.26, HU-015, RF-15, RF-16)  
+**Especificación de Referencia:** `specs/003-flujo-mvp/spec.md` (Versión 1.7.30, HU-015, RF-15, RF-16; Algoritmo A actualizado el 09/12/2026 con TSK-016-SG03)  
 **Proyecto:** CEISH-ESPOCH Backend  
 **Documento Target:** `specs/003-flujo-mvp/plan-rf15-seguimiento.md`  
 **Cumplimiento Constitucional:** `docs/doc_base/constitution.md` y `AGENTS.md` (Arquitectura Hexagonal, NestJS, TypeORM, PostgreSQL, cero dependencias no autorizadas).
@@ -115,34 +115,43 @@ src/modules/follow-up/
 
 ### Algoritmo A: Pre-cálculo y Configuración por la Secretaría (EARS 1)
 ```text
-ALGORITMO GenerateDefaultSchedule(protocolId: UUID, approvalDate: Date, durationMonths: Integer)
-ENTRADA: protocolId, approvalDate, durationMonths
-SALIDA: Lista de Entregables creados en 'agenda_entregables'
+ALGORITMO GenerateSchedule(qr: QueryRunner, protocolId: Integer, versionId: Integer)
+// TSK-016-SG03 (spec-003 v1.7.30, RF-15.1). Lo invoca CartasFirmadasService.registrar() con la carta
+// APROBADO_DEFINITIVO, dentro de su transacción: después de puenteResoluciones() y antes del commit.
+// Si falla, se revierte todo el registro de la carta. No usa renovación (RF-16 queda fuera).
+ENTRADA: qr (transacción del registro), protocolId, versionId (versión aprobada)
+SALIDA: hitos insertados en seguimiento.agenda_entregables y resoluciones.fecha_vencimiento_aprobacion
 
-PASO 1: Calcular fechas base sugeridas:
-        inicioDate = approvalDate + 30 días
-        finalDate = (approvalDate + durationMonths meses) + 60 días
-        renovacionDate = (approvalDate + durationMonths meses) - 60 días
+PASO 1: Si ya existe alguna fila de agenda_entregables del protocolo → no hacer nada y terminar
+        (reemplazo de la carta: no borra, no duplica, no cambia el vencimiento).
 
-PASO 2: Insertar Hito 'INFORME_INICIO':
-        INSERT INTO agenda_entregables (protocolo_id, tipo_hito, fecha_vencimiento, tipo_documento_requerido)
-        VALUES (protocolId, 'INFORME_INICIO', inicioDate, 'ANEXO_18');
+PASO 2: Leer en la misma transacción:
+        protocolos.fecha_aprobacion (YYYY-MM-DD), tipos_estudio.codigo, periodicidad_informe_dias,
+        requiere_informe_inicio, requiere_informe_final, y de resoluciones (version_id = versionId):
+        id, vigencia_aprobacion_anios, periodo_seguimiento_dias.
+        Si tipo = 'EX' → terminar sin agenda.
 
-PASO 3: Insertar Hitos de Avance Periódico (según periodicidad de duración):
-        IF durationMonths >= 12 ENTONCES
-            // Avance cada 6 meses
-            INSERT INTO agenda_entregables (protocolo_id, tipo_hito, fecha_vencimiento, tipo_documento_requerido)
-            VALUES (protocolId, 'INFORME_AVANCE_SEMESTRAL', approvalDate + 6 meses, 'ANEXO_18');
-        FIN IF
+PASO 3: Calcular con la función pura de dominio computeFollowUpSchedule (días calendario):
+        base        = fecha_aprobacion
+        vencimiento = base + vigencia_aprobacion_anios años   // 29/02 → 28/02 si el año no es bisiesto
+        SI requiere_informe_inicio = true:
+            INFORME_INICIO #1 = base + PLAZO_INFORME_INICIO_DIAS (30)
+        periodicidad = periodo_seguimiento_dias ?? periodicidad_informe_dias
+        SI periodicidad > 0 Y periodicidad < 365:             // 0/NULL: sin avances; anual: sin avances
+            k = 1
+            MIENTRAS (base + periodicidad × k) < vencimiento:  // el día del vencimiento no cuenta
+                INFORME_AVANCE #k = base + periodicidad × k
+                k = k + 1
+        SI requiere_informe_final = true:
+            INFORME_FINAL #1 = vencimiento + PLAZO_INFORME_FINAL_DIAS (60)
 
-PASO 4: Insertar Hito 'RENOVACION_AVAL':
-        INSERT INTO agenda_entregables (protocolo_id, tipo_hito, fecha_vencimiento, tipo_documento_requerido)
-        VALUES (protocolId, 'RENOVACION_AVAL', renovacionDate, 'ANEXO_18');
+PASO 4: UPDATE resolucion.resoluciones SET fecha_vencimiento_aprobacion = vencimiento WHERE id = resolucion.id
+PASO 5: INSERT INTO seguimiento.agenda_entregables (protocolo_id, tipo_hito, numero_secuencia, fecha_vencimiento)
+        una fila por hito (estado por defecto PENDIENTE).
 
-PASO 5: Insertar Hito 'INFORME_FINAL_CIERRE':
-        INSERT INTO agenda_entregables (protocolo_id, tipo_hito, fecha_vencimiento, tipo_documento_requerido)
-        VALUES (protocolId, 'INFORME_FINAL_CIERRE', finalDate, 'ANEXO_8');
-
+Ejemplo de control: base 15/01/2027 → vencimiento 15/01/2028; inicio 14/02/2027;
+avances con 90: 15/04/2027, 14/07/2027, 12/10/2027, 10/01/2028; con 180: 14/07/2027, 10/01/2028;
+con 365: ninguno; final 15/03/2028.
 FIN ALGORITMO
 
 ALGORITMO OverrideScheduleByPresidency(protocolId: UUID, customItems: List<ConfigureScheduleItemDto>)

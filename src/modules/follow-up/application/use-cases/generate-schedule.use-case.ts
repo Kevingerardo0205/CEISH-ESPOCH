@@ -1,0 +1,123 @@
+import { Injectable } from '@nestjs/common';
+import { QueryRunner } from 'typeorm';
+import { StudyTypeCode } from '../../../protocols/domain/enums/study-type.enum';
+import {
+  computeFollowUpSchedule,
+  FollowUpMilestone,
+} from '../../domain/compute-follow-up-schedule';
+
+export interface GenerateScheduleInput {
+  protocolId: number;
+  /** Versión aprobada: identifica la fila de `resolucion.resoluciones` (una por versión). */
+  versionId: number;
+}
+
+export type GenerateScheduleResult =
+  | { status: 'CREATED'; approvalExpiryDate: string; milestones: number }
+  | { status: 'SKIPPED_EXISTING' }
+  | { status: 'SKIPPED_EXEMPT' };
+
+interface ScheduleSource {
+  fecha_aprobacion: string | null;
+  tipo_codigo: string | null;
+  periodicidad_informe_dias: number | null;
+  requiere_informe_inicio: boolean | null;
+  requiere_informe_final: boolean | null;
+  resolucion_id: number | null;
+  vigencia_aprobacion_anios: number | null;
+  periodo_seguimiento_dias: number | null;
+}
+
+/**
+ * TSK-016-SG03 — spec-003 RF-15.1 v1.7.30. Genera la agenda de seguimiento al registrar la carta
+ * APROBADO_DEFINITIVO. Corre dentro de la transacción del registro (recibe su QueryRunner): si
+ * falla, se revierte todo. No importa nada del módulo de resoluciones (evita ciclos).
+ *
+ * - Si el protocolo ya tiene agenda (reemplazo de la carta), no hace nada.
+ * - EX no recibe agenda.
+ * - Guarda `resoluciones.fecha_vencimiento_aprobacion` e inserta los hitos calculados por
+ *   `computeFollowUpSchedule`.
+ */
+@Injectable()
+export class GenerateScheduleUseCase {
+  async execute(
+    qr: QueryRunner,
+    input: GenerateScheduleInput,
+  ): Promise<GenerateScheduleResult> {
+    const existing = (await qr.query(
+      `SELECT 1 FROM seguimiento.agenda_entregables WHERE protocolo_id = $1 LIMIT 1`,
+      [input.protocolId],
+    )) as unknown[];
+    if (existing.length > 0) return { status: 'SKIPPED_EXISTING' };
+
+    const [source] = (await qr.query(
+      `SELECT to_char(p.fecha_aprobacion, 'YYYY-MM-DD') AS fecha_aprobacion,
+              te.codigo AS tipo_codigo, te.periodicidad_informe_dias,
+              te.requiere_informe_inicio, te.requiere_informe_final,
+              r.id AS resolucion_id, r.vigencia_aprobacion_anios, r.periodo_seguimiento_dias
+         FROM public.protocolos p
+         LEFT JOIN catalogos.tipos_estudio te ON te.id = p.tipo_estudio_id
+         LEFT JOIN resolucion.resoluciones r ON r.version_id = $2
+        WHERE p.id = $1`,
+      [input.protocolId, input.versionId],
+    )) as ScheduleSource[];
+    if (!source) {
+      throw new Error(
+        `No se encontró el protocolo ${input.protocolId} para generar la agenda de seguimiento.`,
+      );
+    }
+    if (source.tipo_codigo === StudyTypeCode.EX) {
+      return { status: 'SKIPPED_EXEMPT' };
+    }
+    if (!source.fecha_aprobacion || source.resolucion_id === null) {
+      throw new Error(
+        'El protocolo no tiene fecha de aprobación o resolución; no se puede generar la agenda de seguimiento.',
+      );
+    }
+
+    const schedule = computeFollowUpSchedule({
+      approvalDate: source.fecha_aprobacion,
+      // NOT NULL en resolucion.resoluciones; solo es nullable aquí por el LEFT JOIN.
+      validityYears: source.vigencia_aprobacion_anios as number,
+      resolutionPeriodDays: source.periodo_seguimiento_dias,
+      studyTypePeriodDays: source.periodicidad_informe_dias,
+      requiresStartReport: source.requiere_informe_inicio === true,
+      requiresFinalReport: source.requiere_informe_final === true,
+    });
+
+    await qr.query(
+      `UPDATE resolucion.resoluciones
+          SET fecha_vencimiento_aprobacion = $2::date
+        WHERE id = $1`,
+      [source.resolucion_id, schedule.approvalExpiryDate],
+    );
+    await this.insertMilestones(qr, input.protocolId, schedule.milestones);
+
+    return {
+      status: 'CREATED',
+      approvalExpiryDate: schedule.approvalExpiryDate,
+      milestones: schedule.milestones.length,
+    };
+  }
+
+  private async insertMilestones(
+    qr: QueryRunner,
+    protocolId: number,
+    milestones: FollowUpMilestone[],
+  ): Promise<void> {
+    if (milestones.length === 0) return;
+    const values: string[] = [];
+    const params: Array<number | string> = [protocolId];
+    for (const m of milestones) {
+      const i = params.length;
+      values.push(`($1, $${i + 1}, $${i + 2}, $${i + 3}::date)`);
+      params.push(m.tipoHito, m.numeroSecuencia, m.fechaVencimiento);
+    }
+    await qr.query(
+      `INSERT INTO seguimiento.agenda_entregables
+         (protocolo_id, tipo_hito, numero_secuencia, fecha_vencimiento)
+       VALUES ${values.join(', ')}`,
+      params,
+    );
+  }
+}

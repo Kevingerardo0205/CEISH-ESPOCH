@@ -1,4 +1,4 @@
-/**
+﻿/**
  * TSK-015-N30 (spec-003; spec-001 RF-02 y RF-19; spec-002 RF-12): ciclo completo de la v1 con
  * llamadas HTTP reales, desde el registro del protocolo hasta la carta final.
  *
@@ -242,6 +242,8 @@ describe('TSK-015-N30 — ciclo completo de la v1 (ceish_test_db)', () => {
 
   async function cleanup(): Promise<void> {
     for (const sql of [
+      // TSK-016-SG03: agenda de seguimiento (FK a protocolos) de la carta aprobada.
+      `DELETE FROM seguimiento.agenda_entregables WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM resolucion.cartas_firmadas WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM resolucion.resoluciones WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM recepcion.validaciones_documento WHERE documento_id IN

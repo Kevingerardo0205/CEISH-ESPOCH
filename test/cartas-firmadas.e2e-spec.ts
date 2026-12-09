@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument */
+﻿/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument */
 
 /**
  * TSK-015-N09 (spec-003 RF-17.2, RF-17.4, RF-17.7 v1.6.6): carta firmada por versiones.
@@ -91,6 +91,11 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
   }
 
   async function cleanup(): Promise<void> {
+    // TSK-016-SG03: agenda de seguimiento (FK a protocolos) creada al registrar la carta aprobada.
+    await ds.query(
+      `DELETE FROM seguimiento.agenda_entregables WHERE protocolo_id IN
+         (SELECT id FROM public.protocolos WHERE titulo LIKE '${PREFIX}%')`,
+    );
     await ds.query(
       `DELETE FROM resolucion.cartas_firmadas WHERE convocatoria_protocolo_id IN
          (SELECT cp.id FROM evaluacion.convocatoria_protocolos cp
@@ -171,6 +176,40 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
       [v.id, p.id],
     );
     return p.id;
+  }
+
+  interface HitoAgenda {
+    id?: number;
+    tipo_hito: string;
+    numero_secuencia: number;
+    fecha_vencimiento: string;
+  }
+
+  /** TSK-016-SG03: hitos de seguimiento.agenda_entregables del protocolo, en orden de fecha. */
+  async function agendaDe(id: number): Promise<HitoAgenda[]> {
+    return ds.query(
+      `SELECT id, tipo_hito, numero_secuencia,
+              to_char(fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento
+         FROM seguimiento.agenda_entregables
+        WHERE protocolo_id = $1
+        ORDER BY fecha_vencimiento, tipo_hito`,
+      [id],
+    );
+  }
+
+  /** TSK-016-SG03: fecha de aprobación y vencimiento guardado en la resolución de la versión actual. */
+  async function fechasAprobacion(
+    id: number,
+  ): Promise<{ aprobacion: string; vencimiento: string | null }> {
+    const [f] = await ds.query(
+      `SELECT to_char(p.fecha_aprobacion, 'YYYY-MM-DD') AS aprobacion,
+              to_char(r.fecha_vencimiento_aprobacion, 'YYYY-MM-DD') AS vencimiento
+         FROM public.protocolos p
+         JOIN resolucion.resoluciones r ON r.version_id = p.version_actual_id
+        WHERE p.id = $1`,
+      [id],
+    );
+    return f;
   }
 
   /** Dictámenes que siembra cada resultado del pleno (RF-17.1 v1.6.8: se calcula, no se registra). */
@@ -523,6 +562,62 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
       expect(p.version).toBe(2);
       expect(emailSpy).toHaveBeenCalledTimes(1);
       expect(emailSpy.mock.calls[0]).toHaveLength(6);
+
+      // TSK-016-SG03 (RF-15.1 v1.7.30): agenda con 180 días y vencimiento = aprobación + 1 año.
+      // Las fechas esperadas las calcula Postgres (días calendario), no el código bajo prueba.
+      const [esperado] = await ds.query(
+        `SELECT to_char(p.fecha_aprobacion + 30, 'YYYY-MM-DD') AS inicio,
+                to_char(p.fecha_aprobacion + 180, 'YYYY-MM-DD') AS avance1,
+                to_char(p.fecha_aprobacion + 360, 'YYYY-MM-DD') AS avance2,
+                to_char((p.fecha_aprobacion + interval '1 year')::date, 'YYYY-MM-DD') AS vencimiento,
+                to_char((p.fecha_aprobacion + interval '1 year')::date + 60, 'YYYY-MM-DD') AS final,
+                te.requiere_informe_inicio AS con_inicio, te.requiere_informe_final AS con_final
+           FROM public.protocolos p
+           JOIN catalogos.tipos_estudio te ON te.id = p.tipo_estudio_id
+          WHERE p.id = $1`,
+        [protocoloId],
+      );
+      const hitos: HitoAgenda[] = [
+        ...(esperado.con_inicio
+          ? [
+              {
+                tipo_hito: 'INFORME_INICIO',
+                numero_secuencia: 1,
+                fecha_vencimiento: esperado.inicio,
+              },
+            ]
+          : []),
+        {
+          tipo_hito: 'INFORME_AVANCE',
+          numero_secuencia: 1,
+          fecha_vencimiento: esperado.avance1,
+        },
+        {
+          tipo_hito: 'INFORME_AVANCE',
+          numero_secuencia: 2,
+          fecha_vencimiento: esperado.avance2,
+        },
+        ...(esperado.con_final
+          ? [
+              {
+                tipo_hito: 'INFORME_FINAL',
+                numero_secuencia: 1,
+                fecha_vencimiento: esperado.final,
+              },
+            ]
+          : []),
+      ];
+      const agenda = await agendaDe(protocoloId);
+      expect(
+        agenda.map((h) => ({
+          tipo_hito: h.tipo_hito,
+          numero_secuencia: h.numero_secuencia,
+          fecha_vencimiento: h.fecha_vencimiento,
+        })),
+      ).toEqual(hitos);
+      expect((await fechasAprobacion(protocoloId)).vencimiento).toBe(
+        esperado.vencimiento,
+      );
     });
 
     it('400 si la versión 2 no trae motivo de reemplazo', async () => {
@@ -540,6 +635,16 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
     });
 
     it('201 registra la versión 2 con motivo, deja la 1 no vigente y el protocolo sigue en 17', async () => {
+      // TSK-016-SG03: la aprobación del fixture se adelanta 40 días para que un reemplazo que
+      // sobrescriba la fecha (hoy) se note; la agenda y el vencimiento se guardan para comparar.
+      await ds.query(
+        `UPDATE public.protocolos SET fecha_aprobacion = fecha_aprobacion - 40 WHERE id = $1`,
+        [protocoloId],
+      );
+      const fechasAntes = await fechasAprobacion(protocoloId);
+      const agendaAntes = await agendaDe(protocoloId);
+      expect(agendaAntes.length).toBeGreaterThan(0);
+
       const res = await api()
         .post(base())
         .set('Authorization', `Bearer ${secretariaToken}`)
@@ -570,6 +675,10 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
         [protocoloId],
       );
       expect(puente).toEqual([{ periodo_seguimiento_dias: 180 }]);
+
+      // TSK-016-SG03: el reemplazo no cambia la fecha de aprobación, la agenda ni el vencimiento.
+      expect(await fechasAprobacion(protocoloId)).toEqual(fechasAntes);
+      expect(await agendaDe(protocoloId)).toEqual(agendaAntes);
     });
   });
 
@@ -767,6 +876,20 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
         [protocoloRech],
       );
       expect(puente.tipo_resolucion_id).toBe(3);
+    });
+
+    it('con condición (ANEXO_15) o no aprobado (ANEXO_16) no se crea agenda de seguimiento (TSK-016-SG03)', async () => {
+      expect(await agendaDe(protocoloCond)).toEqual([]);
+      expect(await agendaDe(protocoloRech)).toEqual([]);
+      const filas = await ds.query(
+        `SELECT fecha_vencimiento_aprobacion FROM resolucion.resoluciones
+          WHERE protocolo_id = ANY($1::int[])`,
+        [[protocoloCond, protocoloRech]],
+      );
+      expect(filas).toEqual([
+        { fecha_vencimiento_aprobacion: null },
+        { fecha_vencimiento_aprobacion: null },
+      ]);
     });
 
     it('APROBADO_DEFINITIVO (ANEXO_13) no crea v2.0: el protocolo sigue con una sola versión', async () => {

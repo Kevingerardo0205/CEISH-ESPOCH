@@ -1,4 +1,4 @@
-/**
+﻿/**
  * TSK-015-N28-8 (spec-003 RF-14 y RF-17): ciclo completo de la v2.0 con llamadas HTTP reales.
  *
  * Parte A (camino feliz): carta «aprobado con condición» con solicitudes M2 → v2.0 (checklist
@@ -212,6 +212,8 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
 
   async function cleanup(): Promise<void> {
     for (const sql of [
+      // TSK-016-SG03: agenda de seguimiento (FK a protocolos) de la carta aprobada.
+      `DELETE FROM seguimiento.agenda_entregables WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM resolucion.cartas_firmadas WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM resolucion.resoluciones WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM recepcion.validaciones_documento WHERE documento_id IN

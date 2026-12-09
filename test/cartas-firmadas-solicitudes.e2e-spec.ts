@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument */
+﻿/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument */
 
 /**
  * TSK-015-N28-4 (spec-003 RF-14.3, RF-14.4, RF-14.8; v1.7.4): solicitudes de M2 en POST …/cartas,
@@ -91,6 +91,10 @@ describe('TSK-015-N28-4 — solicitudes de M2 y guarda RF-14.8 (ceish_test_db)',
 
   async function cleanup(): Promise<void> {
     const protocolos = `SELECT id FROM public.protocolos WHERE titulo LIKE '${PREFIX}%'`;
+    // TSK-016-SG03: agenda de seguimiento (FK a protocolos) de la carta aprobada.
+    await ds.query(
+      `DELETE FROM seguimiento.agenda_entregables WHERE protocolo_id IN (${protocolos})`,
+    );
     await ds.query(
       `DELETE FROM resolucion.cartas_firmadas WHERE convocatoria_protocolo_id IN
          (SELECT cp.id FROM evaluacion.convocatoria_protocolos cp WHERE cp.protocolo_id IN (${protocolos}))`,
