@@ -1,6 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { Permission } from '../../../../shared/enums/permission.enum';
+import {
+  TipoDocumentoSeguimiento,
+  tipoDocumentoDeHito,
+  TipoHitoSeguimiento,
+} from '../../domain/agenda-entregable.enums';
 
 export interface ScheduleReader {
   id: number;
@@ -29,7 +34,16 @@ export interface ScheduleHitoDto {
   fechaVencimiento: string;
   estado: string;
   diasRestantes: number;
-  informe: null;
+  informe: ScheduleInformeDto | null;
+}
+
+/** TSK-016-SG07 — RF-15.6 v1.7.34: último informe del hito (por fecha_entrega e id). */
+export interface ScheduleInformeDto {
+  id: number;
+  tipoDocumento: TipoDocumentoSeguimiento;
+  fechaEntrega: Date;
+  pronunciamiento: string | null;
+  fechaPronunciamiento: Date | null;
 }
 
 export interface ScheduleResponseDto {
@@ -54,11 +68,15 @@ interface ProtocolRow {
 
 interface MilestoneRow {
   id: number;
-  tipo_hito: string;
+  tipo_hito: TipoHitoSeguimiento;
   numero_secuencia: number;
   fecha_vencimiento: string;
   estado: string;
   dias_restantes: number;
+  informe_id: number | null;
+  informe_fecha_entrega: Date | null;
+  informe_pronunciamiento: string | null;
+  informe_fecha_pronunciamiento: Date | null;
 }
 
 /**
@@ -98,15 +116,26 @@ export class GetScheduleUseCase {
     }
 
     const milestones = await this.dataSource.query<MilestoneRow[]>(
-      `SELECT id,
-              tipo_hito,
-              numero_secuencia,
-              to_char(fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento,
-              estado,
-              (fecha_vencimiento - CURRENT_DATE) AS dias_restantes
-         FROM seguimiento.agenda_entregables
-        WHERE protocolo_id = $1
-        ORDER BY fecha_vencimiento ASC, tipo_hito ASC, numero_secuencia ASC`,
+      `SELECT ae.id,
+              ae.tipo_hito,
+              ae.numero_secuencia,
+              to_char(ae.fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento,
+              ae.estado,
+              (ae.fecha_vencimiento - CURRENT_DATE) AS dias_restantes,
+              inf.id AS informe_id,
+              inf.fecha_entrega AS informe_fecha_entrega,
+              inf.pronunciamiento AS informe_pronunciamiento,
+              inf.fecha_pronunciamiento AS informe_fecha_pronunciamiento
+         FROM seguimiento.agenda_entregables ae
+         LEFT JOIN LATERAL (
+              SELECT ie.id, ie.fecha_entrega, ie.pronunciamiento, ie.fecha_pronunciamiento
+                FROM seguimiento.informes_entregados ie
+               WHERE ie.agenda_entregable_id = ae.id
+               ORDER BY ie.fecha_entrega DESC, ie.id DESC
+               LIMIT 1
+         ) inf ON true
+        WHERE ae.protocolo_id = $1
+        ORDER BY ae.fecha_vencimiento ASC, ae.tipo_hito ASC, ae.numero_secuencia ASC`,
       [protocolId],
     );
 
@@ -128,7 +157,16 @@ export class GetScheduleUseCase {
         fechaVencimiento: m.fecha_vencimiento,
         estado: m.estado,
         diasRestantes: Number(m.dias_restantes),
-        informe: null,
+        informe:
+          m.informe_id === null || m.informe_id === undefined
+            ? null
+            : {
+                id: Number(m.informe_id),
+                tipoDocumento: tipoDocumentoDeHito(m.tipo_hito),
+                fechaEntrega: m.informe_fecha_entrega as Date,
+                pronunciamiento: m.informe_pronunciamiento ?? null,
+                fechaPronunciamiento: m.informe_fecha_pronunciamiento ?? null,
+              },
       })),
     };
   }

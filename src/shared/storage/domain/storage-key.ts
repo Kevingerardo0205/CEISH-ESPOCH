@@ -14,7 +14,8 @@ export type StorageKeyRule =
   | 'CV'
   | 'PLANTILLA'
   | 'ANEXO9'
-  | 'CARTA_FIRMADA';
+  | 'CARTA_FIRMADA'
+  | 'INFORME_SEGUIMIENTO';
 
 export interface ParsedStorageKey {
   rule: StorageKeyRule | null;
@@ -25,6 +26,8 @@ export interface ParsedStorageKey {
   /** Solo en cartas firmadas (TSK-015-N09): `protocols/{id}/resolutions/{cpId}/v{n}/…`. */
   convocatoriaProtocoloId?: string;
   cartaVersion?: number;
+  /** Solo en informes de seguimiento (TSK-016-SG07): `protocols/{id}/follow-up/{hito}/{uuid}.pdf`. */
+  agendaEntregableId?: number;
 }
 
 const UUID_RE =
@@ -118,6 +121,23 @@ export function parseStorageKey(key: string): ParsedStorageKey {
         protocolId,
         convocatoriaProtocoloId: segmentos[3],
         cartaVersion,
+      };
+    }
+    // TSK-016-SG07 (RF-15.2 v1.7.34): informe de seguimiento, protocols/{id}/follow-up/{hito}/{uuid}.pdf.
+    if (tercero === 'follow-up') {
+      const [, , , hito, archivo] = segmentos;
+      if (
+        segmentos.length !== 5 ||
+        !/^[1-9]\d*$/.test(hito) ||
+        !archivo.toLowerCase().endsWith('.pdf') ||
+        !UUID_RE.test(archivo.slice(0, -4))
+      ) {
+        throw new BadRequestException(KEY_INVALIDA);
+      }
+      return {
+        rule: 'INFORME_SEGUIMIENTO',
+        protocolId,
+        agendaEntregableId: Number(hito),
       };
     }
     // Clave fija legacy de tres segmentos: se mantiene hasta TSK-015-N18.

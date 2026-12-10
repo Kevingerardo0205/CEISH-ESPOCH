@@ -63,6 +63,12 @@ describe('SG04 — GET /api/follow-up/protocols/:id/schedule (ceish_test_db)', (
   const api = () => request(app.getHttpServer());
 
   async function cleanup(): Promise<void> {
+    // TSK-016-SG07: informes antes que la agenda (FK)
+    await ds.query(
+      `DELETE FROM seguimiento.informes_entregados WHERE protocolo_id IN
+         (SELECT id FROM public.protocolos WHERE titulo LIKE $1)`,
+      [`${PREFIX}%`],
+    );
     // agenda antes que cartas (FK)
     await ds.query(
       `DELETE FROM seguimiento.agenda_entregables WHERE protocolo_id IN
@@ -378,13 +384,58 @@ describe('SG04 — GET /api/follow-up/protocols/:id/schedule (ceish_test_db)', (
     expect(res.body.data?.periodoSeguimientoDias).toBe(180);
   });
 
-  it('informe siempre null hasta SG06', async () => {
+  it('SG07: informe null en un hito sin informes', async () => {
     const res = await api()
       .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
       .set('Authorization', `Bearer ${dueñoToken}`);
     const hitos = res.body.data?.hitos as Array<{ informe: unknown }>;
+    expect(hitos.length).toBe(2);
     for (const h of hitos) {
       expect(h.informe).toBeNull();
     }
+  });
+
+  it('SG07: informe = último por fecha_entrega (no por id), con tipoDocumento derivado', async () => {
+    const [inicio] = await ds.query(
+      `SELECT id FROM seguimiento.agenda_entregables
+        WHERE protocolo_id = $1 AND tipo_hito = 'INFORME_INICIO'`,
+      [protocoloConAgendaId],
+    );
+    const ruta = (n: number) =>
+      `protocols/${protocoloConAgendaId}/follow-up/${inicio.id}/0a1b2c3d-0000-4000-8000-00000000000${n}.pdf`;
+    // El más reciente se inserta primero (id menor): ordenar solo por id elegiría el viejo.
+    const [reciente] = await ds.query(
+      `INSERT INTO seguimiento.informes_entregados
+         (agenda_entregable_id, protocolo_id, subido_por, ruta_archivo, fecha_entrega)
+       VALUES ($1, $2, $3, $4, NOW() - INTERVAL '1 day') RETURNING id`,
+      [inicio.id, protocoloConAgendaId, dueñoId, ruta(2)],
+    );
+    await ds.query(
+      `INSERT INTO seguimiento.informes_entregados
+         (agenda_entregable_id, protocolo_id, subido_por, ruta_archivo, fecha_entrega,
+          pronunciamiento, fecha_pronunciamiento)
+       VALUES ($1, $2, $3, $4, NOW() - INTERVAL '20 days', 'OBSERVADO', NOW() - INTERVAL '5 days')`,
+      [inicio.id, protocoloConAgendaId, dueñoId, ruta(1)],
+    );
+
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${dueñoToken}`);
+    expect(res.status).toBe(200);
+    const hitos = res.body.data?.hitos as Array<{
+      id: number;
+      tipoHito: string;
+      informe: Record<string, unknown> | null;
+    }>;
+    const hInicio = hitos.find((h) => h.id === inicio.id);
+    expect(hInicio?.informe).toMatchObject({
+      id: reciente.id,
+      tipoDocumento: 'INFORME_INICIO',
+      pronunciamiento: null,
+      fechaPronunciamiento: null,
+    });
+    expect(typeof hInicio?.informe?.fechaEntrega).toBe('string');
+    const hAvance = hitos.find((h) => h.tipoHito === 'INFORME_AVANCE');
+    expect(hAvance?.informe).toBeNull();
   });
 });

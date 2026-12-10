@@ -146,6 +146,65 @@ describe('GetScheduleUseCase', () => {
     expect(result.hitos[1].tipoHito).toBe('INFORME_AVANCE');
   });
 
+  it('SG07: informe null cuando el hito no tiene informes', async () => {
+    const sinInforme = {
+      ...milestone1,
+      informe_id: null,
+      informe_fecha_entrega: null,
+      informe_pronunciamiento: null,
+      informe_fecha_pronunciamiento: null,
+    };
+    const ds = makeDs(baseProtocol, [sinInforme]);
+    const result = await new GetScheduleUseCase(ds as any).execute(
+      10,
+      ownerReader,
+    );
+    expect(result.hitos[0].informe).toBeNull();
+  });
+
+  it('SG07: informe lleno con el tipo de documento derivado del tipo de hito', async () => {
+    const entrega = new Date('2026-02-10T09:30:00.000Z');
+    const pronunciado = new Date('2026-03-01T10:00:00.000Z');
+    const conInforme = (tipo: string, id: number) => ({
+      ...milestone1,
+      id,
+      tipo_hito: tipo,
+      informe_id: 70 + id,
+      informe_fecha_entrega: entrega,
+      informe_pronunciamiento: 'OBSERVADO',
+      informe_fecha_pronunciamiento: pronunciado,
+    });
+    const ds = makeDs(baseProtocol, [
+      conInforme('INFORME_INICIO', 1),
+      conInforme('INFORME_AVANCE', 2),
+      conInforme('INFORME_FINAL', 3),
+    ]);
+    const result = await new GetScheduleUseCase(ds as any).execute(
+      10,
+      ownerReader,
+    );
+    expect(result.hitos[0].informe).toEqual({
+      id: 71,
+      tipoDocumento: 'INFORME_INICIO',
+      fechaEntrega: entrega,
+      pronunciamiento: 'OBSERVADO',
+      fechaPronunciamiento: pronunciado,
+    });
+    expect(result.hitos[1].informe?.tipoDocumento).toBe('ANEXO_17');
+    expect(result.hitos[2].informe?.tipoDocumento).toBe('ANEXO_18');
+  });
+
+  it('SG07: la consulta toma el último informe por fecha_entrega e id', async () => {
+    const ds = makeDs(baseProtocol, []);
+    await new GetScheduleUseCase(ds as any).execute(10, ownerReader);
+    const sql = String(
+      (ds.query.mock.calls as unknown[][]).find((c) =>
+        String(c[0]).includes('informes_entregados'),
+      )?.[0],
+    ).replace(/\s+/g, ' ');
+    expect(sql).toContain('ORDER BY ie.fecha_entrega DESC, ie.id DESC LIMIT 1');
+  });
+
   it('devuelve null en periodoSeguimientoDias cuando la resolución no lo tiene', async () => {
     const proto = { ...baseProtocol, periodo_seguimiento_dias: null };
     const ds = makeDs(proto, []);
