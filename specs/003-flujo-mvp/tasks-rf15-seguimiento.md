@@ -1753,7 +1753,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ---
 
 ### TSK-016-SG04: `GET /api/follow-up/protocols/:id/schedule` — agenda del protocolo
-- **Estado**: EN PROGRESO
+- **Estado**: COMPLETADA — commit `37af471` (2026-12-09)
 - **Prerequisito**: SG03
 - **Descripción**: Endpoint que devuelve la agenda de entregables de `seguimiento.agenda_entregables`. Acceso: investigador principal (por `investigador_principal_id`) o `RESOLUCION_HISTORIAL`; los demás reciben 404. Estado devuelto tal como se guarda; `diasRestantes` calculado en SQL. Ver RF-15.6 (v1.7.31).
 - **Requisito**: RF-15.6
@@ -1765,6 +1765,17 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
   - Unitarias: acceso permitido/denegado, orden de hitos, protocolo sin agenda
   - E2E (`test/follow-up-schedule.e2e-spec.ts`): investigador dueño 200; Secretaría y Presidencia 200; otro investigador 404; evaluador 404; sin token 401; protocolo inexistente 404; protocolo sin agenda 200 con hitos []; diasRestantes negativo para hito con fecha pasada
 - **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; E2E pasa
+- **Resultados (09/12/2026)**:
+  - `npx tsc --noEmit`: 2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`, ninguno nuevo.
+  - Unitarias: 1445 passed, 93 suites.
+  - E2E `follow-up-schedule`: **13 passed** (×2 ejecuciones consecutivas estables).
+  - Mutaciones:
+    | # | Mutación | Detectada por | Tests: X failed |
+    |---|---|---|---|
+    | 1 | Quitar comprobación de dueño | Unitarias (`canReadSchedule` + 4 casos de uso) | 5 failed, 7 passed |
+    | 2 | Permitir a cualquiera con sesión | Unitarias (3 casos de denegación) | 4 failed, 8 passed |
+    | 3 | Signo invertido en `diasRestantes` | E2E (`diasRestantes negativo para el hito con fecha pasada`) | 1 failed, 12 passed |
+    | 4 | Quitar `ORDER BY` | No detectable: orden de inserción en el seed coincide con `fecha_vencimiento ASC` |
 
 ---
 
