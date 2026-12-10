@@ -14,8 +14,9 @@ import { IProtocolRepository } from '../../protocols/domain/ports/protocol.repos
 import { ReceptionService } from '../../reception/application/services/reception.service';
 import { canReadResolution } from '../../resolutions/application/services/resolutions.service';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { CartaFirmadaOrmEntity } from '../../resolutions/infrastructure/database/carta-firmada.entity.orm';
+import { rechazoEntregaInforme } from '../../follow-up/domain/agenda-entregable.enums';
 
 /**
  * TSK-015-N22a (hallazgo C lectura, hallazgo I, hallazgo Evaluador / tarea B7).
@@ -65,6 +66,8 @@ export class StorageKeyAccessPolicy {
     private readonly receptionService: ReceptionService,
     @InjectRepository(CartaFirmadaOrmEntity)
     private readonly cartasRepo: Repository<CartaFirmadaOrmEntity>,
+    // TSK-016-SG07: la agenda se lee con SQL, como en FollowUpModule (su entidad ORM no se registra).
+    private readonly dataSource: DataSource,
   ) {}
 
   /** Lanza 400 si la clave es inválida y 404 (sin revelar existencia) si no puede leerla. */
@@ -102,6 +105,20 @@ export class StorageKeyAccessPolicy {
           where: { claveArchivo: key, vigente: true },
         });
         if (!esVigente) throw noEncontrado;
+        return;
+      }
+      case 'INFORME_SEGUIMIENTO': {
+        // TSK-016-SG07 (RF-15.2 v1.7.34): investigador principal o RESOLUCION_HISTORIAL.
+        // Los evaluadores de la convocatoria se agregan en SG08.
+        const protocol = await this.protocolRepository.findById(
+          parsed.protocolId as number,
+        );
+        if (
+          !protocol ||
+          !canReadResolution(protocol.principalInvestigatorId, reader)
+        ) {
+          throw noEncontrado;
+        }
         return;
       }
       case 'REQUISITO':
@@ -200,6 +217,25 @@ export class StorageKeyAccessPolicy {
       case 'CARTA_FIRMADA':
         // Las claves de carta solo las emite CartasFirmadasService (upload-url de cartas).
         throw noEncontrado;
+      case 'INFORME_SEGUIMIENTO': {
+        // TSK-016-SG07 (RF-15.2 v1.7.34): solo el investigador principal, con el hito del
+        // protocolo en PENDIENTE u OBSERVADO.
+        const protocol = await this.protocolRepository.findById(
+          parsed.protocolId as number,
+        );
+        if (!protocol || protocol.principalInvestigatorId !== writer.id) {
+          throw noEncontrado;
+        }
+        const [hito] = await this.dataSource.query<Array<{ estado: string }>>(
+          `SELECT estado FROM seguimiento.agenda_entregables
+            WHERE id = $1 AND protocolo_id = $2`,
+          [parsed.agendaEntregableId, parsed.protocolId],
+        );
+        if (!hito) throw noEncontrado;
+        const rechazo = rechazoEntregaInforme(hito.estado);
+        if (rechazo) throw new ConflictException(rechazo);
+        return;
+      }
       default:
         throw noEncontrado;
     }

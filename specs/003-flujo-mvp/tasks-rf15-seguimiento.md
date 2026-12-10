@@ -1839,16 +1839,57 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
-### TSK-016-SG07: `POST /api/follow-up/protocols/:id/deliverables/:deliverableId/submit` — subida de informe
-- **Estado**: PENDIENTE
+### TSK-016-SG07: `POST …/deliverables/:deliverableId/upload-url` y `POST …/submit` — subida de informe
+- **Estado**: HECHA (rama `feat/SG07-subir-informe`; resultados del 09/12/2026 abajo)
 - **Prerequisito**: SG06
-- **Descripción**: El investigador sube el PDF del informe al hito correspondiente. El sistema valida que el hito esté `PENDIENTE`; si está `VENCIDO`, responde 409. Registra en `informes_entregados` y cambia el estado del hito a `PRESENTADO`.
-- **Requisito**: RF-15.2 (Criterio EARS RF-15.2)
+- **Descripción (spec v1.7.34)**: El investigador principal sube el PDF del informe al hito en dos pasos, igual que la carta firmada. (1) `POST /api/follow-up/protocols/:id/deliverables/:deliverableId/upload-url` → `{ uploadUrl, claveArchivo, tipoDocumento }`; valida acceso y estado; no registra nada. (2) `POST …/submit` con `{ claveArchivo }` → verifica el objeto (PDF, cabecera `%PDF-`, hasta 10 MB) y, en una transacción, `SELECT … FOR UPDATE` del hito, `INSERT` en `informes_entregados` (`fecha_entrega = NOW()`) y `UPDATE` del hito a `PRESENTADO`; 201. La clave debe nombrar el mismo protocolo y hito (si no, 400). Acceso: solo `investigador_principal_id`; los demás o protocolo inexistente → 404 «Protocolo no encontrado.»; hito inexistente o ajeno → 404 «Hito no encontrado.». Estados: `PENDIENTE` y `OBSERVADO` se aceptan (sin orden entre hitos; con `OBSERVADO` el informe anterior conserva su pronunciamiento); `VENCIDO` → 409 «El hito está vencido y no admite nuevas entregas.»; `PRESENTADO` (o choque con el índice único parcial) → 409 «Ya hay un informe en revisión para este hito.»; `APROBADO`/`CIERRE_DEFINITIVO` → 409 «El hito ya está cerrado.». Tipo de documento derivado de `tipo_hito`. Regla de almacenamiento `INFORME_SEGUIMIENTO` y su política. `GET …/schedule` llena `informe` con el último informe del hito.
+- **Requisito**: RF-15.2, RF-15.3 (resubida), RF-15.6 (`informe`), RF-17.6 (regla de almacenamiento)
 - **Archivos afectados**:
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
-  - Acción CREAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.ts`
-- **Tests**: E2E: hito PENDIENTE → estado PRESENTADO; hito VENCIDO → 409 con mensaje en español; solo el investigador del protocolo puede subir; hito previamente VENCIDO no acepta subida
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/request-deliverable-upload.use-case.ts` (paso 1, upload-url)
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.ts` (paso 2, submit; exporta la carga del hito y la regla pura del estado que usan los dos pasos)
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.spec.ts` (pruebas de los dos casos de uso)
+  - Acción CREAR: `src/modules/follow-up/application/dtos/submit-deliverable.dto.ts`
+  - Acción EDITAR: `src/modules/follow-up/follow-up.module.ts`
+  - Acción EDITAR: `src/modules/follow-up/domain/agenda-entregable.enums.ts` (tipo de documento por tipo de hito)
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/get-schedule.use-case.ts` y su `.spec.ts`
+  - Acción EDITAR: `src/shared/storage/domain/storage-key.ts` (regla `INFORME_SEGUIMIENTO`)
+  - Acción EDITAR: `src/modules/storage-access/application/storage-key-access.policy.ts` y su `.spec.ts`
+  - Acción CREAR: `test/follow-up-submit-deliverable.e2e-spec.ts`
+  - Acción EDITAR: `test/follow-up-schedule.e2e-spec.ts` (`informe` lleno y limpieza de `informes_entregados`)
+- **Tests**: unitarias de los casos de uso (cada estado, acceso, hito ajeno, clave de otro hito, PDF inválido o grande), de `parseStorageKey` y de la política (lectura y escritura). E2E: flujo completo (upload-url, subida, submit 201, GET /schedule con `PRESENTADO` e `informe`); `VENCIDO`, `PRESENTADO` y `APROBADO` → 409; `OBSERVADO` → resubida 201 con 2 filas; otro investigador, Secretaría y hito de otro protocolo → 404; sin token 401; clave de otro hito y PDF inválido → 400.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan
+- [x] **Resultados (09/12/2026)**. Commits: `312b11c` (docs), `317c172` (código y pruebas).
+  - Cambio respecto de la lista de archivos: `storage-access.module.ts` **no se modificó**. Registrar `AgendaEntregableOrmEntity` con `TypeOrmModule.forFeature` rompe el arranque (`DataTypeNotSupportedError: Data type "Object" in "AgendaEntregableOrmEntity.tipoHito"`: la entidad nunca estuvo registrada). La política lee el estado del hito con `DataSource` (SQL), igual que `FollowUpModule`; la entidad no se tocó.
+  - Reutilizado: `IStorageService`, `TAMANO_MAXIMO_CARTA_BYTES` y `CABECERA_PDF` (`carta-firmada-rules.ts`), `CONTENT_TYPE_PDF` (`storage-key-access.policy.ts`), `canReadResolution` (lectura de la política). No se movió ninguna constante. La verificación del objeto (`verificarArchivo`/`rechazarArchivo`, mismos mensajes que la carta) se repite en `SubmitDeliverableUseCase` porque en `CartasFirmadasService` es privada; extraerla tocaría el flujo de cartas, fuera del alcance (posible deuda técnica).
+  - Efecto lateral de la regla nueva: `protocols/{id}/follow-up/…` ya no se interpreta como `PROTOCOLO_EVALUACION`; por eso `POST /evaluations/submit` deja de aceptar una clave de seguimiento como `reportPath` (DT-09 exige `PROTOCOLO_EVALUACION`).
+  - Verificación, dos rondas:
+    - `npx tsc --noEmit`: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048), en las dos rondas.
+    - `npx jest`: `Test Suites: 94 passed, 94 total`; `Tests: 1514 passed, 1514 total`, en las dos rondas (antes 93 y 1446).
+    - E2E (10 suites en una ejecución con `--runInBand`): `follow-up-submit-deliverable` 13/13, `follow-up-schedule` 14/14 (antes 13: se quitó «informe siempre null hasta SG06» y se agregaron 2), `follow-up-informes-entregados`, `storage-access`, `cartas-firmadas`, `cartas-firmadas-solicitudes`, `resolutions-requisitos-heredados-v2` y `resolutions-herencia-evaluadores-v2` pasan en las dos rondas.
+      - Ronda 1: `Test Suites: 2 failed, 8 passed, 10 total`; `Tests: 2 failed, 3 todo, 286 passed, 291 total`.
+      - Ronda 2: `Test Suites: 1 failed, 9 passed, 10 total`; `Tests: 1 failed, 3 todo, 287 passed, 291 total`.
+      - `ciclo-v1-completo` «6. el investigador acepta los tiempos y la Presidenta asigna evaluadores…» falla en las dos rondas (esperado `2026-12-23T04:59:59.999Z`, recibido `2026-12-22T04:59:59.999Z`). **Preexistente**: falla igual en `dev` (`e42098d`, worktree aparte, misma prueba y mismas fechas).
+      - `ciclo-v2-completo` «dos finalize simultáneos…» falló en la ronda 1 por timeout de 120 s (suite 414 s) y pasó en la ronda 2 (257 s); en `dev` pasó (266 s). Intermitente en 1 de 2 ejecuciones; no se declara preexistente. La prueba es de concurrencia de recepción/activación de heredados y no usa follow-up ni la regla de almacenamiento.
+    - ESLint sobre los 14 archivos tocados: 0 errores; 1 advertencia en `storage-key-access.policy.spec.ts:1` (directiva `no-explicit-any` sin uso), igual en `dev`.
+    - Residuos: los `afterAll` de `follow-up-submit-deliverable` (protocolos, usuarios e informes `ZZ_TEST_SG07_`) y de `follow-up-schedule` comprueban 0 y pasaron. NO EJECUTADO: la consulta directa de residuos y de convocatorias huérfanas en `ceish_test_db` (permiso denegado en la sesión); estas suites no crean convocatorias.
+  - Mutaciones (cada una revertida editando; después de revertir, `git diff --stat` igual a `10 files changed, 479 insertions(+), 29 deletions(-)` y los 5 archivos nuevos idénticos a su copia de respaldo):
+
+| Mutación | Qué se rompió | Pruebas que fallan | Resultado |
+|---|---|---|---|
+| M1: aceptar VENCIDO (`rechazoEntregaInforme` devuelve null) | Entrega sobre un hito vencido | Unitarias: «VENCIDO → El hito está vencido…», «hito VENCIDO → 409 sin firmar URL», «hito VENCIDO → 409 sin verificar el archivo ni abrir transacción», «escritura › hito VENCIDO → 409». E2E: «hito vencido → 409 en upload-url y en submit, sin registrar» | Unit `Tests: 4 failed, 155 passed, 159 total`; E2E `Tests: 1 failed, 12 passed, 13 total` |
+| M2: sin el `UPDATE` a PRESENTADO | El hito queda PENDIENTE u OBSERVADO | Unitaria: «hito PENDIENTE → inserta con NOW(), pasa a PRESENTADO y confirma». E2E: «flujo completo…», «OBSERVADO → resubida 201…» | Unit `Tests: 1 failed, 39 passed, 40 total`; E2E `Tests: 2 failed, 11 passed, 13 total` |
+| M3: sin la comprobación de dueño (solo protocolo existente) | Cualquier usuario sube | Unitarias: «otro usuario → 404 de protocolo», «otro investigador → 404 de protocolo», «protocolo sin investigador → 404 de protocolo». E2E: «otro investigador → 404…», «Secretaría → 404…» | Unit `Tests: 3 failed, 37 passed, 40 total`; E2E `Tests: 2 failed, 11 passed, 13 total` |
+| M4: hito buscado solo por id (sin `AND protocolo_id`) | Hito de otro protocolo aceptado | Unitaria: «hito de otro protocolo → 404 de hito (la consulta filtra por protocolo)». E2E: «hito de otro protocolo → 404 «Hito no encontrado.»» | Unit `Tests: 1 failed, 39 passed, 40 total`; E2E `Tests: 1 failed, 12 passed, 13 total` |
+| M5: sin `assertClaveDelHito` | Clave de otro hito registrada | Unitarias: «clave de … → 400 sin verificar el archivo» (3 casos), «clave mal formada → 400». E2E: «clave de otro hito → 400 sin registrar», «PDF inválido…» (por arrastre: el hito quedó PRESENTADO) | Unit `Tests: 4 failed, 36 passed, 40 total`; E2E `Tests: 2 failed, 11 passed, 13 total` |
+| M6: aceptar PRESENTADO | Doble envío | Unitarias: «PRESENTADO → Ya hay un informe en revisión…», «hito PRESENTADO → 409 sin firmar URL», «hito PRESENTADO → 409 sin verificar el archivo…», «el estado cambió a PRESENTADO antes del bloqueo → 409 y rollback», «escritura › hito PRESENTADO → 409». E2E: «hito presentado → 409 en upload-url y en submit, sin registrar» | Unit `Tests: 5 failed, 154 passed, 159 total`; E2E `Tests: 1 failed, 12 passed, 13 total` |
+| M7: GET con `ORDER BY ie.fecha_entrega ASC, ie.id ASC` | Devuelve el primer informe | Unitaria: «SG07: la consulta toma el último informe por fecha_entrega e id». E2E schedule: «SG07: informe = último por fecha_entrega (no por id)…»; E2E submit: «OBSERVADO → resubida 201…» | Unit `Tests: 1 failed, 14 passed, 15 total`; E2E schedule `Tests: 1 failed, 13 passed, 14 total`; E2E submit `Tests: 1 failed, 12 passed, 13 total` |
+| M8: política, lectura `INFORME_SEGUIMIENTO` sin comprobación | Cualquiera lee el informe | «lectura › investigador principal → permitido» (espera la consulta del protocolo), «lectura › otro investigador → 404», «lectura › EVALUACION_INFORMES sin RESOLUCION_HISTORIAL → 404», «lectura › protocolo inexistente → 404» | `Tests: 4 failed, 115 passed, 119 total` |
+
+  - Notas:
+    - En M6, la E2E «doble envío sobre el hito ya PRESENTADO» no falla: el índice único parcial devuelve el mismo 409. Por eso el hito `presentado` de la E2E se siembra sin fila de informe.
+    - En M5 la reversión automática no aplicó (texto vacío); se restauró editando y se comprobó con la copia de respaldo y con la unitaria (40/40).
+    - NO EJECUTADO: la suite E2E completa (la corre la usuaria).
 
 ---
 
@@ -1872,6 +1913,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 - **Archivos afectados**:
   - Acción CREAR: `src/modules/follow-up/application/use-cases/record-deliverable-verdict.use-case.ts`
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
+- **Nota (SG07, spec v1.7.34, decisión de la usuaria; no implementado)**: al registrar `OBSERVADO`, el hito pasa a `OBSERVADO` y su `fecha_vencimiento` = fecha de la observación + 30 días. SG07 ya acepta la resubida con el hito `OBSERVADO` (vuelve a `PRESENTADO`; el informe anterior conserva el pronunciamiento). El pronunciamiento se escribe sobre el informe sin pronunciamiento del hito (`pronunciamiento IS NULL`).
 - **Tests**: E2E: APROBADO cierra el hito; OBSERVADO abre plazo; CIERRE_DEFINITIVO cierra; pronunciamiento con valor no admitido rechazado con 400
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
 
@@ -1884,6 +1926,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 - **Requisito**: RF-ALR, RF-15.1
 - **Archivos afectados**:
   - Acción EDITAR: servicio de alertas existente (a identificar en Paso 0 de esta tarea)
+- **Nota (SG07, spec v1.7.34, decisión de la usuaria; no implementado)**: avisos al investigador 15 días y 1 día antes de `fecha_vencimiento`, solo si el hito sigue sin informe (`PENDIENTE`, u `OBSERVADO` dentro del plazo); offsets [15, 1] configurables como parámetro del sistema. Revisado en SG07 (solo lectura): `src/shared/deadlines/deadline-rules.ts` tiene `ALERTA_OFFSETS_DIAS = [7, 1]` (sin uso en `src/`) y `ALERTA_RENOVACION_OFFSETS_DIAS = [90, 60, 15]`; `sistema.parametros_sistema` con `SystemParamsService` (`src/modules/sistema/application/services/system-params.service.ts`) solo admite claves numéricas (`get(clave): number`, `SYSTEM_PARAM_FALLBACKS`), sin listas, y no hay clave `aviso_previo_plazo_dias` ni `alerta_offsets_dias` sembrada. Decidir en el Paso 0 de SG10: una lista en `parametros_sistema` (tipo nuevo) o dos claves numéricas, y si [15, 1] reemplaza a `ALERTA_OFFSETS_DIAS` [7, 1].
 - **Tests**: unitario: cron dispara alertas en los offsets correctos para hitos PENDIENTE; no dispara para hitos cerrados
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
 

@@ -109,6 +109,8 @@ describe('StorageKeyAccessPolicy (TSK-015-N22a)', () => {
       receptionService as unknown as ReceptionService,
       // TSK-015-N09: repositorio de cartas (no lo usan estas pruebas; solo la regla CARTA_FIRMADA).
       {} as never,
+      // TSK-016-SG07: DataSource para la agenda (solo la regla INFORME_SEGUIMIENTO).
+      {} as never,
     );
     protocolRepository.findById.mockResolvedValue({
       id: 5,
@@ -391,6 +393,8 @@ describe('StorageKeyAccessPolicy.assertCanWrite (TSK-015-N22b)', () => {
       protocolRepository as unknown as IProtocolRepository,
       receptionService as unknown as ReceptionService,
       // TSK-015-N09: repositorio de cartas (no lo usan estas pruebas; solo la regla CARTA_FIRMADA).
+      {} as never,
+      // TSK-016-SG07: DataSource para la agenda (solo la regla INFORME_SEGUIMIENTO).
       {} as never,
     );
   });
@@ -804,6 +808,7 @@ describe('StorageKeyAccessPolicy — carta firmada (TSK-015-N09)', () => {
       protocolRepository as unknown as IProtocolRepository,
       {} as never,
       cartasRepo as unknown as Repository<CartaFirmadaOrmEntity>,
+      {} as never,
     );
   });
 
@@ -867,6 +872,150 @@ describe('StorageKeyAccessPolicy — carta firmada (TSK-015-N09)', () => {
     expect(parseStorageKey('protocols/5/resolutions/carta.pdf')).toEqual({
       rule: 'RESOLUCION',
       protocolId: 5,
+    });
+  });
+});
+
+/** TSK-016-SG07 (RF-15.2 v1.7.34): regla INFORME_SEGUIMIENTO, protocols/{id}/follow-up/{hito}/{uuid}.pdf. */
+describe('StorageKeyAccessPolicy — informe de seguimiento (TSK-016-SG07)', () => {
+  const UUID = '0a1b2c3d-0000-4000-8000-000000000001';
+  const CLAVE = `protocols/5/follow-up/42/${UUID}.pdf`;
+  const principal = { id: 1, permissions: [] as string[] };
+  const otroInvestigador = { id: 2, permissions: [] as string[] };
+  const historial = { id: 9, permissions: [Permission.RESOLUCION_HISTORIAL] };
+  const informes = { id: 8, permissions: [Permission.EVALUACION_INFORMES] };
+  let protocolRepository: { findById: jest.Mock };
+  let dataSource: { query: jest.Mock };
+  let policy: StorageKeyAccessPolicy;
+
+  beforeEach(() => {
+    protocolRepository = {
+      findById: jest
+        .fn()
+        .mockResolvedValue({ id: 5, principalInvestigatorId: 1 }),
+    };
+    dataSource = {
+      query: jest.fn().mockResolvedValue([{ estado: 'PENDIENTE' }]),
+    };
+    policy = new StorageKeyAccessPolicy(
+      {} as never,
+      protocolRepository as unknown as IProtocolRepository,
+      {} as never,
+      {} as never,
+      dataSource as never,
+    );
+  });
+
+  describe('parseStorageKey', () => {
+    it('reconoce la clave con protocolo e hito', () => {
+      expect(parseStorageKey(CLAVE)).toEqual({
+        rule: 'INFORME_SEGUIMIENTO',
+        protocolId: 5,
+        agendaEntregableId: 42,
+      });
+    });
+
+    it.each([
+      [`protocols/5/follow-up/abc/${UUID}.pdf`, 'hito no entero'],
+      [`protocols/5/follow-up/0/${UUID}.pdf`, 'hito 0'],
+      [`protocols/5/follow-up/-1/${UUID}.pdf`, 'hito negativo'],
+      [`protocols/5/follow-up/42/${UUID}.docx`, 'extensión no PDF'],
+      ['protocols/5/follow-up/42/informe.pdf', 'archivo sin UUID'],
+      [`protocols/5/follow-up/42/x/${UUID}.pdf`, 'segmento de más'],
+      ['protocols/5/follow-up/42', 'sin archivo'],
+      ['protocols/5/follow-up', 'sin hito'],
+    ])('400 para %s (%s)', (clave) => {
+      expect(() => parseStorageKey(clave)).toThrow(
+        new BadRequestException(INVALIDA),
+      );
+    });
+  });
+
+  describe('lectura', () => {
+    it('investigador principal → permitido', async () => {
+      await expect(
+        policy.assertCanRead(CLAVE, principal),
+      ).resolves.toBeUndefined();
+      expect(protocolRepository.findById).toHaveBeenCalledWith(5);
+    });
+
+    it('RESOLUCION_HISTORIAL → permitido', async () => {
+      await expect(
+        policy.assertCanRead(CLAVE, historial),
+      ).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ['otro investigador', otroInvestigador],
+      ['EVALUACION_INFORMES sin RESOLUCION_HISTORIAL', informes],
+    ])('%s → 404', async (_nombre, lector) => {
+      await expect(policy.assertCanRead(CLAVE, lector)).rejects.toThrow(
+        new NotFoundException(ARCHIVO),
+      );
+    });
+
+    it('protocolo inexistente → 404', async () => {
+      protocolRepository.findById.mockResolvedValue(null);
+      await expect(policy.assertCanRead(CLAVE, historial)).rejects.toThrow(
+        new NotFoundException(ARCHIVO),
+      );
+    });
+  });
+
+  describe('escritura', () => {
+    it.each(['PENDIENTE', 'OBSERVADO'])(
+      'principal con hito %s y PDF → permitido',
+      async (estado) => {
+        dataSource.query.mockResolvedValue([{ estado }]);
+        await expect(
+          policy.assertCanWrite(CLAVE, CONTENT_TYPE_PDF, principal),
+        ).resolves.toBeUndefined();
+        const [sql, params] = dataSource.query.mock.calls[0];
+        expect(String(sql)).toContain('id = $1 AND protocolo_id = $2');
+        expect(params).toEqual([42, 5]);
+      },
+    );
+
+    it.each([
+      ['VENCIDO', 'El hito está vencido y no admite nuevas entregas.'],
+      ['PRESENTADO', 'Ya hay un informe en revisión para este hito.'],
+      ['APROBADO', 'El hito ya está cerrado.'],
+      ['CIERRE_DEFINITIVO', 'El hito ya está cerrado.'],
+    ])('hito %s → 409', async (estado, mensaje) => {
+      dataSource.query.mockResolvedValue([{ estado }]);
+      await expect(
+        policy.assertCanWrite(CLAVE, CONTENT_TYPE_PDF, principal),
+      ).rejects.toThrow(new ConflictException(mensaje));
+    });
+
+    it.each([
+      ['otro investigador', otroInvestigador],
+      ['RESOLUCION_HISTORIAL (Secretaría)', historial],
+    ])('%s → 404 sin consultar el hito', async (_nombre, escritor) => {
+      await expect(
+        policy.assertCanWrite(CLAVE, CONTENT_TYPE_PDF, escritor),
+      ).rejects.toThrow(new NotFoundException(ARCHIVO));
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+
+    it('hito inexistente o de otro protocolo → 404', async () => {
+      dataSource.query.mockResolvedValue([]);
+      await expect(
+        policy.assertCanWrite(CLAVE, CONTENT_TYPE_PDF, principal),
+      ).rejects.toThrow(new NotFoundException(ARCHIVO));
+    });
+
+    it('protocolo inexistente → 404', async () => {
+      protocolRepository.findById.mockResolvedValue(null);
+      await expect(
+        policy.assertCanWrite(CLAVE, CONTENT_TYPE_PDF, principal),
+      ).rejects.toThrow(new NotFoundException(ARCHIVO));
+    });
+
+    it('tipo de contenido no PDF → 400', async () => {
+      await expect(
+        policy.assertCanWrite(CLAVE, CONTENT_TYPE_DOCX, principal),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });
