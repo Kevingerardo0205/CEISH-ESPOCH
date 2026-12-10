@@ -1796,16 +1796,21 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
-### TSK-016-SG06: Migración — `seguimiento.informes_entregados`
-- **Estado**: PENDIENTE
+### TSK-016-SG06: Migración — `seguimiento.informes_entregados` y tipos de documento de seguimiento
+- **Estado**: EN CURSO (rama `feat/SG06-informes-entregados`)
+- **Prerequisito**: SG04
 - **Bloquea**: SG07
-- **Descripción**: Crear la tabla `seguimiento.informes_entregados` (ver modelo en plan-rf15-seguimiento.md § 8).
-- **Requisito**: RF-15.2
+- **Descripción**: Crear la tabla `seguimiento.informes_entregados` (modelo en plan-rf15-seguimiento.md § 8) y, en la misma migración, sembrar en `catalogos.tipos_documento` `ANEXO_17` «Informe periódico de avance», `ANEXO_18` «Informe final» e `INFORME_INICIO` «Informe de inicio de actividades», con el patrón de `2000000000003-SeedTiposDocumentoAnexos13a16` (idempotente con `WHERE NOT EXISTS`, sin `tipo_documento_estudio`). Las 4 tablas legacy del esquema `seguimiento` no se tocan.
+- **Requisito**: RF-15.2 (v1.7.33)
+- **Decisiones de la usuaria (09/12/2026)**: ver spec v1.7.33. Sin `convocatoria_id` (SG08; id de convocatoria UUID). Varios informes por hito, uno solo sin pronunciamiento (índice único parcial). CHECK de `pronunciamiento` `APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO` (sin `CONVALIDADO`). Fechas `timestamp` sin zona, igual que `agenda_entregables`. `down()` aborta si `informes_entregados` tiene filas o si algún documento o relación referencia los 3 tipos de documento; si no, borra los 3 tipos y la tabla.
 - **Archivos afectados**:
-  - Acción CREAR: `src/modules/follow-up/infrastructure/database/migrations/<timestamp>-create-informes-entregados.ts`
-  - Acción CREAR: `src/modules/follow-up/infrastructure/database/informe-entregado.orm-entity.ts`
-- **Tests**: migración aplica y revierte sin error
-- **Hecho cuando**: tabla existe con columnas y FK correctas; `migration:revert` restaura
+  - Acción CREAR: `src/migrations/2000000000009-CreateInformesEntregados.ts`
+  - Acción CREAR: `src/modules/follow-up/infrastructure/database/entities/informe-entregado.orm-entity.ts` (no se registra en `follow-up.module.ts`: igual que `AgendaEntregableOrmEntity`, el módulo usa SQL con `DataSource`)
+  - Acción EDITAR: `src/modules/follow-up/domain/agenda-entregable.enums.ts` — enum `PronunciamientoInformeSeguimiento` con los valores de `EstadoHitoSeguimiento`
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/database/entities/agenda-entregable.orm-entity.spec.ts` — prueba del enum
+  - Acción CREAR: `test/follow-up-informes-entregados.e2e-spec.ts` — integración sobre `ceish_test_db`
+- **Tests**: integración (insertar un informe válido; segundo informe del mismo hito con el primero sin pronunciamiento → viola el índice; con el primero `OBSERVADO` se permite; `CONVALIDADO` viola el CHECK; FK inexistente falla; los 3 tipos de documento existen). Migración aplica, revierte y vuelve a aplicar en `ceish_test_db`.
+- **Hecho cuando**: tabla existe con columnas, FK, CHECK e índices correctos; los 3 tipos existen; `migration:revert` restaura; pruebas pasan; mutaciones detectadas
 
 ---
 
@@ -1827,6 +1832,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 - **Prerequisito**: SG07
 - **Descripción**: La Secretaría puede incluir informes de seguimiento (`PRESENTADO`) en la Sección III de una Convocatoria al Pleno. Requiere análisis de columnas adicionales en `evaluacion.convocatoria_protocolos` (pendiente 9 del spec). Coordinar con RF-09.2.
 - **Requisito**: RF-15.2 (Criterio EARS RF-15.2), RF-09.2
+- **Nota (SG06, v1.7.33)**: `seguimiento.informes_entregados` se creó **sin** `convocatoria_id`. El enlace con la convocatoria se decide aquí; preferencia de la usuaria: generalizar `evaluacion.convocatoria_protocolos` con un tipo de ítem. El id de `evaluacion.convocatorias` es UUID.
 - **Archivos afectados**: a determinar en Paso 0 (depende del análisis de pendiente #9 del spec)
 - **Tests**: E2E: informe PRESENTADO aparece en Sección III; informe sin PRESENTADO no aparece
 - **Hecho cuando**: spec pendiente #9 cerrado; E2E pasa
