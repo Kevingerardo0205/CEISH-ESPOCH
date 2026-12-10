@@ -313,13 +313,27 @@ FIN ALGORITMO
 | `agenda_entregable_id` | INTEGER | NOT NULL, FK `agenda_entregables.id` | Hito al que corresponde este informe |
 | `protocolo_id` | INTEGER | NOT NULL, FK `protocolos.id` | Desnormalizado para facilitar queries |
 | `subido_por` | INTEGER | NOT NULL, FK `catalogos.usuarios.id` | Investigador que sube el documento |
-| `ruta_archivo` | VARCHAR(500) | NOT NULL | Ruta del PDF en el almacenamiento (S3/minio) |
+| `ruta_archivo` | VARCHAR(500) | NOT NULL | Ruta del PDF en el almacenamiento (S3/minio): `protocols/{id}/follow-up/{agendaEntregableId}/{archivo}.pdf` (regla de almacenamiento en SG07) |
 | `fecha_entrega` | TIMESTAMP | NOT NULL, DEFAULT NOW() | Momento de la subida |
-| `convocatoria_id` | INTEGER | NULL, FK `evaluacion.convocatorias.id` | NULL hasta que la Secretaría agenda en Sección III |
-| `pronunciamiento` | VARCHAR(30) | NULL | `APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`; NULL hasta pronunciamiento del pleno |
+| `pronunciamiento` | VARCHAR(30) | NULL, CHECK (`APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`) | NULL hasta el pronunciamiento del pleno; sin `CONVALIDADO` |
 | `fecha_pronunciamiento` | TIMESTAMP | NULL | — |
-| `created_at` | TIMESTAMP | DEFAULT NOW() | — |
-| `updated_at` | TIMESTAMP | DEFAULT NOW() | — |
+| `created_at` | TIMESTAMP | NOT NULL, DEFAULT NOW() | — |
+| `updated_at` | TIMESTAMP | NOT NULL, DEFAULT NOW() | — |
+
+> **Decisiones de la usuaria (09/12/2026, TSK-016-SG06, spec v1.7.33):** sin columna `convocatoria_id`; el enlace con la convocatoria se decide en SG08 (preferencia: generalizar `evaluacion.convocatoria_protocolos` con un tipo de ítem). Si se agrega, el id de `evaluacion.convocatorias` es **UUID**, no INTEGER. Las fechas son `timestamp` sin zona, igual que `agenda_entregables`. La misma migración siembra los tipos de documento `ANEXO_17`, `ANEXO_18` e `INFORME_INICIO`.
+
+**Restricciones e índices de `seguimiento.informes_entregados`**
+
+| Nombre | Tipo | Columnas / Expresión |
+|---|---|---|
+| `pk_informes_entregados` | PK | `id` |
+| `fk_ie_agenda_entregable` | FK | `agenda_entregable_id` → `seguimiento.agenda_entregables(id)` |
+| `fk_ie_protocolo` | FK | `protocolo_id` → `public.protocolos(id)` |
+| `fk_ie_subido_por` | FK | `subido_por` → `catalogos.usuarios(id)` |
+| `ck_ie_pronunciamiento` | CHECK | `pronunciamiento IS NULL OR pronunciamiento IN ('APROBADO', 'OBSERVADO', 'CIERRE_DEFINITIVO')` |
+| `uq_ie_hito_en_revision` | ÍNDICE ÚNICO PARCIAL | `(agenda_entregable_id) WHERE pronunciamiento IS NULL` — un solo informe en revisión por hito |
+| `idx_ie_agenda_entregable_id` | ÍNDICE | `agenda_entregable_id` |
+| `idx_ie_protocolo_id` | ÍNDICE | `protocolo_id` |
 
 ### Columnas reutilizadas
 
