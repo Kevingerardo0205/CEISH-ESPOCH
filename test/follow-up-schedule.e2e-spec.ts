@@ -221,13 +221,15 @@ describe('SG04 — GET /api/follow-up/protocols/:id/schedule (ceish_test_db)', (
       [protocoloConAgendaId, versionId],
     );
 
-    // Hito pasado (diasRestantes negativo) y hito futuro
+    // Hitos insertados en orden INVERSO al esperado (AVANCE primero, INICIO al final)
+    // para que la mutación "quitar ORDER BY" sea detectable: sin ORDER BY Postgres
+    // devuelve AVANCE primero, rompiendo los tests de orden y diasRestantes negativo.
     await ds.query(
       `INSERT INTO seguimiento.agenda_entregables
          (protocolo_id, tipo_hito, numero_secuencia, fecha_vencimiento, estado)
        VALUES
-         ($1, 'INFORME_INICIO', 1, CURRENT_DATE - INTERVAL '5 days', 'PENDIENTE'),
-         ($1, 'INFORME_AVANCE', 1, CURRENT_DATE + INTERVAL '100 days', 'PENDIENTE')`,
+         ($1, 'INFORME_AVANCE', 1, CURRENT_DATE + INTERVAL '100 days', 'PENDIENTE'),
+         ($1, 'INFORME_INICIO', 1, CURRENT_DATE - INTERVAL '5 days', 'PENDIENTE')`,
       [protocoloConAgendaId],
     );
 
