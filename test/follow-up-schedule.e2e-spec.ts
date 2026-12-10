@@ -1,0 +1,388 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return */
+
+/**
+ * TSK-016-SG04 (spec-003 RF-15.6 v1.7.31): GET /api/follow-up/protocols/:id/schedule.
+ * Acceso: investigador principal o RESOLUCION_HISTORIAL; los demás 404. Sin token 401.
+ * diasRestantes negativo para hito con fecha pasada. Solo ceish_test_db.
+ */
+
+jest.mock('../src/shared/middleware/dos-defense.config', () => ({
+  ...jest.requireActual('../src/shared/middleware/dos-defense.config'),
+  DOS_DEFENSE_CONFIG: {
+    ...jest.requireActual('../src/shared/middleware/dos-defense.config')
+      .DOS_DEFENSE_CONFIG,
+    MAX_PETICIONES: 10_000,
+    MAX_PETICIONES_AUTH: 10_000,
+    MAX_PETICIONES_MEDIA: 10_000,
+    MAX_INFRACCIONES: 10_000,
+    DURACION_BLOQUEO_MS: 0,
+  },
+}));
+
+process.env.DB_NAME = process.env.TEST_DB_NAME || 'ceish_test_db';
+process.env.DB_HOST =
+  process.env.TEST_DB_HOST || process.env.DB_HOST || 'localhost';
+process.env.DB_PORT = process.env.TEST_DB_PORT || process.env.DB_PORT || '3100';
+if (process.env.TEST_DB_USER)
+  process.env.DB_USERNAME = process.env.TEST_DB_USER;
+if (process.env.TEST_DB_PASSWORD)
+  process.env.DB_PASSWORD = process.env.TEST_DB_PASSWORD;
+
+import { randomBytes } from 'crypto';
+import * as bcrypt from 'bcrypt';
+import { Test, TestingModule } from '@nestjs/testing';
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { DataSource } from 'typeorm';
+import { AppModule } from '../src/app.module';
+import { GlobalValidationPipe } from '../src/shared/pipes/validation.pipe';
+import { ResponseInterceptor } from '../src/shared/interceptors/response.interceptor';
+import { IEmailServicePort } from '../src/modules/notifications/domain/ports/email.service.port';
+import { AuditService } from '../src/modules/audit/application/services/audit.service';
+import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
+
+const PREFIX = 'ZZ_TEST_SG04_';
+const EMAIL_DOMAIN = '@e2e-sg04.test';
+const TIPO_IO = 5; // tipo de estudio IO (con seguimiento)
+const ESTADO_APROBADO = 17;
+
+describe('SG04 — GET /api/follow-up/protocols/:id/schedule (ceish_test_db)', () => {
+  let app: INestApplication;
+  let ds: DataSource;
+
+  let dueñoToken: string;
+  let otroInvToken: string;
+  let secretariaToken: string;
+  let presidenteToken: string;
+  let evaluadorToken: string;
+
+  let dueñoId: number;
+  let protocoloConAgendaId: number;
+  let protocoloSinAgendaId: number;
+
+  const api = () => request(app.getHttpServer());
+
+  async function cleanup(): Promise<void> {
+    // agenda antes que cartas (FK)
+    await ds.query(
+      `DELETE FROM seguimiento.agenda_entregables WHERE protocolo_id IN
+         (SELECT id FROM public.protocolos WHERE titulo LIKE $1)`,
+      [`${PREFIX}%`],
+    );
+    await ds.query(
+      `DELETE FROM resolucion.resoluciones WHERE protocolo_id IN
+         (SELECT id FROM public.protocolos WHERE titulo LIKE $1)`,
+      [`${PREFIX}%`],
+    );
+    await ds.query(
+      `UPDATE public.protocolos SET version_actual_id = NULL WHERE titulo LIKE $1`,
+      [`${PREFIX}%`],
+    );
+    await ds.query(
+      `DELETE FROM public.versiones_protocolo WHERE protocolo_id IN
+         (SELECT id FROM public.protocolos WHERE titulo LIKE $1)`,
+      [`${PREFIX}%`],
+    );
+    await ds.query(`DELETE FROM public.protocolos WHERE titulo LIKE $1`, [
+      `${PREFIX}%`,
+    ]);
+    await ds.query(
+      `DELETE FROM catalogos.usuarios_roles WHERE usuario_id IN
+         (SELECT id FROM catalogos.usuarios WHERE email_institucional LIKE $1)`,
+      [`%${EMAIL_DOMAIN}`],
+    );
+    await ds.query(
+      `DELETE FROM catalogos.usuarios WHERE email_institucional LIKE $1`,
+      [`%${EMAIL_DOMAIN}`],
+    );
+  }
+
+  beforeAll(async () => {
+    const fix: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(IEmailServicePort)
+      .useValue({
+        sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+        sendWelcomeEmail: jest.fn().mockResolvedValue(undefined),
+        sendEmailConfirmation: jest.fn().mockResolvedValue(undefined),
+        sendAccountInvitation: jest.fn().mockResolvedValue(undefined),
+        sendResolutionEmail: jest.fn().mockResolvedValue(undefined),
+        sendHtml: jest.fn().mockResolvedValue(undefined),
+      })
+      .overrideProvider(AuditService)
+      .useValue({ createLog: jest.fn().mockResolvedValue(undefined) })
+      .overrideProvider(IStorageService)
+      .useValue({
+        generateUploadUrl: jest.fn().mockResolvedValue('https://upload.test/x'),
+        getDownloadUrl: jest.fn().mockResolvedValue('https://download.test/x'),
+        getMetadata: jest.fn().mockRejectedValue(new Error('NoSuchKey')),
+        readRange: jest.fn().mockRejectedValue(new Error('NoSuchKey')),
+        deleteFile: jest.fn().mockResolvedValue(undefined),
+        uploadFile: jest.fn().mockResolvedValue(undefined),
+      })
+      .compile();
+
+    app = fix.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalInterceptors(new ResponseInterceptor());
+    app.useGlobalPipes(new GlobalValidationPipe());
+    await app.init();
+
+    ds = app.get(DataSource);
+    const [{ current_database }] = await ds.query('SELECT current_database()');
+    if (!String(current_database).includes('test')) {
+      throw new Error(
+        `ABORT: DataSource conectado a '${current_database}'. Solo ceish_test_db.`,
+      );
+    }
+
+    await cleanup();
+
+    // Contraseña única por ejecución; no se imprime.
+    const password = `${randomBytes(18).toString('base64url')}Aa1!`;
+    const hash = await bcrypt.hash(password, 10);
+
+    const crearUsuario = async (
+      key: string,
+      cedula: string,
+      rol: string,
+    ): Promise<number> => {
+      const [row] = await ds.query(
+        `INSERT INTO catalogos.usuarios
+           (cedula, nombres_completos, email_institucional, password_hash, activo, email_verificado)
+         VALUES ($1, $2, $3, $4, true, true) RETURNING id`,
+        [
+          cedula,
+          `${PREFIX}${key}`,
+          `${key.toLowerCase()}${EMAIL_DOMAIN}`,
+          hash,
+        ],
+      );
+      await ds.query(
+        `INSERT INTO catalogos.usuarios_roles (usuario_id, rol_id)
+         SELECT $1, id FROM catalogos.roles WHERE codigo = $2`,
+        [row.id as number, rol],
+      );
+      return row.id as number;
+    };
+
+    dueñoId = await crearUsuario('DUEÑO', 'ZZS4INV1', 'INVESTIGADOR');
+    await crearUsuario('OTRO_INV', 'ZZS4INV2', 'INVESTIGADOR');
+    await crearUsuario('SECRETARIA', 'ZZS4SEC1', 'SECRETARIA');
+    await crearUsuario('PRESIDENTE', 'ZZS4PRE1', 'PRESIDENTE');
+    await crearUsuario('EVALUADOR', 'ZZS4EVA1', 'EVALUADOR');
+
+    const login = async (key: string): Promise<string> => {
+      const res = await api()
+        .post('/api/auth/login')
+        .send({ email: `${key.toLowerCase()}${EMAIL_DOMAIN}`, password });
+      const token: unknown = res.body?.data?.access_token;
+      if (res.status !== 201 || typeof token !== 'string') {
+        throw new Error(`Login de ${key} falló con status ${res.status}`);
+      }
+      return token;
+    };
+
+    dueñoToken = await login('DUEÑO');
+    otroInvToken = await login('OTRO_INV');
+    secretariaToken = await login('SECRETARIA');
+    presidenteToken = await login('PRESIDENTE');
+    evaluadorToken = await login('EVALUADOR');
+
+    // Protocolo CON agenda: hitos sembrados directamente (sin pasar por la carta)
+    const [p1] = await ds.query(
+      `INSERT INTO public.protocolos
+         (titulo, investigador_principal_id, tipo_estudio_id, estado_id, version,
+          nivel_riesgo_confirmado, fecha_aprobacion)
+       VALUES ($1, $2, $3, $4, 1, true, CURRENT_DATE - INTERVAL '10 days') RETURNING id`,
+      [`${PREFIX}con_agenda`, dueñoId, TIPO_IO, ESTADO_APROBADO],
+    );
+    protocoloConAgendaId = p1.id as number;
+
+    const [v1] = await ds.query(
+      `INSERT INTO public.versiones_protocolo (protocolo_id, numero_version, estado_id)
+       VALUES ($1, 1, $2) RETURNING id`,
+      [protocoloConAgendaId, ESTADO_APROBADO],
+    );
+    const versionId: number = v1.id as number;
+
+    await ds.query(
+      `UPDATE public.protocolos SET version_actual_id = $1 WHERE id = $2`,
+      [versionId, protocoloConAgendaId],
+    );
+
+    // Fila en resolucion.resoluciones (para periodoSeguimientoDias y fechaVencimientoAprobacion)
+    await ds.query(
+      `INSERT INTO resolucion.resoluciones
+         (protocolo_id, version_id, vigencia_aprobacion_anios, periodo_seguimiento_dias,
+          fecha_vencimiento_aprobacion)
+       VALUES ($1, $2, 1, 180, CURRENT_DATE + INTERVAL '355 days')`,
+      [protocoloConAgendaId, versionId],
+    );
+
+    // Hito pasado (diasRestantes negativo) y hito futuro
+    await ds.query(
+      `INSERT INTO seguimiento.agenda_entregables
+         (protocolo_id, tipo_hito, numero_secuencia, fecha_vencimiento, estado)
+       VALUES
+         ($1, 'INFORME_INICIO', 1, CURRENT_DATE - INTERVAL '5 days', 'PENDIENTE'),
+         ($1, 'INFORME_AVANCE', 1, CURRENT_DATE + INTERVAL '100 days', 'PENDIENTE')`,
+      [protocoloConAgendaId],
+    );
+
+    // Protocolo SIN agenda (aprobado pero sin hitos)
+    const [p2] = await ds.query(
+      `INSERT INTO public.protocolos
+         (titulo, investigador_principal_id, tipo_estudio_id, estado_id, version,
+          nivel_riesgo_confirmado)
+       VALUES ($1, $2, $3, $4, 1, true) RETURNING id`,
+      [`${PREFIX}sin_agenda`, dueñoId, TIPO_IO, ESTADO_APROBADO],
+    );
+    protocoloSinAgendaId = p2.id as number;
+
+    const [v2] = await ds.query(
+      `INSERT INTO public.versiones_protocolo (protocolo_id, numero_version, estado_id)
+       VALUES ($1, 1, $2) RETURNING id`,
+      [protocoloSinAgendaId, ESTADO_APROBADO],
+    );
+    await ds.query(
+      `UPDATE public.protocolos SET version_actual_id = $1 WHERE id = $2`,
+      [v2.id as number, protocoloSinAgendaId],
+    );
+  });
+
+  afterAll(async () => {
+    if (ds) {
+      await cleanup();
+
+      // Residuos = 0
+      const [r] = await ds.query(
+        `SELECT count(*)::int AS protocolos,
+                (SELECT count(*)::int FROM seguimiento.agenda_entregables
+                  WHERE protocolo_id IN
+                    (SELECT id FROM public.protocolos WHERE titulo LIKE $1)) AS hitos
+           FROM public.protocolos WHERE titulo LIKE $1`,
+        [`${PREFIX}%`],
+      );
+      expect(r.protocolos).toBe(0);
+      expect(r.hitos).toBe(0);
+    }
+    await app?.close();
+  });
+
+  // ── Acceso ──────────────────────────────────────────────────────────────────
+
+  it('sin token → 401', async () => {
+    const res = await api().get(
+      `/api/follow-up/protocols/${protocoloConAgendaId}/schedule`,
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it('investigador dueño → 200 con hitos', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${dueñoToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data?.protocolId).toBe(protocoloConAgendaId);
+    expect(Array.isArray(res.body.data?.hitos)).toBe(true);
+    expect(res.body.data?.hitos.length).toBe(2);
+  });
+
+  it('Secretaría (RESOLUCION_HISTORIAL) → 200', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${secretariaToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data?.hitos.length).toBe(2);
+  });
+
+  it('Presidencia (RESOLUCION_HISTORIAL) → 200', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${presidenteToken}`);
+    expect(res.status).toBe(200);
+  });
+
+  it('otro investigador → 404', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${otroInvToken}`);
+    expect(res.status).toBe(404);
+    expect(res.body?.message ?? res.body?.data?.message).toMatch(
+      /protocolo no encontrado/i,
+    );
+  });
+
+  it('evaluador → 404', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${evaluadorToken}`);
+    expect(res.status).toBe(404);
+  });
+
+  it('protocolo inexistente → 404', async () => {
+    const res = await api()
+      .get('/api/follow-up/protocols/999999/schedule')
+      .set('Authorization', `Bearer ${secretariaToken}`);
+    expect(res.status).toBe(404);
+  });
+
+  it(':id no entero → 400', async () => {
+    const res = await api()
+      .get('/api/follow-up/protocols/abc/schedule')
+      .set('Authorization', `Bearer ${secretariaToken}`);
+    expect(res.status).toBe(400);
+  });
+
+  // ── Contenido de la respuesta ───────────────────────────────────────────────
+
+  it('protocolo sin agenda → 200 con hitos: []', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloSinAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${dueñoToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data?.hitos).toEqual([]);
+  });
+
+  it('diasRestantes negativo para el hito con fecha pasada', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${dueñoToken}`);
+    expect(res.status).toBe(200);
+    const hitos = res.body.data?.hitos as Array<{ diasRestantes: number }>;
+    // El primer hito (INFORME_INICIO) tiene fecha = CURRENT_DATE - 5 días
+    const primerHito = hitos[0];
+    expect(primerHito?.diasRestantes).toBeLessThan(0);
+  });
+
+  it('hitos ordenados por fechaVencimiento ASC', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${dueñoToken}`);
+    const hitos = res.body.data?.hitos as Array<{
+      fechaVencimiento: string;
+      diasRestantes: number;
+    }>;
+    expect(hitos.length).toBe(2);
+    expect(hitos[0].fechaVencimiento < hitos[1].fechaVencimiento).toBe(true);
+  });
+
+  it('periodoSeguimientoDias viene de resolucion.resoluciones', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${dueñoToken}`);
+    expect(res.body.data?.periodoSeguimientoDias).toBe(180);
+  });
+
+  it('informe siempre null hasta SG06', async () => {
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${dueñoToken}`);
+    const hitos = res.body.data?.hitos as Array<{ informe: unknown }>;
+    for (const h of hitos) {
+      expect(h.informe).toBeNull();
+    }
+  });
+});
