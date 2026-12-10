@@ -1,0 +1,156 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument */
+import { NotFoundException } from '@nestjs/common';
+import {
+  canReadSchedule,
+  GetScheduleUseCase,
+  ScheduleReader,
+} from './get-schedule.use-case';
+import { Permission } from '../../../../shared/enums/permission.enum';
+
+// ── canReadSchedule (puro) ──────────────────────────────────────────────────
+
+describe('canReadSchedule', () => {
+  const historialReader: ScheduleReader = {
+    id: 99,
+    permissions: [Permission.RESOLUCION_HISTORIAL],
+  };
+  const otherReader: ScheduleReader = { id: 2, permissions: [] };
+  const noPermReader: ScheduleReader = { id: 2 };
+
+  it('permite al investigador principal', () => {
+    expect(canReadSchedule(1, { id: 1, permissions: [] })).toBe(true);
+  });
+
+  it('permite a quien tiene RESOLUCION_HISTORIAL aunque no sea dueño', () => {
+    expect(canReadSchedule(1, historialReader)).toBe(true);
+  });
+
+  it('deniega a otro usuario sin permiso', () => {
+    expect(canReadSchedule(1, otherReader)).toBe(false);
+  });
+
+  it('deniega cuando investigador_principal_id es null', () => {
+    expect(canReadSchedule(null, { id: 1, permissions: [] })).toBe(false);
+  });
+
+  it('deniega cuando permissions está ausente', () => {
+    expect(canReadSchedule(1, noPermReader)).toBe(false);
+  });
+});
+
+// ── GetScheduleUseCase ──────────────────────────────────────────────────────
+
+function makeDs(protocolRow: object | null, milestones: object[] = []) {
+  const queryFn = jest.fn().mockImplementation((sql: string) => {
+    if (String(sql).includes('FROM public.protocolos')) {
+      return Promise.resolve(protocolRow ? [protocolRow] : []);
+    }
+    if (String(sql).includes('FROM seguimiento.agenda_entregables')) {
+      return Promise.resolve(milestones);
+    }
+    return Promise.resolve([]);
+  });
+  return { query: queryFn };
+}
+
+describe('GetScheduleUseCase', () => {
+  const ownerReader: ScheduleReader = { id: 1, permissions: [] };
+  const historialReader: ScheduleReader = {
+    id: 99,
+    permissions: [Permission.RESOLUCION_HISTORIAL],
+  };
+  const strangerReader: ScheduleReader = { id: 2, permissions: [] };
+
+  const baseProtocol = {
+    id: 10,
+    codigo_ceish: 'CEISH-001-2026',
+    titulo: 'Mi protocolo',
+    fecha_aprobacion: '2026-01-15',
+    investigador_principal_id: 1,
+    fecha_vencimiento_aprobacion: '2027-01-15',
+    periodo_seguimiento_dias: 180,
+  };
+
+  const milestone1 = {
+    id: 1,
+    tipo_hito: 'INFORME_INICIO',
+    numero_secuencia: 1,
+    fecha_vencimiento: '2026-02-14',
+    estado: 'PENDIENTE',
+    dias_restantes: 10,
+  };
+
+  const milestone2 = {
+    id: 2,
+    tipo_hito: 'INFORME_AVANCE',
+    numero_secuencia: 1,
+    fecha_vencimiento: '2026-07-01',
+    estado: 'VENCIDO',
+    dias_restantes: -100,
+  };
+
+  it('devuelve la agenda al investigador principal dueño', async () => {
+    const ds = makeDs(baseProtocol, [milestone1, milestone2]);
+    const uc = new GetScheduleUseCase(ds as any);
+    const result = await uc.execute(10, ownerReader);
+
+    expect(result.protocolId).toBe(10);
+    expect(result.codigoCeish).toBe('CEISH-001-2026');
+    expect(result.fechaVencimientoAprobacion).toBe('2027-01-15');
+    expect(result.periodoSeguimientoDias).toBe(180);
+    expect(result.hitos).toHaveLength(2);
+    expect(result.hitos[0].tipoHito).toBe('INFORME_INICIO');
+    expect(result.hitos[0].diasRestantes).toBe(10);
+    expect(result.hitos[1].diasRestantes).toBe(-100);
+    expect(result.hitos[0].informe).toBeNull();
+  });
+
+  it('devuelve la agenda a un lector con RESOLUCION_HISTORIAL', async () => {
+    const ds = makeDs(baseProtocol, [milestone1]);
+    const uc = new GetScheduleUseCase(ds as any);
+    const result = await uc.execute(10, historialReader);
+    expect(result.hitos).toHaveLength(1);
+  });
+
+  it('lanza 404 cuando el protocolo no existe', async () => {
+    const ds = makeDs(null);
+    const uc = new GetScheduleUseCase(ds as any);
+    await expect(uc.execute(999, ownerReader)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('lanza 404 cuando el usuario no es dueño ni tiene RESOLUCION_HISTORIAL', async () => {
+    const ds = makeDs(baseProtocol, [milestone1]);
+    const uc = new GetScheduleUseCase(ds as any);
+    await expect(uc.execute(10, strangerReader)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('devuelve hitos: [] cuando el protocolo existe pero no tiene agenda', async () => {
+    const ds = makeDs(baseProtocol, []);
+    const uc = new GetScheduleUseCase(ds as any);
+    const result = await uc.execute(10, ownerReader);
+    expect(result.hitos).toHaveLength(0);
+    expect(result.protocolId).toBe(10);
+  });
+
+  it('devuelve los hitos en el orden que SQL los entrega', async () => {
+    // El ORDER BY lo hace la BD; aquí verificamos que el use case respeta el orden del array.
+    const ordered = [milestone1, milestone2];
+    const ds = makeDs(baseProtocol, ordered);
+    const uc = new GetScheduleUseCase(ds as any);
+    const result = await uc.execute(10, ownerReader);
+    expect(result.hitos[0].tipoHito).toBe('INFORME_INICIO');
+    expect(result.hitos[1].tipoHito).toBe('INFORME_AVANCE');
+  });
+
+  it('devuelve null en periodoSeguimientoDias cuando la resolución no lo tiene', async () => {
+    const proto = { ...baseProtocol, periodo_seguimiento_dias: null };
+    const ds = makeDs(proto, []);
+    const uc = new GetScheduleUseCase(ds as any);
+    const result = await uc.execute(10, ownerReader);
+    expect(result.periodoSeguimientoDias).toBeNull();
+  });
+});

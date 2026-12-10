@@ -1753,22 +1753,36 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ---
 
 ### TSK-016-SG04: `GET /api/follow-up/protocols/:id/schedule` — agenda del protocolo
-- **Estado**: PENDIENTE
+- **Estado**: COMPLETADA — commit `37af471` (2026-12-09)
 - **Prerequisito**: SG03
-- **Descripción**: Endpoint que devuelve la lista de hitos de `seguimiento.agenda_entregables` del protocolo, con estado, fecha de vencimiento y datos del informe presentado si lo hay. Acceso: investigador principal ve solo sus hitos; Secretaría y Presidencia ven todos.
+- **Descripción**: Endpoint que devuelve la agenda de entregables de `seguimiento.agenda_entregables`. Acceso: investigador principal (por `investigador_principal_id`) o `RESOLUCION_HISTORIAL`; los demás reciben 404. Estado devuelto tal como se guarda; `diasRestantes` calculado en SQL. Ver RF-15.6 (v1.7.31).
 - **Requisito**: RF-15.6
 - **Archivos afectados**:
   - Acción CREAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (GET `:id/schedule`)
   - Acción CREAR: `src/modules/follow-up/application/use-cases/get-schedule.use-case.ts`
-- **Tests**: E2E: investigador ve solo sus hitos; Secretaría ve todos; 404 si protocolo inexistente
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+  - Acción EDITAR: `src/modules/follow-up/follow-up.module.ts` (registrar controlador y TypeORM entity)
+- **Tests**:
+  - Unitarias: acceso permitido/denegado, orden de hitos, protocolo sin agenda
+  - E2E (`test/follow-up-schedule.e2e-spec.ts`): investigador dueño 200; Secretaría y Presidencia 200; otro investigador 404; evaluador 404; sin token 401; protocolo inexistente 404; protocolo sin agenda 200 con hitos []; diasRestantes negativo para hito con fecha pasada
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; E2E pasa
+- **Resultados (09/12/2026)**:
+  - `npx tsc --noEmit`: 2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328`, ninguno nuevo.
+  - Unitarias: 1445 passed, 93 suites.
+  - E2E `follow-up-schedule`: **13 passed** (×2 ejecuciones consecutivas estables).
+  - Mutaciones:
+    | # | Mutación | Detectada por | Tests: X failed |
+    |---|---|---|---|
+    | 1 | Quitar comprobación de dueño | Unitarias (`canReadSchedule` + 4 casos de uso) | 5 failed, 7 passed |
+    | 2 | Permitir a cualquiera con sesión | Unitarias (3 casos de denegación) | 4 failed, 8 passed |
+    | 3 | Signo invertido en `diasRestantes` | E2E (`diasRestantes negativo para el hito con fecha pasada`) | 1 failed, 12 passed |
+    | 4 | Quitar `ORDER BY` | E2E (`diasRestantes negativo` + `hitos ordenados por fechaVencimiento ASC`) — seed invertido (AVANCE primero) en commit `12553a2` | 2 failed, 11 passed |
 
 ---
 
 ### TSK-016-SG05: `PUT /api/follow-up/protocols/:id/schedule` — configurar agenda (Secretaría al emitir la carta)
-- **Estado**: PENDIENTE
+- **Estado**: PENDIENTE — **REQUIERE REESCRITURA** (v1.7.31): la descripción actual contradice que las fechas las calcula el sistema (SG03); el alcance real de SG05 (p. ej., permitir ajustes manuales post-generación) debe aclararse en su Paso 0 antes de implementar.
 - **Prerequisito**: SG04
-- **Descripción**: Endpoint que permite a la Secretaría configurar las fechas de vencimiento de los hitos al emitir la carta. No permite cambiar `tipo_hito`.
+- **Descripción**: Endpoint que permite a la Secretaría configurar las fechas de vencimiento de los hitos al emitir la carta. No permite cambiar `tipo_hito`. (Pendiente de redefinición — ver nota de estado.)
 - **Requisito**: RF-15.1
 - **Archivos afectados**:
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (PUT `:id/schedule`)

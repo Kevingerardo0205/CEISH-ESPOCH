@@ -2,7 +2,7 @@
 
 **Código de Especificación:** `specs/003-flujo-mvp/spec.md`  
 **Proyecto:** CEISH-ESPOCH Backend  
-**Versión:** 1.7.30  
+**Versión:** 1.7.31  
 **Estado:** Aprobado  
 **Historial:** 2026-10-10 — v1.4.0: alineado con decisiones de Secretaría/Tutor (ver Pendientes por confirmar)  
 **Historial:** 2026-10-10 — v1.4.1: RF-ALR renovación cambia a `alerta_renovacion_offsets_dias` [90, 60, 15]; HU-015 EARS 3 usa el parámetro  
@@ -49,6 +49,7 @@
 **Historial:** 2026-12-08 — v1.7.27: vencimiento de informe no entregado → directo a `VENCIDO` + aviso a la Secretaría (sin gracia automática; la suspensión es decisión del comité, Anexo 26; los 30 días del PET son solo para justificar observaciones); periodicidad elegida por la Secretaría al emitir la carta (no la Presidencia); parámetro `plazo_gracia_seguimiento_dias` fuera de la fase 1; nota de RF-17 actualizada. `CONVALIDADO` eliminado de los desenlaces del pleno sobre informes de seguimiento (sin respaldo en el PET; decisión 08/12/2026); pregunta abierta sobre informe no válido/revocatoria añadida a la Sección 9.  
 **Historial:** 2026-12-08 — v1.7.28: decisiones de la usuaria del 08/12/2026 sobre TSK-016-SG01 (RF-15.1). El registro de la carta firmada admite `followUpPeriodDays` opcional (90, 180 o 365; constante `PERIODOS_SEGUIMIENTO_DIAS`); otro valor → 400; el campo con un resultado distinto de `APROBADO_DEFINITIVO` → 400. Con `APROBADO_DEFINITIVO` se guarda en `resolucion.resoluciones.periodo_seguimiento_dias`; sin el campo queda NULL; en un reemplazo sin el campo se conserva el valor anterior. El legacy `POST /resolutions` no cambia. SG01 se divide en SG01 (backend) y SG01b (frontend).  
 **Historial:** 2026-12-08 — v1.7.29: decisiones de la usuaria del 08/12/2026 sobre TSK-016-SG02 (RF-15.1, modelo de datos). `numero_secuencia INTEGER NOT NULL` (1 para `INFORME_INICIO` e `INFORME_FINAL`; 1, 2, 3… para `INFORME_AVANCE`); estados canónicos de `agenda_entregables` sin `NO_VALIDO` (pendiente #24 del spec): `PENDIENTE`, `PRESENTADO`, `APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`, `VENCIDO`; sin columna `configurada_por_secretaria`; `fecha_vencimiento_aprobacion` se escribe con `protocolos.fecha_aprobacion + vigencia_aprobacion_anios años` (lo calcula SG03, no SG02); restricción UNIQUE en `(protocolo_id, tipo_hito, numero_secuencia)`; índice parcial `WHERE estado = 'PENDIENTE'` para el cron de SG11. La migración va en `src/migrations/2000000000008-CreateAgendaEntregables.ts`. Sin backfill de protocolos existentes.  
+**Historial:** 2026-12-09 — v1.7.31: decisiones de la usuaria del 09/12/2026 sobre TSK-016-SG04 (RF-15.6, consulta de la agenda de entregables). Ruta `GET /api/follow-up/protocols/:id/schedule`. Acceso: investigador principal (por `investigador_principal_id`) o `RESOLUCION_HISTORIAL`; co-investigadores, evaluadores y demás reciben `404 «Protocolo no encontrado.»`, igual que un protocolo inexistente. Sin permisos ni migraciones nuevas. El estado `VENCIDO` lo escribe el cron SG11; el GET devuelve `agenda_entregables.estado` almacenado, sin derivar nada. Campo adicional `diasRestantes = fecha_vencimiento - CURRENT_DATE` calculado en SQL con la fecha de la base (negativo si está atrasado). Respuesta: `{ protocolId, codigoCeish, titulo, fechaAprobacion, fechaVencimientoAprobacion, periodoSeguimientoDias, hitos: [{ id, tipoHito, numeroSecuencia, fechaVencimiento, estado, diasRestantes, informe: null }] }`; `informe` siempre `null` hasta SG06; protocolo existente sin agenda → 200 con `hitos: []` y cabecera en `null`. Hitos ordenados por `fecha_vencimiento ASC`, luego `tipo_hito`, luego `numero_secuencia`. `periodoSeguimientoDias` se lee de `resolucion.resoluciones.periodo_seguimiento_dias` de la versión aprobada (donde SG03 lo guardó). SG05 queda pendiente de reescribir porque la descripción vigente («la Secretaría configura las fechas al emitir la carta») contradice que las fechas las calcula el sistema (SG03); su alcance real se aclarará en su propio Paso 0. Nota para SG07–SG09: la revisión de informes de seguimiento por convocatoria funciona igual que una evaluación — la convocatoria lista los informes en estado `PRESENTADO`, la Secretaría los incorpora a la Sección III y los evaluadores los revisan.  
 **Historial:** 2026-12-09 — v1.7.30: decisiones de la usuaria del 08 y 09/12/2026 sobre TSK-016-SG03 (RF-15.1, generación de la agenda). La agenda se genera al registrar la carta `APROBADO_DEFINITIVO`, dentro de la misma transacción del registro (después del puente con `resolucion.resoluciones` y antes del commit); si la agenda falla, se revierte todo el registro. Todas las fechas en días calendario (America/Guayaquil) desde `protocolos.fecha_aprobacion`: vencimiento de la aprobación = fecha de aprobación + `vigencia_aprobacion_anios` años (29/02 → 28/02 si el año no es bisiesto), guardado en `resoluciones.fecha_vencimiento_aprobacion`; inicio = aprobación + 30 días (`PLAZO_INFORME_INICIO_DIAS`), solo si `requiere_informe_inicio`; avances = aprobación + periodicidad × 1, 2, 3… solo mientras la fecha sea anterior al vencimiento (el día del vencimiento no cuenta), con `periodo_seguimiento_dias` o, si es NULL, `tipos_estudio.periodicidad_informe_dias`; la periodicidad anual (365 días) no genera avances aunque el período incluya un 29 de febrero; con 0 o sin periodicidad no hay avances; final = vencimiento + 60 días (`PLAZO_INFORME_FINAL_DIAS`, nueva), solo si `requiere_informe_final`. EX no recibe agenda. Reemplazo de la carta aprobada: `fecha_aprobacion` no se sobrescribe si ya tiene valor (corrige `ResultadoResolucionService.aplicar()`), y si el protocolo ya tiene agenda no se borra, no se duplica ni cambia el vencimiento. Ejemplo de control en RF-15.1. Sin migración.  
 
 ---
@@ -522,7 +523,33 @@ Especificar las reglas operativas, funcionales y de integridad para:
 
 - **RF-15.5 (Vencimiento)**: Si un hito llega a su `fecha_vencimiento` sin que el investigador haya subido el informe, el sistema cambia el estado directamente a `VENCIDO` (subida bloqueada) y notifica a la Secretaría. No hay plazo de gracia automático. La suspensión del protocolo es una decisión del comité (Anexo 26, 15 días para justificar; sin respuesta válida, revocatoria con Anexo 27). El parámetro `plazo_gracia_seguimiento_dias` no se usa en la fase 1.
 
-- **RF-15.6 (Visibilidad)**: El investigador ve sus propias fechas, el estado de cada hito y el resultado del pronunciamiento. La Secretaría y la Presidencia ven toda la información. `RESOLUCION_HISTORIAL` ve el historial completo.
+- **RF-15.6 (Visibilidad — `GET /api/follow-up/protocols/:id/schedule`, v1.7.31, TSK-016-SG04)**: El investigador principal ve sus propias fechas, el estado de cada hito y el resultado del pronunciamiento. La Secretaría y la Presidencia ven toda la información. `RESOLUCION_HISTORIAL` ve el historial completo.
+  - **Acceso**: sin `@Permissions` en la ruta; el caso de uso decide: `investigador_principal_id = usuario.id` O `permisos.includes(RESOLUCION_HISTORIAL)`. Co-investigadores, evaluadores y demás reciben `404 «Protocolo no encontrado.»`, igual que un protocolo inexistente (patrón RF-02.10, `canReadResolution`). Sin permisos ni migraciones nuevas.
+  - **Estado VENCIDO**: el GET devuelve `agenda_entregables.estado` almacenado. No se deriva `VENCIDO` en el GET; lo escribe el cron SG11.
+  - **Respuesta** (fechas como `'YYYY-MM-DD'`):
+    ```json
+    {
+      "protocolId": 1,
+      "codigoCeish": "CEISH-001-2026",
+      "titulo": "Título del protocolo",
+      "fechaAprobacion": "2026-01-15",
+      "fechaVencimientoAprobacion": "2027-01-15",
+      "periodoSeguimientoDias": 180,
+      "hitos": [
+        {
+          "id": 1,
+          "tipoHito": "INFORME_INICIO",
+          "numeroSecuencia": 1,
+          "fechaVencimiento": "2026-02-14",
+          "estado": "PENDIENTE",
+          "diasRestantes": -300,
+          "informe": null
+        }
+      ]
+    }
+    ```
+  - `diasRestantes = fecha_vencimiento - CURRENT_DATE` calculado en SQL con la fecha de la base, negativo si ya pasó. `informe` siempre `null` hasta SG06. `periodoSeguimientoDias` de `resolucion.resoluciones.periodo_seguimiento_dias` (versión aprobada). Protocolo existente sin agenda → 200 con `hitos: []` y todos los campos de cabecera en `null`. Hitos ordenados por `fecha_vencimiento ASC`, luego `tipo_hito ASC`, luego `numero_secuencia ASC`.
+  - **Criterio EARS (RF-15.6)**: **Cuando** el investigador principal consulte `GET …/schedule`, **el sistema debe** devolver los hitos de su protocolo con `estado` almacenado y `diasRestantes` calculado en SQL. **Si** el usuario no es el investigador principal ni tiene `RESOLUCION_HISTORIAL`, **el sistema debe** responder `404`. **Si** el protocolo no tiene agenda, **el sistema debe** responder `200` con `hitos: []`.
 
 - **Fase 2 (fuera del alcance de esta fase):** eventos adversos, enmiendas, terminación anticipada y la suspensión formal con Anexo 26/27 desde el sistema (hoy solo se notifica a la Secretaría).
 
