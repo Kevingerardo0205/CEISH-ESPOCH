@@ -1775,7 +1775,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
     | 1 | Quitar comprobación de dueño | Unitarias (`canReadSchedule` + 4 casos de uso) | 5 failed, 7 passed |
     | 2 | Permitir a cualquiera con sesión | Unitarias (3 casos de denegación) | 4 failed, 8 passed |
     | 3 | Signo invertido en `diasRestantes` | E2E (`diasRestantes negativo para el hito con fecha pasada`) | 1 failed, 12 passed |
-    | 4 | Quitar `ORDER BY` | No detectable: orden de inserción en el seed coincide con `fecha_vencimiento ASC` |
+    | 4 | Quitar `ORDER BY` | E2E (`diasRestantes negativo` + `hitos ordenados por fechaVencimiento ASC`) — seed invertido (AVANCE primero) en commit `12553a2` | 2 failed, 11 passed |
 
 ---
 
