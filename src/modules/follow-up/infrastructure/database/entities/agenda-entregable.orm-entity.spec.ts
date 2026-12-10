@@ -2,6 +2,7 @@ import { AgendaEntregableOrmEntity } from './agenda-entregable.orm-entity';
 import {
   TipoHitoSeguimiento,
   EstadoHitoSeguimiento,
+  PronunciamientoInformeSeguimiento,
 } from '../../../domain/agenda-entregable.enums';
 
 describe('AgendaEntregableOrmEntity (TSK-016-SG02)', () => {
@@ -65,5 +66,14 @@ describe('AgendaEntregableOrmEntity (TSK-016-SG02)', () => {
     expect(valores).toContain('CIERRE_DEFINITIVO');
     expect(valores).toContain('VENCIDO');
     expect(valores).not.toContain('NO_VALIDO');
+  });
+
+  it('PronunciamientoInformeSeguimiento (SG06) contiene APROBADO, OBSERVADO y CIERRE_DEFINITIVO, sin CONVALIDADO', () => {
+    const valores = Object.values(PronunciamientoInformeSeguimiento);
+    expect(valores).toEqual(['APROBADO', 'OBSERVADO', 'CIERRE_DEFINITIVO']);
+    expect(valores).not.toContain('CONVALIDADO');
+    for (const v of valores) {
+      expect(Object.values(EstadoHitoSeguimiento)).toContain(v);
+    }
   });
 });
