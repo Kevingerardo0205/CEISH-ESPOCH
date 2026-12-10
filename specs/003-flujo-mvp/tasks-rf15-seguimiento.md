@@ -1839,16 +1839,27 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
-### TSK-016-SG07: `POST /api/follow-up/protocols/:id/deliverables/:deliverableId/submit` — subida de informe
+### TSK-016-SG07: `POST …/deliverables/:deliverableId/upload-url` y `POST …/submit` — subida de informe
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG06
-- **Descripción**: El investigador sube el PDF del informe al hito correspondiente. El sistema valida que el hito esté `PENDIENTE`; si está `VENCIDO`, responde 409. Registra en `informes_entregados` y cambia el estado del hito a `PRESENTADO`.
-- **Requisito**: RF-15.2 (Criterio EARS RF-15.2)
+- **Descripción (spec v1.7.34)**: El investigador principal sube el PDF del informe al hito en dos pasos, igual que la carta firmada. (1) `POST /api/follow-up/protocols/:id/deliverables/:deliverableId/upload-url` → `{ uploadUrl, claveArchivo, tipoDocumento }`; valida acceso y estado; no registra nada. (2) `POST …/submit` con `{ claveArchivo }` → verifica el objeto (PDF, cabecera `%PDF-`, hasta 10 MB) y, en una transacción, `SELECT … FOR UPDATE` del hito, `INSERT` en `informes_entregados` (`fecha_entrega = NOW()`) y `UPDATE` del hito a `PRESENTADO`; 201. La clave debe nombrar el mismo protocolo y hito (si no, 400). Acceso: solo `investigador_principal_id`; los demás o protocolo inexistente → 404 «Protocolo no encontrado.»; hito inexistente o ajeno → 404 «Hito no encontrado.». Estados: `PENDIENTE` y `OBSERVADO` se aceptan (sin orden entre hitos; con `OBSERVADO` el informe anterior conserva su pronunciamiento); `VENCIDO` → 409 «El hito está vencido y no admite nuevas entregas.»; `PRESENTADO` (o choque con el índice único parcial) → 409 «Ya hay un informe en revisión para este hito.»; `APROBADO`/`CIERRE_DEFINITIVO` → 409 «El hito ya está cerrado.». Tipo de documento derivado de `tipo_hito`. Regla de almacenamiento `INFORME_SEGUIMIENTO` y su política. `GET …/schedule` llena `informe` con el último informe del hito.
+- **Requisito**: RF-15.2, RF-15.3 (resubida), RF-15.6 (`informe`), RF-17.6 (regla de almacenamiento)
 - **Archivos afectados**:
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
-  - Acción CREAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.ts`
-- **Tests**: E2E: hito PENDIENTE → estado PRESENTADO; hito VENCIDO → 409 con mensaje en español; solo el investigador del protocolo puede subir; hito previamente VENCIDO no acepta subida
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/request-deliverable-upload.use-case.ts` (paso 1, upload-url)
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.ts` (paso 2, submit; exporta la carga del hito y la regla pura del estado que usan los dos pasos)
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.spec.ts` (pruebas de los dos casos de uso)
+  - Acción CREAR: `src/modules/follow-up/application/dtos/submit-deliverable.dto.ts`
+  - Acción EDITAR: `src/modules/follow-up/follow-up.module.ts`
+  - Acción EDITAR: `src/modules/follow-up/domain/agenda-entregable.enums.ts` (tipo de documento por tipo de hito)
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/get-schedule.use-case.ts` y su `.spec.ts`
+  - Acción EDITAR: `src/shared/storage/domain/storage-key.ts` (regla `INFORME_SEGUIMIENTO`)
+  - Acción EDITAR: `src/modules/storage-access/application/storage-key-access.policy.ts` y su `.spec.ts`
+  - Acción EDITAR: `src/modules/storage-access/storage-access.module.ts` (repositorio de `agenda_entregables` para la política)
+  - Acción CREAR: `test/follow-up-submit-deliverable.e2e-spec.ts`
+  - Acción EDITAR: `test/follow-up-schedule.e2e-spec.ts` (`informe` lleno y limpieza de `informes_entregados`)
+- **Tests**: unitarias de los casos de uso (cada estado, acceso, hito ajeno, clave de otro hito, PDF inválido o grande), de `parseStorageKey` y de la política (lectura y escritura). E2E: flujo completo (upload-url, subida, submit 201, GET /schedule con `PRESENTADO` e `informe`); `VENCIDO`, `PRESENTADO` y `APROBADO` → 409; `OBSERVADO` → resubida 201 con 2 filas; otro investigador, Secretaría y hito de otro protocolo → 404; sin token 401; clave de otro hito y PDF inválido → 400.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan
 
 ---
 
@@ -1872,6 +1883,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 - **Archivos afectados**:
   - Acción CREAR: `src/modules/follow-up/application/use-cases/record-deliverable-verdict.use-case.ts`
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
+- **Nota (SG07, spec v1.7.34, decisión de la usuaria; no implementado)**: al registrar `OBSERVADO`, el hito pasa a `OBSERVADO` y su `fecha_vencimiento` = fecha de la observación + 30 días. SG07 ya acepta la resubida con el hito `OBSERVADO` (vuelve a `PRESENTADO`; el informe anterior conserva el pronunciamiento). El pronunciamiento se escribe sobre el informe sin pronunciamiento del hito (`pronunciamiento IS NULL`).
 - **Tests**: E2E: APROBADO cierra el hito; OBSERVADO abre plazo; CIERRE_DEFINITIVO cierra; pronunciamiento con valor no admitido rechazado con 400
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
 
@@ -1884,6 +1896,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 - **Requisito**: RF-ALR, RF-15.1
 - **Archivos afectados**:
   - Acción EDITAR: servicio de alertas existente (a identificar en Paso 0 de esta tarea)
+- **Nota (SG07, spec v1.7.34, decisión de la usuaria; no implementado)**: avisos al investigador 15 días y 1 día antes de `fecha_vencimiento`, solo si el hito sigue sin informe (`PENDIENTE`, u `OBSERVADO` dentro del plazo); offsets [15, 1] configurables como parámetro del sistema. Revisado en SG07 (solo lectura): `src/shared/deadlines/deadline-rules.ts` tiene `ALERTA_OFFSETS_DIAS = [7, 1]` (sin uso en `src/`) y `ALERTA_RENOVACION_OFFSETS_DIAS = [90, 60, 15]`; `sistema.parametros_sistema` con `SystemParamsService` (`src/modules/sistema/application/services/system-params.service.ts`) solo admite claves numéricas (`get(clave): number`, `SYSTEM_PARAM_FALLBACKS`), sin listas, y no hay clave `aviso_previo_plazo_dias` ni `alerta_offsets_dias` sembrada. Decidir en el Paso 0 de SG10: una lista en `parametros_sistema` (tipo nuevo) o dos claves numéricas, y si [15, 1] reemplaza a `ALERTA_OFFSETS_DIAS` [7, 1].
 - **Tests**: unitario: cron dispara alertas en los offsets correctos para hitos PENDIENTE; no dispara para hitos cerrados
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
 
