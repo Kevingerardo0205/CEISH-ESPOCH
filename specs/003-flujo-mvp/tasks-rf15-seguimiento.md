@@ -1797,7 +1797,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ---
 
 ### TSK-016-SG06: Migración — `seguimiento.informes_entregados` y tipos de documento de seguimiento
-- **Estado**: EN CURSO (rama `feat/SG06-informes-entregados`)
+- **Estado**: HECHA (rama `feat/SG06-informes-entregados`; resultados del 09/12/2026 abajo)
 - **Prerequisito**: SG04
 - **Bloquea**: SG07
 - **Descripción**: Crear la tabla `seguimiento.informes_entregados` (modelo en plan-rf15-seguimiento.md § 8) y, en la misma migración, sembrar en `catalogos.tipos_documento` `ANEXO_17` «Informe periódico de avance», `ANEXO_18` «Informe final» e `INFORME_INICIO` «Informe de inicio de actividades», con el patrón de `2000000000003-SeedTiposDocumentoAnexos13a16` (idempotente con `WHERE NOT EXISTS`, sin `tipo_documento_estudio`). Las 4 tablas legacy del esquema `seguimiento` no se tocan.
@@ -1811,6 +1811,31 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
   - Acción CREAR: `test/follow-up-informes-entregados.e2e-spec.ts` — integración sobre `ceish_test_db`
 - **Tests**: integración (insertar un informe válido; segundo informe del mismo hito con el primero sin pronunciamiento → viola el índice; con el primero `OBSERVADO` se permite; `CONVALIDADO` viola el CHECK; FK inexistente falla; los 3 tipos de documento existen). Migración aplica, revierte y vuelve a aplicar en `ceish_test_db`.
 - **Hecho cuando**: tabla existe con columnas, FK, CHECK e índices correctos; los 3 tipos existen; `migration:revert` restaura; pruebas pasan; mutaciones detectadas
+- [x] **Resultados (09/12/2026)**. Commits: `b02fb1b` (docs), `373b2a1` (código y pruebas).
+  - Migración en `ceish_test_db`: `migration:run` crea la tabla (`\d`: 10 columnas, PK, 3 FK, `ck_ie_pronunciamiento`, `uq_ie_hito_en_revision` parcial `WHERE pronunciamiento IS NULL`, `idx_ie_agenda_entregable_id`, `idx_ie_protocolo_id`) y siembra ANEXO_17, ANEXO_18 e INFORME_INICIO (ids 167 a 169 en esa base; `es_obligatorio` y `es_condicional` en false; 0 filas en `tipo_documento_estudio`). `migration:revert` borra la tabla y los 3 tipos (última migración vuelve a 2000000000008); `migration:run` la aplica otra vez.
+  - Verificación, dos rondas con resultados iguales:
+    - `npx tsc --noEmit`: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048).
+    - `npx jest`: `Test Suites: 93 passed, 93 total`; `Tests: 1446 passed, 1446 total` (+1 prueba: enum `PronunciamientoInformeSeguimiento`).
+    - E2E `follow-up-informes-entregados`: `Tests: 10 passed, 10 total` (7 de tabla y catálogo, 3 de `down()` en transacción con ROLLBACK).
+    - E2E `follow-up-schedule`: `Tests: 13 passed, 13 total`.
+    - ESLint sobre los 5 archivos tocados: 0 problemas.
+    - `ceish_test_db`: 0 protocolos `ZZ_TEST_%`, 0 filas en `informes_entregados`, 0 hitos de protocolos de prueba, 0 usuarios de prueba de SG04 y SG06; convocatorias huérfanas: 57.
+    - `migration:show`: `[X] 123 CreateInformesEntregados2000000000009`.
+  - Mutaciones en la migración (cada una: revertir, editar, aplicar, E2E, revertir, restaurar editando; después de restaurar, `git diff --stat` igual a `5 files changed, 576 insertions(+)` y la migración idéntica a la copia de referencia):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: índice único sin `WHERE pronunciamiento IS NULL` | Un hito ya no admite historial | «con el primero OBSERVADO se permite un segundo informe del mismo hito (historial)», «acepta los tres pronunciamientos válidos», «una FK inexistente falla (hito, protocolo y usuario)» | `Tests: 3 failed, 7 passed, 10 total` |
+| M2: sin el índice `uq_ie_hito_en_revision` | Dos informes en revisión del mismo hito | «un segundo informe del mismo hito con el primero sin pronunciamiento viola el índice único parcial», «con el primero OBSERVADO se permite un segundo informe del mismo hito (historial)» | `Tests: 2 failed, 8 passed, 10 total` |
+| M3: `CONVALIDADO` en el CHECK | Se acepta un desenlace sin respaldo en el PET | «un pronunciamiento inválido (CONVALIDADO) viola el CHECK», «acepta los tres pronunciamientos válidos» | `Tests: 2 failed, 8 passed, 10 total` |
+| M4: sin el seed de `INFORME_INICIO` | Falta un tipo de documento | «los 3 tipos de documento de seguimiento existen, una vez cada uno y sin relación con tipos de estudio» | `Tests: 1 failed, 9 passed, 10 total` |
+
+  - Notas:
+    - En M1, la prueba de FK falla por arrastre: el índice sin `WHERE` rechaza antes la fila del hito de avance (23505 en vez de 23503). En M2, la prueba del historial falla porque espera 2 filas y encuentra 3.
+    - Fechas `timestamp` sin zona por decisión de la usuaria: `agenda_entregables` usa `timestamp` y `cartas_firmadas.subido_en` usa `timestamptz` (verificado en la migración y en `ceish_test_db`).
+    - `InformeEntregadoOrmEntity` no se registra en `follow-up.module.ts`: el módulo usa SQL con `DataSource` y `AgendaEntregableOrmEntity` tampoco está registrada.
+    - El `down()` también revisa `recepcion.documentos` y `catalogos.tipo_documento_estudio` (las únicas FK hacia `tipos_documento` en `ceish_test_db`).
+    - NO EJECUTADO: la migración en `ceish_db` (la aplica la usuaria) y la suite E2E completa.
 
 ---
 
