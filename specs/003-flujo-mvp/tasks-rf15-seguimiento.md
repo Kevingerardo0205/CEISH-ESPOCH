@@ -1678,7 +1678,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ### TSK-016-SG02: Migración — `seguimiento.agenda_entregables` + `fecha_vencimiento_aprobacion`
 - **Estado**: HECHA
-- **Bloquea**: SG03, SG04, SG05
+- **Bloquea**: SG03, SG04 _(SG05 retirada el 09/12/2026)_
 - **Descripción**: Crear la tabla `seguimiento.agenda_entregables` (ver modelo en plan-rf15-seguimiento.md § 8) y añadir la columna `fecha_vencimiento_aprobacion DATE NULL` a `resolucion.resoluciones`. Las migraciones van en `src/migrations/` (TypeORM solo lee esa ruta; ver typeorm-cli.config.ts).
 - **Requisito**: RF-15.1
 - **Archivos afectados**:
@@ -1780,15 +1780,19 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 ---
 
 ### TSK-016-SG05: `PUT /api/follow-up/protocols/:id/schedule` — configurar agenda (Secretaría al emitir la carta)
-- **Estado**: PENDIENTE — **REQUIERE REESCRITURA** (v1.7.31): la descripción actual contradice que las fechas las calcula el sistema (SG03); el alcance real de SG05 (p. ej., permitir ajustes manuales post-generación) debe aclararse en su Paso 0 antes de implementar.
-- **Prerequisito**: SG04
-- **Descripción**: Endpoint que permite a la Secretaría configurar las fechas de vencimiento de los hitos al emitir la carta. No permite cambiar `tipo_hito`. (Pendiente de redefinición — ver nota de estado.)
-- **Requisito**: RF-15.1
-- **Archivos afectados**:
-  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (PUT `:id/schedule`)
-  - Acción CREAR: `src/modules/follow-up/application/use-cases/update-schedule.use-case.ts`
-- **Tests**: E2E: Secretaría puede configurar fechas; Investigador recibe 403; fechas anteriores a hoy son rechazadas
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+- **Estado**: **RETIRADA** (09/12/2026 — v1.7.32)
+- **Motivo de retiro**: La Secretaría solo elige el período de seguimiento (90, 180 o 365 días) en la carta `APROBADO_DEFINITIVO` (SG01); las fechas de la agenda las calcula el sistema según el PET a partir de ese período (SG03). No existe ni se implementará un endpoint de configuración manual de fechas. El prerrequisito real para la cadena SG06 en adelante es SG04, que provee la agenda.
+
+> **Texto original conservado:**
+> - ~~**Estado**: PENDIENTE — **REQUIERE REESCRITURA** (v1.7.31): la descripción actual contradice que las fechas las calcula el sistema (SG03); el alcance real de SG05 (p. ej., permitir ajustes manuales post-generación) debe aclararse en su Paso 0 antes de implementar.~~
+> - ~~**Prerequisito**: SG04~~
+> - ~~**Descripción**: Endpoint que permite a la Secretaría configurar las fechas de vencimiento de los hitos al emitir la carta. No permite cambiar `tipo_hito`. (Pendiente de redefinición — ver nota de estado.)~~
+> - ~~**Requisito**: RF-15.1~~
+> - ~~**Archivos afectados**:~~
+>   - ~~Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (PUT `:id/schedule`)~~
+>   - ~~Acción CREAR: `src/modules/follow-up/application/use-cases/update-schedule.use-case.ts`~~
+> - ~~**Tests**: E2E: Secretaría puede configurar fechas; Investigador recibe 403; fechas anteriores a hoy son rechazadas~~
+> - ~~**Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa~~
 
 ---
 
