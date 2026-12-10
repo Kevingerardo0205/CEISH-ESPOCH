@@ -162,6 +162,8 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
 
   async function cleanup(): Promise<void> {
     for (const sql of [
+      // TSK-016-SG03: agenda de seguimiento (FK a protocolos) que crea una carta APROBADO_DEFINITIVO.
+      `DELETE FROM seguimiento.agenda_entregables WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM resolucion.cartas_firmadas WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM resolucion.resoluciones WHERE protocolo_id IN (${PROTOCOLOS})`,
       `DELETE FROM recepcion.documentos WHERE protocolo_id IN (${PROTOCOLOS})`,
@@ -368,6 +370,12 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
     numero: string,
     codigosPresentes: string[] = [],
   ): Promise<{ respuesta: request.Response; tipoDocumentoId: number }> {
+    // TSK-015-DT15 (RF-14.17): la carta exige el riesgo designado. Solo aquí: la ruta legacy
+    // necesita el riesgo sin designar para su prueba de submit-risk.
+    await ds.query(
+      `UPDATE public.protocolos SET nivel_riesgo_confirmado = true WHERE id = $1`,
+      [protocoloId],
+    );
     const [conv] = await consulta<{ id: string }>(
       `INSERT INTO evaluacion.convocatorias (numero_convocatoria, fecha_reunion)
        VALUES ($1, now() - interval '10 days') RETURNING id`,
