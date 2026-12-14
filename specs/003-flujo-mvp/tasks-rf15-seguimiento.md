@@ -1905,7 +1905,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 - **Bloquea**: SG08b a SG08e
 - **Descripción (spec v1.7.35, RF-15.2 «Enlace con la convocatoria»)**: migración `2000000000010` sobre `evaluacion.convocatoria_protocolos`:
   1. Verificación previa: si hay filas con `protocolo_id` o `version_id` NULL, aborta con un mensaje que dice cuántas (no corrige datos).
-  2. `item_tipo varchar(30) NOT NULL DEFAULT 'PROTOCOLO'` (rellena las filas existentes) y luego `DROP DEFAULT`; CHECK `ck_cp_item_tipo` `IN ('PROTOCOLO', 'INFORME_SEGUIMIENTO')`.
+  2. `item_tipo varchar(30) NOT NULL DEFAULT 'PROTOCOLO'` (rellena las filas existentes); el DEFAULT se conserva (ajuste de la usuaria del 14/12/2026: `createCall` legacy y los INSERT de las E2E no envían la columna); CHECK `ck_cp_item_tipo` `IN ('PROTOCOLO', 'INFORME_SEGUIMIENTO')`.
   3. `informe_entregado_id integer NULL`, FK `fk_cp_informe_entregado` a `seguimiento.informes_entregados(id)` ON DELETE RESTRICT, índice `idx_cp_informe_entregado_id`.
   4. `version_id` DROP NOT NULL; `protocolo_id` queda NOT NULL; CHECK `ck_cp_item_coherencia`: (`PROTOCOLO` con `version_id` y sin `informe_entregado_id`) o (`INFORME_SEGUIMIENTO` con `informe_entregado_id` y sin `version_id`), y `protocolo_id IS NOT NULL` en ambos casos.
   5. UNIQUE `uq_convocatoria_protocolos_informe` `(convocatoria_id, informe_entregado_id)`; la UNIQUE `(convocatoria_id, version_id)` se mantiene.
@@ -1916,7 +1916,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
   - Acción CREAR: `src/migrations/2000000000010-ConvocatoriaItemTipoInformes.ts`
   - Acción EDITAR: `src/modules/evaluations/infrastructure/database/entities/convocatoria-protocolo.orm-entity.ts` y su `.spec.ts`
   - Acción EDITAR: `src/shared/enums/agenda-section.enum.ts` (enum `ConvocatoriaItemTipo`, junto a `AgendaItemType`)
-  - Acción EDITAR: `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` (`item_tipo = 'PROTOCOLO'`; renombre del placeholder)
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` (`item_tipo = 'PROTOCOLO'`; renombre del placeholder) y su `.spec.ts` (con el DEFAULT, la base no detecta la omisión de `item_tipo`; lo detecta la unitaria)
   - Acción CREAR: `test/convocatoria-item-tipo.e2e-spec.ts`
 - **Tests**: integración sobre `ceish_test_db`: fila `PROTOCOLO` válida e `INFORME_SEGUIMIENTO` válida pasan; `INFORME` sin `informe_entregado_id`, `INFORME` con `version_id`, `PROTOCOLO` con `informe_entregado_id`, fila sin `protocolo_id`, `item_tipo` inválido, el mismo informe dos veces en la convocatoria y un `informe_entregado_id` inexistente fallan; `saveMeetingWithAtomicNumber` graba `PROTOCOLO`. Migración aplica, revierte y vuelve a aplicar.
 - **Hecho cuando**: `\d` muestra columnas, CHECK, FK, índice y UNIQUE; `migration:revert` deja la tabla como antes; pruebas pasan; mutaciones detectadas.
