@@ -40,6 +40,7 @@ import { IEmailServicePort } from '../src/modules/notifications/domain/ports/ema
 import { AuditService } from '../src/modules/audit/application/services/audit.service';
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
 import { CreateInformesEntregados2000000000009 } from '../src/migrations/2000000000009-CreateInformesEntregados';
+import { ConvocatoriaItemTipoInformes2000000000010 } from '../src/migrations/2000000000010-ConvocatoriaItemTipoInformes';
 
 const PREFIX = 'ZZ_TEST_SG06_';
 const EMAIL_DOMAIN = '@e2e-sg06.test';
@@ -346,6 +347,8 @@ describe('SG06 — seguimiento.informes_entregados y tipos de documento (ceish_t
       await qr.startTransaction();
       try {
         await qr.query(`DELETE FROM seguimiento.informes_entregados`);
+        // TSK-016-SG08a: orden real de migration:revert; la 010 tiene una FK hacia esta tabla.
+        await new ConvocatoriaItemTipoInformes2000000000010().down(qr);
         await migration.down(qr);
         const [r] = await qr.query(
           `SELECT to_regclass('seguimiento.informes_entregados') AS tabla,

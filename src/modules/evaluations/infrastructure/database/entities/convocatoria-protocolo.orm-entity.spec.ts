@@ -30,11 +30,11 @@ describe('ConvocatoriaProtocoloOrmEntity (T003)', () => {
     entity.id = 'c3ffbc99-9c0b-4ef8-bb6d-6bb9bd380a33';
     entity.convocatoriaId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
     entity.tipoPuntoAgenda = AgendaItemType.INFORME_AVANCE;
-    entity.informeSeguimientoId = 42;
+    entity.informeEntregadoId = 42;
     entity.orden = 2;
 
     expect(entity.tipoPuntoAgenda).toBe(AgendaItemType.INFORME_AVANCE);
-    expect(entity.informeSeguimientoId).toBe(42);
+    expect(entity.informeEntregadoId).toBe(42);
     expect(entity.protocoloId).toBeUndefined();
     expect(entity.versionId).toBeUndefined();
     expect(entity.orden).toBe(2);

@@ -12,7 +12,10 @@ import type { Relation } from 'typeorm';
 import { ConvocatoriaOrmEntity } from './convocatoria.orm-entity';
 import { ProtocolOrmEntity } from '../../../../protocols/infrastructure/database/protocol.entity.orm';
 import { ProtocolVersionOrmEntity } from '../protocol-version.entity.orm';
-import { AgendaItemType } from '../../../../../shared/enums/agenda-section.enum';
+import {
+  AgendaItemType,
+  ConvocatoriaItemTipo,
+} from '../../../../../shared/enums/agenda-section.enum';
 
 @Unique('uq_convocatoria_protocolos_version', ['convocatoriaId', 'versionId'])
 @Entity({ schema: 'evaluacion', name: 'convocatoria_protocolos' })
@@ -24,6 +27,15 @@ export class ConvocatoriaProtocoloOrmEntity {
   convocatoriaId: string;
 
   tipoPuntoAgenda?: AgendaItemType;
+
+  /** TSK-016-SG08a: clase de ítem (NOT NULL, DEFAULT 'PROTOCOLO' en la base). */
+  @Column({
+    name: 'item_tipo',
+    type: 'varchar',
+    length: 30,
+    default: ConvocatoriaItemTipo.PROTOCOLO,
+  })
+  itemTipo: ConvocatoriaItemTipo;
 
   @Column({ name: 'protocolo_id', type: 'integer', nullable: true })
   protocoloId?: number | null;
@@ -39,7 +51,9 @@ export class ConvocatoriaProtocoloOrmEntity {
   @JoinColumn({ name: 'version_id' })
   version?: Relation<ProtocolVersionOrmEntity>;
 
-  informeSeguimientoId?: number | null;
+  /** TSK-016-SG08a: FK a seguimiento.informes_entregados.id; solo en ítems INFORME_SEGUIMIENTO. */
+  @Column({ name: 'informe_entregado_id', type: 'integer', nullable: true })
+  informeEntregadoId?: number | null;
 
   @Column({ name: 'orden', type: 'integer' })
   orden: number;

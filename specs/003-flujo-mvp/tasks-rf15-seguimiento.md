@@ -1893,21 +1893,91 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
-### TSK-016-SG08: Conectar informes en Sección III de la Convocatoria
+### TSK-016-SG08: Conectar informes en Sección III de la Convocatoria — DIVIDIDA
+- **Estado**: DIVIDIDA (14/12/2026, spec v1.7.35, decisión 41) en SG08a a SG08e. El Paso 0 de SG08 se hizo sobre `dev` 1eb326a; sus decisiones son las 35 a 41 de la spec v1.7.35.
+- **Texto original conservado**: ~~La Secretaría puede incluir informes de seguimiento (`PRESENTADO`) en la Sección III de una Convocatoria al Pleno. Requiere análisis de columnas adicionales en `evaluacion.convocatoria_protocolos` (pendiente 9 del spec). Coordinar con RF-09.2. Tests: E2E: informe PRESENTADO aparece en Sección III; informe sin PRESENTADO no aparece. Hecho cuando: spec pendiente #9 cerrado; E2E pasa.~~
+
+---
+
+### TSK-016-SG08a: Migración y modelo — `convocatoria_protocolos` admite informes de seguimiento
 - **Estado**: PENDIENTE
-- **Prerequisito**: SG07
-- **Descripción**: La Secretaría puede incluir informes de seguimiento (`PRESENTADO`) en la Sección III de una Convocatoria al Pleno. Requiere análisis de columnas adicionales en `evaluacion.convocatoria_protocolos` (pendiente 9 del spec). Coordinar con RF-09.2.
-- **Requisito**: RF-15.2 (Criterio EARS RF-15.2), RF-09.2
-- **Nota (SG06, v1.7.33)**: `seguimiento.informes_entregados` se creó **sin** `convocatoria_id`. El enlace con la convocatoria se decide aquí; preferencia de la usuaria: generalizar `evaluacion.convocatoria_protocolos` con un tipo de ítem. El id de `evaluacion.convocatorias` es UUID.
-- **Archivos afectados**: a determinar en Paso 0 (depende del análisis de pendiente #9 del spec)
-- **Tests**: E2E: informe PRESENTADO aparece en Sección III; informe sin PRESENTADO no aparece
-- **Hecho cuando**: spec pendiente #9 cerrado; E2E pasa
+- **Prerequisito**: SG06 (tabla `seguimiento.informes_entregados`), SG07
+- **Bloquea**: SG08b a SG08e
+- **Descripción (spec v1.7.35, RF-15.2 «Enlace con la convocatoria»)**: migración `2000000000010` sobre `evaluacion.convocatoria_protocolos`:
+  1. Verificación previa: si hay filas con `protocolo_id` o `version_id` NULL, aborta con un mensaje que dice cuántas (no corrige datos).
+  2. `item_tipo varchar(30) NOT NULL DEFAULT 'PROTOCOLO'` (rellena las filas existentes); el DEFAULT se conserva (ajuste de la usuaria del 14/12/2026: `createCall` legacy y los INSERT de las E2E no envían la columna); CHECK `ck_cp_item_tipo` `IN ('PROTOCOLO', 'INFORME_SEGUIMIENTO')`.
+  3. `informe_entregado_id integer NULL`, FK `fk_cp_informe_entregado` a `seguimiento.informes_entregados(id)` ON DELETE RESTRICT, índice `idx_cp_informe_entregado_id`.
+  4. `version_id` DROP NOT NULL; `protocolo_id` queda NOT NULL; CHECK `ck_cp_item_coherencia`: (`PROTOCOLO` con `version_id` y sin `informe_entregado_id`) o (`INFORME_SEGUIMIENTO` con `informe_entregado_id` y sin `version_id`), y `protocolo_id IS NOT NULL` en ambos casos.
+  5. UNIQUE `uq_convocatoria_protocolos_informe` `(convocatoria_id, informe_entregado_id)`; la UNIQUE `(convocatoria_id, version_id)` se mantiene.
+  6. `down()`: aborta si hay filas `INFORME_SEGUIMIENTO`; si no, quita restricciones, índice y columnas y vuelve `version_id` a NOT NULL.
+  Entidad: `@Column` para `item_tipo` e `informe_entregado_id`; el placeholder `informeSeguimientoId` pasa a ser `informeEntregadoId` (columna real). Enum `ConvocatoriaItemTipo` junto a `AgendaItemType` (este es el tipo de punto del orden del día; aquel, la clase de ítem). `saveMeetingWithAtomicNumber` graba `item_tipo = 'PROTOCOLO'` en las filas de protocolo. El guard `SEGUIMIENTO_NO_DISPONIBLE` se mantiene; no se tocan `create-meeting`, los endpoints, el PDF ni el almacenamiento.
+- **Requisito**: RF-15.2, RF-09.2 (pendiente #9 cerrado en v1.7.35)
+- **Archivos afectados**:
+  - Acción CREAR: `src/migrations/2000000000010-ConvocatoriaItemTipoInformes.ts`
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/database/entities/convocatoria-protocolo.orm-entity.ts` y su `.spec.ts`
+  - Acción EDITAR: `src/shared/enums/agenda-section.enum.ts` (enum `ConvocatoriaItemTipo`, junto a `AgendaItemType`)
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` (`item_tipo = 'PROTOCOLO'`; renombre del placeholder) y su `.spec.ts` (con el DEFAULT, la base no detecta la omisión de `item_tipo`; lo detecta la unitaria)
+  - Acción CREAR: `test/convocatoria-item-tipo.e2e-spec.ts`
+- **Tests**: integración sobre `ceish_test_db`: fila `PROTOCOLO` válida e `INFORME_SEGUIMIENTO` válida pasan; `INFORME` sin `informe_entregado_id`, `INFORME` con `version_id`, `PROTOCOLO` con `informe_entregado_id`, fila sin `protocolo_id`, `item_tipo` inválido, el mismo informe dos veces en la convocatoria y un `informe_entregado_id` inexistente fallan; `saveMeetingWithAtomicNumber` graba `PROTOCOLO`. Migración aplica, revierte y vuelve a aplicar.
+- **Hecho cuando**: `\d` muestra columnas, CHECK, FK, índice y UNIQUE; `migration:revert` deja la tabla como antes; pruebas pasan; mutaciones detectadas.
+- [x] **Resultados (14/12/2026)**. Rama `feat/SG08a-convocatoria-item-tipo` desde `dev` 1eb326a. Commits: `ead8e7b` (docs), `9d39a48` (docs, ajuste del DEFAULT), `66ea9be` (código y pruebas).
+  - Conteo previo en `ceish_test_db` (punto 4): 0 filas con `protocolo_id` NULL y 0 con `version_id` NULL, de 8. Antes de la migración las dos columnas ya eran NOT NULL.
+  - Cambios de la usuaria durante la implementación: (1) `item_tipo` **conserva** `DEFAULT 'PROTOCOLO'`, porque sin él fallaban la ruta legacy `createCall` (`calls.service.ts`, que no se toca) y unos 25 INSERT de 10 suites E2E. Por eso la omisión de `item_tipo` en `saveMeetingWithAtomicNumber` la detecta una unitaria y no la base. (2) Se autorizó ajustar `test/follow-up-informes-entregados.e2e-spec.ts`: su prueba de `down()` de la 009 ejecuta antes `down()` de la 010 en la misma transacción con ROLLBACK, que es el orden real de `migration:revert`, porque la FK `fk_cp_informe_entregado` impide borrar la tabla.
+  - Archivos fuera de la lista inicial: `meeting-typeorm.repository.spec.ts` (unitaria SG08a-U-01) y `test/follow-up-informes-entregados.e2e-spec.ts` (+3 líneas).
+  - El enum `ConvocatoriaItemTipo` va en `src/shared/enums/agenda-section.enum.ts`, junto a `AgendaItemType`, porque no hay un archivo de enums en el dominio de meetings. Grep de `ItemTipo|ConvocatoriaItem|item_tipo` en `src/` antes de crearlo: sin resultados.
+  - Migración en `ceish_test_db`: `migration:run` agrega `item_tipo` (NOT NULL, DEFAULT `'PROTOCOLO'`) e `informe_entregado_id`, `version_id` pasa a admitir NULL y se crean `ck_cp_item_tipo`, `ck_cp_item_coherencia`, `fk_cp_informe_entregado` (ON DELETE RESTRICT), `idx_cp_informe_entregado_id` y `uq_convocatoria_protocolos_informe`; `uq_convocatoria_protocolos_version` se mantiene. `SELECT item_tipo, count(*)` da `PROTOCOLO | 8`. `migration:revert` deja `\d` igual a la línea base y `migration:run` la vuelve a aplicar. `migration:show`: `[X] 129 ConvocatoriaItemTipoInformes2000000000010`.
+  - Verificación, dos rondas con resultados iguales:
+    - `npx tsc --noEmit`: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048).
+    - `npx jest`: `Test Suites: 94 passed, 94 total`; `Tests: 1515 passed, 1515 total` (+1: SG08a-U-01).
+    - E2E (9 suites, `--runInBand`): `convocatoria-item-tipo` 12/12, `meetings` 16/16, `meetings-concurrency` 3/3, `meeting-candidates-deadline` 10/10, `meetings-pdf` 3/3, `meetings-resultado-pleno` 3/3 y `ciclo-v1-completo` 59/59 pasan. `follow-up-informes-entregados` dio 9/10 antes del ajuste autorizado (falla «sin filas ni referencias borra la tabla y los 3 tipos»: `cannot drop table seguimiento.informes_entregados because other objects depend on it`) y 10/10 después, en dos rondas. `meetings-next`: 0/17 en las dos rondas, todas con `ABORT: falta E2E_TEST_ACCOUNTS_PASSWORD`; la sesión no tenía esa variable y no se leyó `.env`. **NO EJECUTADO** en la práctica: la corre la usuaria.
+    - ESLint sobre los 8 archivos tocados: 0 problemas.
+    - `ceish_test_db`: 0 protocolos `ZZ_TEST_%`, 0 usuarios y 0 convocatorias de SG08a, 0 filas `INFORME_SEGUIMIENTO`, 0 `informes_entregados`; convocatorias huérfanas: 57, igual que en SG06.
+  - Mutaciones (cada una revertida editando; la migración y el repositorio quedan idénticos a su copia de referencia por hash; migración final aplicada):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: CHECK de coherencia sin `AND version_id IS NULL` en la rama de informe | INFORME con `version_id` | «INFORME_SEGUIMIENTO con version_id viola el CHECK de coherencia» | `Tests: 1 failed, 11 passed, 12 total` |
+| M2: sin `protocolo_id IS NOT NULL` en el CHECK y `protocolo_id DROP NOT NULL` | Filas sin protocolo | «cualquier fila sin protocolo_id falla (PROTOCOLO e INFORME_SEGUIMIENTO)» | `Tests: 1 failed, 11 passed, 12 total` |
+| M3: sin `uq_convocatoria_protocolos_informe` | El mismo informe dos veces en una convocatoria | «el mismo informe dos veces en la misma convocatoria viola la UNIQUE» | `Tests: 1 failed, 11 passed, 12 total` |
+| M4: `saveMeetingWithAtomicNumber` sin `cp.itemTipo = PROTOCOLO` | Fila de protocolo sin clase explícita | Unitaria «SG08a-U-01: las filas de protocolo se guardan con item_tipo PROTOCOLO explícito y sin informe». La E2E no lo detecta (`Tests: 12 passed, 12 total`) porque el DEFAULT conservado graba `PROTOCOLO` | Unit `Tests: 1 failed, 24 passed, 25 total` |
+
+  - Notas:
+    - Un `item_tipo` inválido lo rechazan los dos CHECK; Postgres informa `ck_cp_item_coherencia` porque evalúa por nombre. La prueba acepta cualquiera de los dos.
+    - La prueba del flujo actual usa `saveMeetingWithAtomicNumber` (el que escribe las filas), no `POST /evaluations/meetings`, y aumenta `secuencias_convocatoria` del año, igual que `meetings.e2e-spec.ts`.
+    - NO EJECUTADO: la migración en `ceish_db` (la aplica la usuaria), `meetings-next` (falta la variable) y la suite E2E completa.
+
+---
+
+### TSK-016-SG08b: Creación de la convocatoria con informes de seguimiento (resumen)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG08a
+- **Descripción**: `POST /evaluations/meetings` acepta `followUpReportIds` (ids de `informes_entregados` con el hito en `PRESENTADO` y sin pronunciamiento) y retira el guard `SEGUIMIENTO_NO_DISPONIBLE`. Crea filas `INFORME_SEGUIMIENTO` con `protocolo_id` del informe y `fecha_plazo_normativo` = `fecha_entrega_evaluacion` de la convocatoria (decisión 38). Los informes se incorporan solo al crear (decisión 40). Detalle en su Paso 0.
+- **Archivos afectados**: a determinar en su Paso 0 (`CreateMeetingUseCase`, `meeting-typeorm.repository.ts`, DTO).
+- **Tests**: E2E: informe `PRESENTADO` se agenda; informe en otro estado o repetido → 400/409; protocolos sin cambios.
+
+### TSK-016-SG08c: Revisores del informe y acceso al PDF (resumen)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG08b
+- **Descripción**: los revisores de un informe agendado son los evaluadores de la versión aprobada del protocolo; los inactivos se omiten y se avisa a la Secretaría (decisión 37). Su plazo es la fecha de entrega de la convocatoria (decisión 38). La regla de almacenamiento `INFORME_SEGUIMIENTO` agrega la lectura de esos revisores (pendiente de SG07). Detalle en su Paso 0.
+- **Tests**: E2E: revisor activo lee el PDF; inactivo omitido y aviso; otro evaluador 404.
+
+### TSK-016-SG08d: Lecturas y conteos de la convocatoria (resumen)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG08b
+- **Descripción**: detalle, listado y próxima reunión muestran los ítems de informe en la Sección III; `protocolCount` cuenta solo `PROTOCOLO` y se agrega `informesCount` (aditivo; decisión 39); `informesATratar` deja de ser null. Lista de informes candidatos (`PRESENTADO` no agendados). Detalle en su Paso 0.
+- **Tests**: E2E de `meetings`, `meetings-next` y candidatos con informes.
+
+### TSK-016-SG08e: PDF de la convocatoria y Anexo 19 (resumen)
+- **Estado**: PENDIENTE
+- **Prerequisito**: SG08b
+- **Descripción**: el PDF de la convocatoria lista los informes en la Sección III; la evaluación del informe en el pleno es el Anexo 19 formal (decisión 36). Detalle en su Paso 0.
+- **Tests**: E2E `meetings-pdf` con un informe agendado.
 
 ---
 
 ### TSK-016-SG09: Pronunciamiento del pleno sobre informe de seguimiento
 - **Estado**: PENDIENTE
-- **Prerequisito**: SG08
+- **Prerequisito**: SG08b (informe agendado en una convocatoria) y SG08c (revisores); antes decía SG08 (dividida en v1.7.35)
 - **Descripción**: El pleno emite pronunciamiento sobre un informe de seguimiento: `APROBADO`, `OBSERVADO` o `CIERRE_DEFINITIVO`. Los pronunciamientos `APROBADO` y `CIERRE_DEFINITIVO` cierran el hito. `OBSERVADO` abre un plazo de `plazo_observaciones_seguimiento_dias` días hábiles (inicial 30). Ver Sección 9 pendiente #24 para desenlaces adicionales (informe no válido, condicionamiento) y la discrepancia del plazo en días hábiles vs. calendario.
 - **Requisito**: RF-15.3
 - **Archivos afectados**:
