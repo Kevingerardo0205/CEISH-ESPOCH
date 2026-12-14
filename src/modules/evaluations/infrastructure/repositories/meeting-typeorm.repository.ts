@@ -36,7 +36,10 @@ import { ProtocolVersionOrmEntity } from '../database/protocol-version.entity.or
 import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
 import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
 import { MeetingNumberValueObject } from '../../domain/value-objects/meeting-number.vo';
-import { AgendaItemType } from '../../../../shared/enums/agenda-section.enum';
+import {
+  AgendaItemType,
+  ConvocatoriaItemTipo,
+} from '../../../../shared/enums/agenda-section.enum';
 import {
   ACTIVE_ASSIGNMENT_STATES,
   AssignmentStatus,
@@ -244,6 +247,7 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
             const cp = new ConvocatoriaProtocoloOrmEntity();
             cp.convocatoriaId = savedMeeting.id;
             cp.tipoPuntoAgenda = AgendaItemType.EVALUACION_INICIAL;
+            cp.itemTipo = ConvocatoriaItemTipo.PROTOCOLO;
             cp.protocoloId = version.protocolId;
             cp.versionId = version.id;
             cp.orden = order++;
@@ -258,7 +262,7 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
             const cp = new ConvocatoriaProtocoloOrmEntity();
             cp.convocatoriaId = savedMeeting.id;
             cp.tipoPuntoAgenda = AgendaItemType.INFORME_AVANCE;
-            cp.informeSeguimientoId = reportId;
+            cp.informeEntregadoId = reportId;
             cp.orden = order++;
             await queryRunner.manager.save(ConvocatoriaProtocoloOrmEntity, cp);
           }

@@ -3,6 +3,8 @@ import { DataSource } from 'typeorm';
 import { MeetingTypeOrmRepository } from './meeting-typeorm.repository';
 import type { MeetingPlaceFullModel } from '../../domain/entities/meeting.entity';
 import type { FindPlacesOptions } from '../../domain/ports/meeting-repository.port';
+import { ConvocatoriaProtocoloOrmEntity } from '../database/entities/convocatoria-protocolo.orm-entity';
+import { ConvocatoriaItemTipo } from '../../../../shared/enums/agenda-section.enum';
 
 /** Crea un mock de QueryBuilder encadenable para createQueryBuilder(). */
 function makeQbMock(getResult: unknown) {
@@ -412,6 +414,32 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
         ([sql]) => sql.includes('fecha_limite') && sql.includes('UPDATE'),
       );
       expect(updateCall).toBeUndefined();
+    });
+
+    it('SG08a-U-01: las filas de protocolo se guardan con item_tipo PROTOCOLO explícito y sin informe', async () => {
+      const { ds } = makeQrDataSource();
+      const repo = new MeetingTypeOrmRepository(ds);
+
+      await repo.saveMeetingWithAtomicNumber(
+        {
+          sessionType: 'ORDINARIA',
+          meetingDate: new Date('2026-10-08T09:00:00.000Z'),
+          protocolVersionIds: [991],
+        },
+        '2026',
+        new Date('2026-10-14T17:00:00.000Z'),
+      );
+
+      const qr = (ds.createQueryRunner as jest.Mock)() as {
+        manager: { save: jest.Mock<unknown, [unknown, unknown]> };
+      };
+      const filas = qr.manager.save.mock.calls
+        .filter(([Entity]) => Entity === ConvocatoriaProtocoloOrmEntity)
+        .map(([, entity]) => entity as ConvocatoriaProtocoloOrmEntity);
+      expect(filas).toHaveLength(1);
+      expect(filas[0].itemTipo).toBe(ConvocatoriaItemTipo.PROTOCOLO);
+      expect(filas[0].versionId).toBe(991);
+      expect(filas[0].informeEntregadoId).toBeUndefined();
     });
   });
 
