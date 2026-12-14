@@ -1920,6 +1920,31 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
   - Acción CREAR: `test/convocatoria-item-tipo.e2e-spec.ts`
 - **Tests**: integración sobre `ceish_test_db`: fila `PROTOCOLO` válida e `INFORME_SEGUIMIENTO` válida pasan; `INFORME` sin `informe_entregado_id`, `INFORME` con `version_id`, `PROTOCOLO` con `informe_entregado_id`, fila sin `protocolo_id`, `item_tipo` inválido, el mismo informe dos veces en la convocatoria y un `informe_entregado_id` inexistente fallan; `saveMeetingWithAtomicNumber` graba `PROTOCOLO`. Migración aplica, revierte y vuelve a aplicar.
 - **Hecho cuando**: `\d` muestra columnas, CHECK, FK, índice y UNIQUE; `migration:revert` deja la tabla como antes; pruebas pasan; mutaciones detectadas.
+- [x] **Resultados (14/12/2026)**. Rama `feat/SG08a-convocatoria-item-tipo` desde `dev` 1eb326a. Commits: `ead8e7b` (docs), `9d39a48` (docs, ajuste del DEFAULT), `66ea9be` (código y pruebas).
+  - Conteo previo en `ceish_test_db` (punto 4): 0 filas con `protocolo_id` NULL y 0 con `version_id` NULL, de 8. Antes de la migración las dos columnas ya eran NOT NULL.
+  - Cambios de la usuaria durante la implementación: (1) `item_tipo` **conserva** `DEFAULT 'PROTOCOLO'`, porque sin él fallaban la ruta legacy `createCall` (`calls.service.ts`, que no se toca) y unos 25 INSERT de 10 suites E2E. Por eso la omisión de `item_tipo` en `saveMeetingWithAtomicNumber` la detecta una unitaria y no la base. (2) Se autorizó ajustar `test/follow-up-informes-entregados.e2e-spec.ts`: su prueba de `down()` de la 009 ejecuta antes `down()` de la 010 en la misma transacción con ROLLBACK, que es el orden real de `migration:revert`, porque la FK `fk_cp_informe_entregado` impide borrar la tabla.
+  - Archivos fuera de la lista inicial: `meeting-typeorm.repository.spec.ts` (unitaria SG08a-U-01) y `test/follow-up-informes-entregados.e2e-spec.ts` (+3 líneas).
+  - El enum `ConvocatoriaItemTipo` va en `src/shared/enums/agenda-section.enum.ts`, junto a `AgendaItemType`, porque no hay un archivo de enums en el dominio de meetings. Grep de `ItemTipo|ConvocatoriaItem|item_tipo` en `src/` antes de crearlo: sin resultados.
+  - Migración en `ceish_test_db`: `migration:run` agrega `item_tipo` (NOT NULL, DEFAULT `'PROTOCOLO'`) e `informe_entregado_id`, `version_id` pasa a admitir NULL y se crean `ck_cp_item_tipo`, `ck_cp_item_coherencia`, `fk_cp_informe_entregado` (ON DELETE RESTRICT), `idx_cp_informe_entregado_id` y `uq_convocatoria_protocolos_informe`; `uq_convocatoria_protocolos_version` se mantiene. `SELECT item_tipo, count(*)` da `PROTOCOLO | 8`. `migration:revert` deja `\d` igual a la línea base y `migration:run` la vuelve a aplicar. `migration:show`: `[X] 129 ConvocatoriaItemTipoInformes2000000000010`.
+  - Verificación, dos rondas con resultados iguales:
+    - `npx tsc --noEmit`: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts:328`, TS18048).
+    - `npx jest`: `Test Suites: 94 passed, 94 total`; `Tests: 1515 passed, 1515 total` (+1: SG08a-U-01).
+    - E2E (9 suites, `--runInBand`): `convocatoria-item-tipo` 12/12, `meetings` 16/16, `meetings-concurrency` 3/3, `meeting-candidates-deadline` 10/10, `meetings-pdf` 3/3, `meetings-resultado-pleno` 3/3 y `ciclo-v1-completo` 59/59 pasan. `follow-up-informes-entregados` dio 9/10 antes del ajuste autorizado (falla «sin filas ni referencias borra la tabla y los 3 tipos»: `cannot drop table seguimiento.informes_entregados because other objects depend on it`) y 10/10 después, en dos rondas. `meetings-next`: 0/17 en las dos rondas, todas con `ABORT: falta E2E_TEST_ACCOUNTS_PASSWORD`; la sesión no tenía esa variable y no se leyó `.env`. **NO EJECUTADO** en la práctica: la corre la usuaria.
+    - ESLint sobre los 8 archivos tocados: 0 problemas.
+    - `ceish_test_db`: 0 protocolos `ZZ_TEST_%`, 0 usuarios y 0 convocatorias de SG08a, 0 filas `INFORME_SEGUIMIENTO`, 0 `informes_entregados`; convocatorias huérfanas: 57, igual que en SG06.
+  - Mutaciones (cada una revertida editando; la migración y el repositorio quedan idénticos a su copia de referencia por hash; migración final aplicada):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: CHECK de coherencia sin `AND version_id IS NULL` en la rama de informe | INFORME con `version_id` | «INFORME_SEGUIMIENTO con version_id viola el CHECK de coherencia» | `Tests: 1 failed, 11 passed, 12 total` |
+| M2: sin `protocolo_id IS NOT NULL` en el CHECK y `protocolo_id DROP NOT NULL` | Filas sin protocolo | «cualquier fila sin protocolo_id falla (PROTOCOLO e INFORME_SEGUIMIENTO)» | `Tests: 1 failed, 11 passed, 12 total` |
+| M3: sin `uq_convocatoria_protocolos_informe` | El mismo informe dos veces en una convocatoria | «el mismo informe dos veces en la misma convocatoria viola la UNIQUE» | `Tests: 1 failed, 11 passed, 12 total` |
+| M4: `saveMeetingWithAtomicNumber` sin `cp.itemTipo = PROTOCOLO` | Fila de protocolo sin clase explícita | Unitaria «SG08a-U-01: las filas de protocolo se guardan con item_tipo PROTOCOLO explícito y sin informe». La E2E no lo detecta (`Tests: 12 passed, 12 total`) porque el DEFAULT conservado graba `PROTOCOLO` | Unit `Tests: 1 failed, 24 passed, 25 total` |
+
+  - Notas:
+    - Un `item_tipo` inválido lo rechazan los dos CHECK; Postgres informa `ck_cp_item_coherencia` porque evalúa por nombre. La prueba acepta cualquiera de los dos.
+    - La prueba del flujo actual usa `saveMeetingWithAtomicNumber` (el que escribe las filas), no `POST /evaluations/meetings`, y aumenta `secuencias_convocatoria` del año, igual que `meetings.e2e-spec.ts`.
+    - NO EJECUTADO: la migración en `ceish_db` (la aplica la usuaria), `meetings-next` (falta la variable) y la suite E2E completa.
 
 ---
 
