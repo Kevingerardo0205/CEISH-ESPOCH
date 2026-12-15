@@ -73,6 +73,8 @@ const meetingRepositoryMock: IMeetingRepositoryPort = {
   findAssignedVersionsWithoutScheduledMeeting: jest.fn().mockResolvedValue([]),
   findAssignedEvaluatorsForVersions: jest.fn().mockResolvedValue([]),
   findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
+  findPendingFollowUpReports: jest.fn().mockResolvedValue([]),
+  findFollowUpReportsForScheduling: jest.fn().mockResolvedValue([]),
 };
 
 const mockPdfGenerator = {

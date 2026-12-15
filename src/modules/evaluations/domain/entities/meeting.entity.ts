@@ -1,3 +1,5 @@
+import { ConvocatoriaItemTipo } from '../../../../shared/enums/agenda-section.enum';
+
 /** Entidad ligera devuelta por saveMeetingWithAtomicNumber. */
 export interface MeetingEntity {
   id: string;
@@ -33,9 +35,9 @@ export interface MeetingPlaceFullModel {
 }
 
 /**
- * Ítem del Orden del Día en el detalle de convocatoria.
- * protocolId y versionId son null mientras PR-F1 no esté mergeado
- * (los ítems de seguimiento no tienen protocolo/versión).
+ * Ítem del Orden del Día en el detalle de convocatoria (GET /meetings/:id).
+ * TSK-016-SG08b añade itemTipo, informeEntregadoId, tipoHito, numeroSecuencia y tipoPuntoAgenda
+ * para los ítems INFORME_SEGUIMIENTO; los ítems PROTOCOLO los devuelven en null.
  */
 export interface AgendaProtocolModel {
   order: number;
@@ -47,6 +49,16 @@ export interface AgendaProtocolModel {
   studyType: string | null;
   investigatorName: string | null;
   normativeDeadline: Date | null;
+  /** TSK-016-SG08b: clase de ítem (PROTOCOLO | INFORME_SEGUIMIENTO). */
+  itemTipo: ConvocatoriaItemTipo;
+  /** TSK-016-SG08b: id de informes_entregados; null para ítems PROTOCOLO. */
+  informeEntregadoId: number | null;
+  /** TSK-016-SG08b: INFORME_INICIO | INFORME_AVANCE | INFORME_FINAL; null para PROTOCOLO. */
+  tipoHito: string | null;
+  /** TSK-016-SG08b: número de secuencia del hito; null para PROTOCOLO. */
+  numeroSecuencia: number | null;
+  /** TSK-016-SG08b: tipo de punto del orden del día derivado de tipoHito; null para PROTOCOLO. */
+  tipoPuntoAgenda: string | null;
 }
 
 /**
@@ -99,6 +111,20 @@ export interface PendingProtocolModel {
 }
 
 /**
+ * TSK-016-SG08b: modelo de lectura para GET /meetings/pending-follow-up-reports.
+ * Informes con hito PRESENTADO y pronunciamiento IS NULL no incluidos en convocatoria activa.
+ */
+export interface PendingFollowUpReportModel {
+  informeEntregadoId: number;
+  ceishCode: string | null;
+  title: string | null;
+  tipoHito: string;
+  numeroSecuencia: number;
+  fechaEntrega: Date | null;
+  investigatorName: string | null;
+}
+
+/**
  * Modelo de lectura para GET /meetings/next (RF-ALR.f.7, TSK-015-N07).
  * protocolCount = protocolos distintos del orden del día sin eliminado_en.
  * El repositorio devuelve Date; el mapper genera el ISO.
@@ -116,4 +142,5 @@ export interface NextMeetingModel {
 export type MeetingDetailEntity = MeetingDetailModel;
 export type MeetingSummaryEntity = MeetingSummaryModel;
 export type PendingProtocolEntity = PendingProtocolModel;
+export type PendingFollowUpReportEntity = PendingFollowUpReportModel;
 export type NextMeetingEntity = NextMeetingModel;

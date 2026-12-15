@@ -3,6 +3,7 @@ import {
   MeetingDetailModel,
   MeetingSummaryModel,
   PendingProtocolModel,
+  PendingFollowUpReportModel,
   AgendaProtocolModel,
   NextMeetingModel,
 } from '../../domain/entities/meeting.entity';
@@ -11,7 +12,10 @@ import {
   AgendaProtocolDto,
 } from '../dtos/response/meeting-detail.dto';
 import { MeetingSummaryDto } from '../dtos/response/meeting-summary.dto';
-import { PendingProtocolDto } from '../dtos/response/pending-protocol.dto';
+import {
+  PendingProtocolDto,
+  PendingFollowUpReportDto,
+} from '../dtos/response/pending-protocol.dto';
 import { NextMeetingDto } from '../dtos/response/next-meeting.dto';
 
 function toAgendaItem(item: AgendaProtocolModel): AgendaProtocolDto {
@@ -25,6 +29,11 @@ function toAgendaItem(item: AgendaProtocolModel): AgendaProtocolDto {
     studyType: item.studyType,
     investigatorName: item.investigatorName,
     normativeDeadline: item.normativeDeadline?.toISOString() ?? null,
+    itemTipo: item.itemTipo ?? null,
+    informeEntregadoId: item.informeEntregadoId ?? null,
+    tipoHito: item.tipoHito ?? null,
+    numeroSecuencia: item.numeroSecuencia ?? null,
+    tipoPuntoAgenda: item.tipoPuntoAgenda ?? null,
   };
 }
 
@@ -43,10 +52,22 @@ export function toSummary(model: MeetingSummaryModel): MeetingSummaryDto {
   };
 }
 
-/**
- * Tarjeta «Próxima reunión» (RF-ALR.f.7). informesATratar es siempre null hasta RF-15:
- * los informes de seguimiento no se pueden agendar (SEGUIMIENTO_NO_DISPONIBLE).
- */
+/** TSK-016-SG08b */
+export function toPendingFollowUpReport(
+  model: PendingFollowUpReportModel,
+): PendingFollowUpReportDto {
+  return {
+    informeEntregadoId: model.informeEntregadoId,
+    ceishCode: model.ceishCode,
+    title: model.title,
+    tipoHito: model.tipoHito,
+    numeroSecuencia: model.numeroSecuencia,
+    fechaEntrega: model.fechaEntrega?.toISOString() ?? null,
+    investigatorName: model.investigatorName,
+  };
+}
+
+/** Tarjeta «Próxima reunión» (RF-ALR.f.7). */
 export function toNextMeeting(model: NextMeetingModel): NextMeetingDto {
   return {
     id: model.id,
@@ -64,6 +85,7 @@ export function toNextMeeting(model: NextMeetingModel): NextMeetingDto {
     informesATratar: null,
   };
 }
+// informesATratar se calcula en el controlador / query si se desea: se mantiene null por ahora
 
 export function toDetail(model: MeetingDetailModel): MeetingDetailDto {
   return {

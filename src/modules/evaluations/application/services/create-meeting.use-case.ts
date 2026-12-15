@@ -3,6 +3,7 @@ import {
   Inject,
   BadRequestException,
   ConflictException,
+  NotFoundException,
   Logger,
 } from '@nestjs/common';
 import type {
@@ -121,11 +122,22 @@ export class CreateMeetingUseCase {
       }
     }
 
-    // Guard TSK-009-N09: followUpReportIds no disponible hasta PR-F1 (seguimiento.informes_seguimiento inexistente)
+    // TSK-016-SG08b V1: followUpReportIds no puede contener IDs repetidos
     if (params.followUpReportIds && params.followUpReportIds.length > 0) {
-      throw new BadRequestException(
-        'SEGUIMIENTO_NO_DISPONIBLE: La sección III (informes de seguimiento) no está habilitada hasta completar RF-15. Use solo protocolVersionIds.',
-      );
+      const seen = new Set<number>();
+      const duplicates: number[] = [];
+      for (const id of params.followUpReportIds) {
+        if (seen.has(id)) {
+          if (!duplicates.includes(id)) duplicates.push(id);
+        } else {
+          seen.add(id);
+        }
+      }
+      if (duplicates.length > 0) {
+        throw new BadRequestException(
+          `REPORTES_DUPLICADOS: Los siguientes IDs de informe de seguimiento están repetidos en el Orden del Día: ${duplicates.join(', ')}.`,
+        );
+      }
     }
 
     // 1. Validar que exista al menos un punto en el Orden del Día (evaluación o seguimiento)
@@ -140,6 +152,41 @@ export class CreateMeetingUseCase {
       throw new BadRequestException(
         'ORDEN_DEL_DIA_VACIO: La convocatoria debe incluir al menos un punto en el orden del día (evaluación de protocolo o informe de seguimiento).',
       );
+    }
+
+    // TSK-016-SG08b V2-V4: validar elegibilidad de los informes de seguimiento
+    if (hasFollowUpReports) {
+      const reportInfos =
+        await this.meetingRepository.findFollowUpReportsForScheduling(
+          params.followUpReportIds!,
+        );
+      for (const info of reportInfos) {
+        if (info.reason === 'NOT_FOUND') {
+          throw new NotFoundException(
+            `INFORME_NO_ENCONTRADO: El informe de seguimiento con ID ${info.id} no fue encontrado.`,
+          );
+        }
+        if (info.reason === 'NO_PRESENTADO') {
+          throw new ConflictException(
+            `INFORME_NO_PRESENTADO: El informe con ID ${info.id} no está disponible para agendarse (hito no PRESENTADO o ya tiene pronunciamiento).`,
+          );
+        }
+        if (info.reason === 'YA_AGENDADO') {
+          throw new ConflictException(
+            `INFORME_YA_AGENDADO: El informe con ID ${info.id} ya está incluido en una convocatoria activa.`,
+          );
+        }
+      }
+      params = {
+        ...params,
+        followUpReportInfos: reportInfos
+          .filter((r) => r.isEligible)
+          .map((r) => ({
+            id: r.id,
+            protocoloId: r.protocoloId,
+            tipoHito: r.tipoHito,
+          })),
+      };
     }
 
     // 2. Pre-calcular o usar la fecha de entrega de evaluación indicada

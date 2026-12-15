@@ -1,4 +1,4 @@
-import {
+﻿import {
   Injectable,
   ConflictException,
   NotFoundException,
@@ -14,12 +14,14 @@ import {
   UnscheduledVersionInfo,
   AssignedEvaluatorInfo,
   VersionEvaluatorGroup,
+  FollowUpReportSchedulingInfo,
 } from '../../domain/ports/meeting-repository.port';
 import {
   MeetingEntity,
   MeetingDetailEntity,
   MeetingSummaryEntity,
   PendingProtocolEntity,
+  PendingFollowUpReportEntity,
   MeetingPlaceModel,
   MeetingPlaceFullModel,
   AgendaProtocolModel,
@@ -51,6 +53,10 @@ import {
   ENTREGA_EVALUACION_ZONA_HORARIA,
 } from '../../../../shared/deadlines/deadline-rules';
 import { toSafeDate } from '../../../../shared/utils/to-safe-date.util';
+import {
+  TipoHitoSeguimiento,
+  EstadoHitoSeguimiento,
+} from '../../../follow-up/domain/agenda-entregable.enums';
 
 /** Asignaciones activas de una versión (RF-12.7 c.2), movidas a dominio en TSK-015-N27-3. */
 const ACTIVE_ASSIGNMENT_STATES_SQL = ACTIVE_ASSIGNMENT_STATES.join(', ');
@@ -126,6 +132,13 @@ const NEXT_MEETING_SQL = `
   LIMIT 1
 `;
 
+/** TSK-016-SG08b: mapeo de tipo de hito a tipo de punto del orden del día (sufijos distintos). */
+const TIPO_HITO_A_AGENDA_ITEM: Record<TipoHitoSeguimiento, AgendaItemType> = {
+  [TipoHitoSeguimiento.INFORME_INICIO]: AgendaItemType.INFORME_INICIO,
+  [TipoHitoSeguimiento.INFORME_AVANCE]: AgendaItemType.INFORME_AVANCE,
+  [TipoHitoSeguimiento.INFORME_FINAL]: AgendaItemType.INFORME_FIN,
+};
+
 @Injectable()
 export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
   constructor(private readonly dataSource: DataSource) {}
@@ -153,10 +166,24 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
     };
   }
 
-  /** Fuente única para mapear ConvocatoriaProtocoloOrmEntity→AgendaProtocolModel. */
+  /**
+   * Fuente única para mapear ConvocatoriaProtocoloOrmEntity→AgendaProtocolModel.
+   * TSK-016-SG08b: informeData opcional; proporciona tipoHito y numeroSecuencia para los ítems
+   * INFORME_SEGUIMIENTO; los ítems PROTOCOLO devuelven esos campos en null.
+   */
   private mapAgendaItem(
     cp: ConvocatoriaProtocoloOrmEntity,
+    informeData?: Map<number, { tipoHito: string; numeroSecuencia: number }>,
   ): AgendaProtocolModel {
+    const data =
+      cp.informeEntregadoId != null
+        ? (informeData?.get(cp.informeEntregadoId) ?? null)
+        : null;
+    const tipoHito = data?.tipoHito ?? null;
+    const tipoPuntoAgenda =
+      tipoHito != null
+        ? (TIPO_HITO_A_AGENDA_ITEM[tipoHito as TipoHitoSeguimiento] ?? null)
+        : null;
     return {
       order: cp.orden,
       protocolId: cp.protocoloId ?? null,
@@ -167,6 +194,11 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       studyType: cp.protocolo?.studyType?.name ?? null,
       investigatorName: cp.protocolo?.principalInvestigator?.fullName ?? null,
       normativeDeadline: toSafeDate(cp.fechaPlazoNormativo),
+      itemTipo: cp.itemTipo ?? ConvocatoriaItemTipo.PROTOCOLO,
+      informeEntregadoId: cp.informeEntregadoId ?? null,
+      tipoHito,
+      numeroSecuencia: data?.numeroSecuencia ?? null,
+      tipoPuntoAgenda: tipoPuntoAgenda ?? null,
     };
   }
 
@@ -256,13 +288,56 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
           }
         }
 
-        // 4. Crear registros de seguimiento agendados (Sección III)
-        if (params.followUpReportIds && params.followUpReportIds.length > 0) {
-          for (const reportId of params.followUpReportIds) {
+        // 4. Crear registros de seguimiento agendados (Sección III) — TSK-016-SG08b
+        if (
+          params.followUpReportInfos &&
+          params.followUpReportInfos.length > 0
+        ) {
+          for (const report of params.followUpReportInfos) {
+            // SELECT FOR UPDATE: bloquea la fila del informe en esta transacción para prevenir
+            // doble agendamiento concurrente; revalida elegibilidad dentro de la transacción.
+            const locked = (await queryRunner.query(
+              `SELECT ie.id, ie.pronunciamiento, ae.estado
+               FROM seguimiento.informes_entregados ie
+               JOIN seguimiento.agenda_entregables ae ON ae.id = ie.agenda_entregable_id
+               WHERE ie.id = $1
+               FOR UPDATE`,
+              [report.id],
+            )) as Array<{
+              id: number;
+              pronunciamiento: string | null;
+              estado: string;
+            }>;
+            if (!locked.length) {
+              throw new NotFoundException(
+                `INFORME_NO_ENCONTRADO: El informe de seguimiento con ID ${report.id} no fue encontrado.`,
+              );
+            }
+            if (
+              locked[0].pronunciamiento !== null ||
+              locked[0].estado !== 'PRESENTADO'
+            ) {
+              throw new ConflictException(
+                `INFORME_NO_PRESENTADO: El informe con ID ${report.id} no está disponible para agendarse.`,
+              );
+            }
+            const active = (await queryRunner.query(
+              `SELECT count(*) FROM evaluacion.convocatoria_protocolos cp
+               JOIN evaluacion.convocatorias c ON c.id = cp.convocatoria_id
+               WHERE c.estado <> $1 AND cp.informe_entregado_id = $2`,
+              [ConvocatoriaStatus.CANCELADA, report.id],
+            )) as Array<{ count: string }>;
+            if (Number(active[0].count) > 0) {
+              throw new ConflictException(
+                `INFORME_YA_AGENDADO: El informe con ID ${report.id} ya está incluido en una convocatoria activa.`,
+              );
+            }
             const cp = new ConvocatoriaProtocoloOrmEntity();
             cp.convocatoriaId = savedMeeting.id;
-            cp.tipoPuntoAgenda = AgendaItemType.INFORME_AVANCE;
-            cp.informeEntregadoId = reportId;
+            cp.itemTipo = ConvocatoriaItemTipo.INFORME_SEGUIMIENTO;
+            cp.informeEntregadoId = report.id;
+            cp.protocoloId = report.protocoloId;
+            cp.fechaPlazoNormativo = evalSubmissionDeadline;
             cp.orden = order++;
             await queryRunner.manager.save(ConvocatoriaProtocoloOrmEntity, cp);
           }
@@ -745,6 +820,130 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       protocolCode: r.protocol_code,
       evaluatorProfile: r.evaluator_profile ?? '',
       isAssignedForAnnex10: r.is_assigned_for_annex10,
+    }));
+  }
+
+  /**
+   * TSK-016-SG08b: pre-valida elegibilidad de los informes antes de crear la convocatoria.
+   * Solo lectura previa; la transacción atómica hace la validación definitiva con FOR UPDATE.
+   */
+  async findFollowUpReportsForScheduling(
+    reportIds: number[],
+  ): Promise<FollowUpReportSchedulingInfo[]> {
+    if (!reportIds.length) return [];
+    const rows = await this.dataSource.query<
+      Array<{
+        id: number;
+        protocolo_id: number;
+        tipo_hito: string;
+        pronunciamiento: string | null;
+        estado: string;
+        already_scheduled: boolean;
+      }>
+    >(
+      `SELECT
+         ie.id,
+         ie.protocolo_id,
+         ae.tipo_hito,
+         ie.pronunciamiento,
+         ae.estado,
+         EXISTS (
+           SELECT 1
+             FROM evaluacion.convocatoria_protocolos cp2
+             JOIN evaluacion.convocatorias c2 ON c2.id = cp2.convocatoria_id
+            WHERE c2.estado <> $2
+              AND cp2.informe_entregado_id = ie.id
+         ) AS already_scheduled
+       FROM seguimiento.informes_entregados ie
+       JOIN seguimiento.agenda_entregables ae ON ae.id = ie.agenda_entregable_id
+      WHERE ie.id = ANY($1)`,
+      [reportIds, ConvocatoriaStatus.CANCELADA],
+    );
+
+    const found = new Map(rows.map((r) => [r.id, r]));
+    return reportIds.map((id): FollowUpReportSchedulingInfo => {
+      const row = found.get(id);
+      if (!row) {
+        return {
+          id,
+          protocoloId: 0,
+          tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+          isEligible: false,
+          reason: 'NOT_FOUND',
+        };
+      }
+      if (row.pronunciamiento !== null || row.estado !== 'PRESENTADO') {
+        return {
+          id,
+          protocoloId: row.protocolo_id,
+          tipoHito: row.tipo_hito as TipoHitoSeguimiento,
+          isEligible: false,
+          reason: 'NO_PRESENTADO',
+        };
+      }
+      if (row.already_scheduled) {
+        return {
+          id,
+          protocoloId: row.protocolo_id,
+          tipoHito: row.tipo_hito as TipoHitoSeguimiento,
+          isEligible: false,
+          reason: 'YA_AGENDADO',
+        };
+      }
+      return {
+        id,
+        protocoloId: row.protocolo_id,
+        tipoHito: row.tipo_hito as TipoHitoSeguimiento,
+        isEligible: true,
+      };
+    });
+  }
+
+  /** TSK-016-SG08b: informes en estado PRESENTADO sin pronunciamiento y no agendados. */
+  async findPendingFollowUpReports(): Promise<PendingFollowUpReportEntity[]> {
+    const rows = await this.dataSource.query<
+      Array<{
+        informe_entregado_id: number;
+        ceish_code: string | null;
+        title: string | null;
+        tipo_hito: string;
+        numero_secuencia: number;
+        fecha_entrega: Date | string | null;
+        investigator_name: string | null;
+      }>
+    >(
+      `SELECT
+         ie.id                       AS informe_entregado_id,
+         p.codigo_ceish              AS ceish_code,
+         p.titulo                    AS title,
+         ae.tipo_hito                AS tipo_hito,
+         ae.numero_secuencia         AS numero_secuencia,
+         ie.fecha_entrega            AS fecha_entrega,
+         u.nombres_completos         AS investigator_name
+       FROM seguimiento.informes_entregados ie
+       JOIN seguimiento.agenda_entregables ae ON ae.id = ie.agenda_entregable_id
+       JOIN public.protocolos p               ON p.id  = ie.protocolo_id
+       LEFT JOIN catalogos.usuarios u         ON u.id  = p.investigador_principal_id
+      WHERE ae.estado = $1
+        AND ie.pronunciamiento IS NULL
+        AND NOT EXISTS (
+          SELECT 1
+            FROM evaluacion.convocatoria_protocolos cp
+            JOIN evaluacion.convocatorias c ON c.id = cp.convocatoria_id
+           WHERE c.estado <> $2
+             AND cp.informe_entregado_id = ie.id
+        )
+      ORDER BY ie.fecha_entrega ASC NULLS LAST`,
+      [EstadoHitoSeguimiento.PRESENTADO, ConvocatoriaStatus.CANCELADA],
+    );
+    return rows.map((r) => ({
+      informeEntregadoId: r.informe_entregado_id,
+      ceishCode: r.ceish_code,
+      title: r.title,
+      tipoHito: r.tipo_hito,
+      numeroSecuencia: r.numero_secuencia,
+      fechaEntrega: toSafeDate(r.fecha_entrega as Date | null),
+      investigatorName: r.investigator_name,
     }));
   }
 }

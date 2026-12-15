@@ -32,7 +32,10 @@ import {
   NextMeetingDto,
   NextMeetingResponseDto,
 } from '../../application/dtos/response/next-meeting.dto';
-import { PendingProtocolListResponseDto } from '../../application/dtos/response/pending-protocol.dto';
+import {
+  PendingProtocolListResponseDto,
+  PendingFollowUpReportListResponseDto,
+} from '../../application/dtos/response/pending-protocol.dto';
 import {
   MeetingPlaceDto,
   PlaceListResponseDto,
@@ -44,6 +47,7 @@ import {
   toDetail,
   toSummary,
   toPendingProtocol,
+  toPendingFollowUpReport,
   toNextMeeting,
 } from '../../application/mappers/meeting.mapper';
 import * as fs from 'fs';
@@ -241,6 +245,23 @@ export class MeetingsController {
       statusCode: HttpStatus.OK,
       message: 'Protocolos pendientes obtenidos exitosamente',
       data: models.map(toPendingProtocol),
+    };
+  }
+
+  @Get('pending-follow-up-reports')
+  @Roles(RoleCode.SECRETARIA, RoleCode.PRESIDENTE)
+  @ApiOperation({
+    summary: 'Obtener informes de seguimiento presentados sin convocatoria',
+    description:
+      'Lista los informes en estado PRESENTADO, sin pronunciamiento y no agendados en ninguna convocatoria activa.',
+  })
+  @ApiOkResponse({ type: PendingFollowUpReportListResponseDto })
+  async getPendingFollowUpReports() {
+    const models = await this.meetingRepository.findPendingFollowUpReports();
+    return {
+      statusCode: HttpStatus.OK,
+      message: 'Informes de seguimiento pendientes obtenidos exitosamente',
+      data: models.map(toPendingFollowUpReport),
     };
   }
 

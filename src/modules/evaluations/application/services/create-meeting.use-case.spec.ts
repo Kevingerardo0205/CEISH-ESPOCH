@@ -16,6 +16,7 @@ import {
 import type { MeetingEntity } from '../../domain/entities/meeting.entity';
 import type { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import type { IUserRepository } from '../../../auth/domain/ports/user.repository.port';
+import { TipoHitoSeguimiento } from '../../../follow-up/domain/agenda-entregable.enums';
 
 const mockSystemParams = {
   get: (clave: SystemParamKey) => SYSTEM_PARAM_FALLBACKS[clave],
@@ -51,6 +52,8 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       deletePlace: jest.fn(),
       findAssignedEvaluatorsForVersions: jest.fn().mockResolvedValue([]),
       findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
+      findPendingFollowUpReports: jest.fn().mockResolvedValue([]),
+      findFollowUpReportsForScheduling: jest.fn().mockResolvedValue([]),
     };
     pdfGeneratorMock = {
       generateAgendaPdf: jest.fn().mockResolvedValue({
@@ -213,43 +216,124 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
     });
   });
 
-  describe('TSK-009-N09: guard SEGUIMIENTO_NO_DISPONIBLE', () => {
-    it('(N09-a) followUpReportIds no vacío → rechaza con BadRequestException SEGUIMIENTO_NO_DISPONIBLE; repo/pdf/email no se invocan', async () => {
+  describe('TSK-016-SG08b: informes de seguimiento en la convocatoria', () => {
+    it('(SG08b-U-01) followUpReportIds elegibles → crea convocatoria sin error', async () => {
+      const meetingDate = new Date('2026-10-15T09:00:00.000Z');
+      const savedEntity: MeetingEntity = {
+        id: 'meet-sg08b-01',
+        numeroConvocatoria: '005-2026',
+        anioLectivo: 2026,
+        tipoSession: SessionType.ORDINARIA,
+        fechaReunion: meetingDate,
+        fechaEntregaEvaluacion: new Date('2026-10-19T17:00:00.000Z'),
+        estado: ConvocatoriaStatus.PROGRAMADA,
+      };
+      repositoryMock.findFollowUpReportsForScheduling.mockResolvedValue([
+        {
+          id: 201,
+          protocoloId: 42,
+          tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+          isEligible: true,
+        },
+        {
+          id: 202,
+          protocoloId: 43,
+          tipoHito: TipoHitoSeguimiento.INFORME_FINAL,
+          isEligible: true,
+        },
+      ]);
+      repositoryMock.saveMeetingWithAtomicNumber.mockResolvedValue(savedEntity);
       const params = {
         sessionType: SessionType.ORDINARIA,
-        meetingDate: new Date('2026-10-15T09:00:00.000Z'),
+        meetingDate,
         followUpReportIds: [201, 202],
       };
-
-      await expect(useCase.execute(params)).rejects.toThrow(
-        BadRequestException,
+      const result = await useCase.execute(params);
+      expect(result.meetingNumber).toBe('005-2026');
+      expect(repositoryMock.saveMeetingWithAtomicNumber).toHaveBeenCalledTimes(
+        1,
       );
-      await expect(useCase.execute(params)).rejects.toThrow(
-        'SEGUIMIENTO_NO_DISPONIBLE',
-      );
-      expect(repositoryMock.saveMeetingWithAtomicNumber).not.toHaveBeenCalled();
-      expect(pdfGeneratorMock.generateAgendaPdf).not.toHaveBeenCalled();
-      expect(emailServiceMock.sendCallNotification).not.toHaveBeenCalled();
     });
 
-    it('(N09-b) mezcla protocolVersionIds + followUpReportIds → también rechaza, sin persistencia', async () => {
+    it('(SG08b-U-02) followUpReportIds con duplicados → 400 REPORTES_DUPLICADOS', async () => {
       const params = {
         sessionType: SessionType.ORDINARIA,
         meetingDate: new Date('2026-10-15T09:00:00.000Z'),
-        protocolVersionIds: [137],
-        followUpReportIds: [99],
+        followUpReportIds: [201, 201],
       };
-
       await expect(useCase.execute(params)).rejects.toThrow(
         BadRequestException,
       );
       await expect(useCase.execute(params)).rejects.toThrow(
-        'SEGUIMIENTO_NO_DISPONIBLE',
+        'REPORTES_DUPLICADOS',
       );
       expect(repositoryMock.saveMeetingWithAtomicNumber).not.toHaveBeenCalled();
     });
 
-    it('(N09-c) followUpReportIds = [] + protocolVersionIds → pasa el guard y crea la convocatoria', async () => {
+    it('(SG08b-U-03) informe NOT_FOUND → 404 INFORME_NO_ENCONTRADO', async () => {
+      repositoryMock.findFollowUpReportsForScheduling.mockResolvedValue([
+        {
+          id: 999,
+          protocoloId: 0,
+          tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+          isEligible: false,
+          reason: 'NOT_FOUND' as const,
+        },
+      ]);
+      const params = {
+        sessionType: SessionType.ORDINARIA,
+        meetingDate: new Date('2026-10-15T09:00:00.000Z'),
+        followUpReportIds: [999],
+      };
+      await expect(useCase.execute(params)).rejects.toThrow(
+        'INFORME_NO_ENCONTRADO',
+      );
+      expect(repositoryMock.saveMeetingWithAtomicNumber).not.toHaveBeenCalled();
+    });
+
+    it('(SG08b-U-04) informe NO_PRESENTADO → 409 INFORME_NO_PRESENTADO', async () => {
+      repositoryMock.findFollowUpReportsForScheduling.mockResolvedValue([
+        {
+          id: 201,
+          protocoloId: 42,
+          tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+          isEligible: false,
+          reason: 'NO_PRESENTADO' as const,
+        },
+      ]);
+      const params = {
+        sessionType: SessionType.ORDINARIA,
+        meetingDate: new Date('2026-10-15T09:00:00.000Z'),
+        followUpReportIds: [201],
+      };
+      await expect(useCase.execute(params)).rejects.toThrow(
+        'INFORME_NO_PRESENTADO',
+      );
+      expect(repositoryMock.saveMeetingWithAtomicNumber).not.toHaveBeenCalled();
+    });
+
+    it('(SG08b-U-05) informe YA_AGENDADO → 409 INFORME_YA_AGENDADO', async () => {
+      repositoryMock.findFollowUpReportsForScheduling.mockResolvedValue([
+        {
+          id: 201,
+          protocoloId: 42,
+          tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+          isEligible: false,
+          reason: 'YA_AGENDADO' as const,
+        },
+      ]);
+      const params = {
+        sessionType: SessionType.ORDINARIA,
+        meetingDate: new Date('2026-10-15T09:00:00.000Z'),
+        followUpReportIds: [201],
+      };
+      await expect(useCase.execute(params)).rejects.toThrow(
+        'INFORME_YA_AGENDADO',
+      );
+      expect(repositoryMock.saveMeetingWithAtomicNumber).not.toHaveBeenCalled();
+    });
+
+    it('(SG08b-U-06) solo protocolos + followUpReportIds vacío → pasa validación SG08b, crea convocatoria', async () => {
       const meetingDate = new Date('2026-10-15T09:00:00.000Z');
       const params = {
         sessionType: SessionType.ORDINARIA,
@@ -277,7 +361,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       );
     });
 
-    it('(N09-d) followUpReportIds = undefined + protocolVersionIds → pasa el guard y crea la convocatoria', async () => {
+    it('(SG08b-U-07) followUpReportIds = undefined + protocolVersionIds → pasa validación SG08b, crea convocatoria', async () => {
       const meetingDate = new Date('2026-10-15T09:00:00.000Z');
       const params = {
         sessionType: SessionType.ORDINARIA,
@@ -286,7 +370,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       };
 
       const savedEntity: MeetingEntity = {
-        id: 'meet-n09-d',
+        id: 'meet-sg08b-07',
         numeroConvocatoria: '003-2026',
         anioLectivo: 2026,
         tipoSession: SessionType.ORDINARIA,

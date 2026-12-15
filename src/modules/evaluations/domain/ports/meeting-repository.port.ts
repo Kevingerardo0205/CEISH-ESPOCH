@@ -3,9 +3,11 @@ import {
   MeetingDetailEntity,
   MeetingSummaryEntity,
   PendingProtocolEntity,
+  PendingFollowUpReportEntity,
   MeetingPlaceFullModel,
   NextMeetingEntity,
 } from '../entities/meeting.entity';
+import { TipoHitoSeguimiento } from '../../../follow-up/domain/agenda-entregable.enums';
 
 /**
  * Versión enviada a una convocatoria cuyo plazo de evaluación aún no vence (RF-12.7 c.2, TSK-002-N57).
@@ -72,6 +74,25 @@ export interface UnscheduledVersionInfo {
   waitingGroupReason?: string;
 }
 
+/**
+ * TSK-016-SG08b: datos de un informe de seguimiento resueltos en la capa de aplicación para
+ * pasar a saveMeetingWithAtomicNumber y grabar la fila INFORME_SEGUIMIENTO.
+ */
+export interface FollowUpReportInfo {
+  id: number;
+  protocoloId: number;
+  tipoHito: TipoHitoSeguimiento;
+}
+
+/**
+ * TSK-016-SG08b: resultado de la pre-validación por informe.
+ * isEligible=true → el informe se puede agendar; reason → causa si no es elegible.
+ */
+export interface FollowUpReportSchedulingInfo extends FollowUpReportInfo {
+  isEligible: boolean;
+  reason?: 'NOT_FOUND' | 'NO_PRESENTADO' | 'YA_AGENDADO';
+}
+
 export interface CreateMeetingParams {
   sessionType: string;
   meetingDate: Date;
@@ -79,6 +100,8 @@ export interface CreateMeetingParams {
   locationId?: string;
   protocolVersionIds?: number[];
   followUpReportIds?: number[];
+  /** TSK-016-SG08b: datos resueltos de los informes a agendar, pasados por el use case. */
+  followUpReportInfos?: FollowUpReportInfo[];
   /** Snapshot del parámetro entrega_evaluacion_dias_habiles_tras_reunion usado al crear (TSK-009-N04). */
   entregaDiasHabiles?: number;
   /** Snapshot de ENTREGA_EVALUACION_HORA_CORTE usado al crear (TSK-009-N04). */
@@ -146,6 +169,21 @@ export interface IMeetingRepositoryPort {
 
   /** Protocolos listos para tratar: solo versiones con el plazo de evaluación vencido (RF-12.7 c.2). */
   findPendingProtocols(): Promise<PendingProtocolEntity[]>;
+
+  /**
+   * TSK-016-SG08b: informes de seguimiento disponibles para agendar. Hito en PRESENTADO,
+   * pronunciamiento IS NULL, y no están en ninguna convocatoria con estado <> CANCELADA.
+   */
+  findPendingFollowUpReports(): Promise<PendingFollowUpReportEntity[]>;
+
+  /**
+   * TSK-016-SG08b: pre-valida los informes indicados para incluirlos en la convocatoria.
+   * Devuelve un resultado por cada id: isEligible y protocoloId/tipoHito si lo es,
+   * o reason si no (NOT_FOUND, NO_PRESENTADO, YA_AGENDADO).
+   */
+  findFollowUpReportsForScheduling(
+    reportIds: number[],
+  ): Promise<FollowUpReportSchedulingInfo[]>;
 
   /**
    * Próxima reunión (RF-ALR.f.7, TSK-015-N07): convocatoria PROGRAMADA o EN_CURSO con
