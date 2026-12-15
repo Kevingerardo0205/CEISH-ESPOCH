@@ -21,6 +21,21 @@ export function assignmentStatusRejection(
     : 'La asignación no está vigente.';
 }
 
+/** TSK-016-SG08d (spec-003 RF-15.2 v1.7.38): la revisión del Anexo 19 no se corrige una vez entregada. */
+export const MENSAJE_REVISION_INFORME_ENTREGADA =
+  'La revisión de este informe ya fue entregada.';
+
+/**
+ * TSK-016-SG08d: motivo del 409 si la asignación de un informe no admite subir ni entregar la
+ * revisión (solo ASIGNADO); null si la admite.
+ */
+export function revisionInformeRejection(statusId: number): string | null {
+  if (statusId === +AssignmentStatus.COMPLETED) {
+    return MENSAJE_REVISION_INFORME_ENTREGADA;
+  }
+  return assignmentStatusRejection(statusId, [AssignmentStatus.ASSIGNED]);
+}
+
 /** Asignaciones activas de una versión (RF-12.7 c.2; RF-17.1 v1.6.8): SUGERIDO, ASIGNADO, COMPLETADO. */
 export const ACTIVE_ASSIGNMENT_STATES: readonly AssignmentStatus[] = [
   AssignmentStatus.SUGGESTED,

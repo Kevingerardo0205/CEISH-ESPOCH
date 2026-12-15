@@ -1031,3 +1031,140 @@ describe('StorageKeyAccessPolicy — informe de seguimiento (TSK-016-SG07)', () 
     });
   });
 });
+
+/** TSK-016-SG08d (RF-15.2 v1.7.38): regla REVISION_INFORME, protocols/{id}/follow-up/{hito}/reviews/{asignacionId}.pdf. */
+describe('StorageKeyAccessPolicy — revisión del evaluador, Anexo 19 (TSK-016-SG08d)', () => {
+  const UUID = '0a1b2c3d-0000-4000-8000-000000000001';
+  const CLAVE = 'protocols/5/follow-up/42/reviews/7.pdf';
+  const duenio = { id: 4, permissions: [] as string[] };
+  const otroEvaluador = { id: 6, permissions: [] as string[] };
+  const principal = { id: 1, permissions: [] as string[] };
+  const historial = { id: 9, permissions: [Permission.RESOLUCION_HISTORIAL] };
+  const informes = { id: 8, permissions: [Permission.EVALUACION_INFORMES] };
+  let dataSource: { query: jest.Mock };
+  let policy: StorageKeyAccessPolicy;
+
+  beforeEach(() => {
+    dataSource = {
+      query: jest
+        .fn()
+        .mockResolvedValue([
+          { evaluador_id: 4, estado_id: AssignmentStatus.ASSIGNED },
+        ]),
+    };
+    policy = new StorageKeyAccessPolicy(
+      {} as never,
+      {
+        findById: jest
+          .fn()
+          .mockResolvedValue({ id: 5, principalInvestigatorId: 1 }),
+      } as unknown as IProtocolRepository,
+      {} as never,
+      {} as never,
+      dataSource as never,
+    );
+  });
+
+  describe('parseStorageKey', () => {
+    it('reconoce la revisión con protocolo, hito y asignación', () => {
+      expect(parseStorageKey(CLAVE)).toEqual({
+        rule: 'REVISION_INFORME',
+        protocolId: 5,
+        agendaEntregableId: 42,
+        asignacionInformeId: 7,
+      });
+    });
+
+    it('la clave del informe del investigador sigue siendo INFORME_SEGUIMIENTO', () => {
+      expect(parseStorageKey(`protocols/5/follow-up/42/${UUID}.pdf`)).toEqual({
+        rule: 'INFORME_SEGUIMIENTO',
+        protocolId: 5,
+        agendaEntregableId: 42,
+      });
+    });
+
+    it.each([
+      ['protocols/5/follow-up/42/reviews/abc.pdf', 'asignación no entera'],
+      ['protocols/5/follow-up/42/reviews/0.pdf', 'asignación 0'],
+      ['protocols/5/follow-up/42/reviews/7.docx', 'extensión no PDF'],
+      [`protocols/5/follow-up/42/reviews/${UUID}.pdf`, 'UUID en vez de id'],
+      ['protocols/5/follow-up/x/reviews/7.pdf', 'hito no entero'],
+      ['protocols/5/follow-up/42/otros/7.pdf', 'segmento distinto de reviews'],
+      ['protocols/5/follow-up/42/reviews', 'sin archivo'],
+      ['protocols/5/follow-up/42/reviews/7/a.pdf', 'segmento de más'],
+    ])('400 para %s (%s)', (clave) => {
+      expect(() => parseStorageKey(clave)).toThrow(
+        new BadRequestException(INVALIDA),
+      );
+    });
+  });
+
+  describe('lectura', () => {
+    it.each([
+      ['evaluador dueño', duenio],
+      ['EVALUACION_INFORMES', informes],
+      ['RESOLUCION_HISTORIAL', historial],
+    ])('%s → permitido', async (_nombre, lector) => {
+      await expect(
+        policy.assertCanRead(CLAVE, lector),
+      ).resolves.toBeUndefined();
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(String(sql)).toContain('evaluacion.asignaciones_informe');
+      expect(params).toEqual([7, 42, 5]);
+    });
+
+    it.each([
+      ['otro evaluador', otroEvaluador],
+      ['investigador principal', principal],
+    ])('%s → 404', async (_nombre, lector) => {
+      await expect(policy.assertCanRead(CLAVE, lector)).rejects.toThrow(
+        new NotFoundException(ARCHIVO),
+      );
+    });
+
+    it('asignación que no es del protocolo y el hito de la clave → 404, también con EVALUACION_INFORMES', async () => {
+      dataSource.query.mockResolvedValue([]);
+      await expect(policy.assertCanRead(CLAVE, informes)).rejects.toThrow(
+        new NotFoundException(ARCHIVO),
+      );
+    });
+  });
+
+  describe('escritura', () => {
+    it('evaluador dueño con la asignación en ASIGNADO y PDF → permitido', async () => {
+      await expect(
+        policy.assertCanWrite(CLAVE, CONTENT_TYPE_PDF, duenio),
+      ).resolves.toBeUndefined();
+    });
+
+    it.each([
+      [
+        AssignmentStatus.COMPLETED,
+        'La revisión de este informe ya fue entregada.',
+      ],
+      [AssignmentStatus.ARCHIVED, 'La asignación no está vigente.'],
+    ])('asignación en %s → 409', async (estado, mensaje) => {
+      dataSource.query.mockResolvedValue([
+        { evaluador_id: 4, estado_id: estado },
+      ]);
+      await expect(
+        policy.assertCanWrite(CLAVE, CONTENT_TYPE_PDF, duenio),
+      ).rejects.toThrow(new ConflictException(mensaje));
+    });
+
+    it.each([
+      ['otro evaluador', otroEvaluador],
+      ['EVALUACION_INFORMES', informes],
+    ])('%s → 404', async (_nombre, escritor) => {
+      await expect(
+        policy.assertCanWrite(CLAVE, CONTENT_TYPE_PDF, escritor),
+      ).rejects.toThrow(new NotFoundException(ARCHIVO));
+    });
+
+    it('tipo de contenido no PDF → 400', async () => {
+      await expect(
+        policy.assertCanWrite(CLAVE, CONTENT_TYPE_DOCX, duenio),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+});

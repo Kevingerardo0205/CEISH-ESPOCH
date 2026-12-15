@@ -6,7 +6,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Permission } from '../../../shared/enums/permission.enum';
-import { AssignmentStatus } from '../../evaluations/domain/enums/assignment-status.enum';
+import {
+  AssignmentStatus,
+  revisionInformeRejection,
+} from '../../evaluations/domain/enums/assignment-status.enum';
 import { ProtocolsService } from '../../protocols/application/services/protocols.service';
 import { ProtocolStatus } from '../../protocols/domain/enums/protocol-status.enum';
 import { ReceptionStatus } from '../../protocols/domain/enums/reception-status.enum';
@@ -129,6 +132,24 @@ export class StorageKeyAccessPolicy {
         if (!revisor) throw noEncontrado;
         return;
       }
+      case 'REVISION_INFORME': {
+        // TSK-016-SG08d (RF-15.2 v1.7.38): confidencial, igual que el informe del evaluador de un
+        // protocolo: el evaluador dueño, EVALUACION_INFORMES o RESOLUCION_HISTORIAL.
+        const asignacion = await this.asignacionDeRevision(
+          parsed.protocolId as number,
+          parsed.agendaEntregableId as number,
+          parsed.asignacionInformeId as number,
+        );
+        if (!asignacion) throw noEncontrado;
+        if (Number(asignacion.evaluador_id) === Number(reader.id)) return;
+        if (
+          this.tieneInformes(reader) ||
+          this.tienePermiso(reader, Permission.RESOLUCION_HISTORIAL)
+        ) {
+          return;
+        }
+        throw noEncontrado;
+      }
       case 'REQUISITO':
         if (
           !(await this.puedeVerProtocolo(parsed.protocolId as number, reader))
@@ -244,6 +265,23 @@ export class StorageKeyAccessPolicy {
         if (rechazo) throw new ConflictException(rechazo);
         return;
       }
+      case 'REVISION_INFORME': {
+        // TSK-016-SG08d (RF-15.2 v1.7.38): solo el evaluador dueño, con la asignación en ASIGNADO.
+        const asignacion = await this.asignacionDeRevision(
+          parsed.protocolId as number,
+          parsed.agendaEntregableId as number,
+          parsed.asignacionInformeId as number,
+        );
+        if (
+          !asignacion ||
+          Number(asignacion.evaluador_id) !== Number(writer.id)
+        ) {
+          throw noEncontrado;
+        }
+        const rechazo = revisionInformeRejection(Number(asignacion.estado_id));
+        if (rechazo) throw new ConflictException(rechazo);
+        return;
+      }
       default:
         throw noEncontrado;
     }
@@ -297,6 +335,26 @@ export class StorageKeyAccessPolicy {
       (activa.reception?.statusId === ProtocolStatus.INICIADO ||
         activa.reception?.statusId === ProtocolStatus.REQUIERE_SUBSANACION_DOC)
     );
+  }
+
+  /** TSK-016-SG08d: asignación de una clave REVISION_INFORME, solo si es del protocolo y del hito. */
+  private async asignacionDeRevision(
+    protocolId: number,
+    agendaEntregableId: number,
+    asignacionInformeId: number,
+  ): Promise<{ evaluador_id: number; estado_id: number } | undefined> {
+    const [asignacion] = await this.dataSource.query<
+      Array<{ evaluador_id: number; estado_id: number }>
+    >(
+      `SELECT ai.evaluador_id, ai.estado_id
+         FROM evaluacion.asignaciones_informe ai
+         JOIN seguimiento.informes_entregados ie ON ie.id = ai.informe_entregado_id
+        WHERE ai.id = $1
+          AND ie.agenda_entregable_id = $2
+          AND ie.protocolo_id = $3`,
+      [asignacionInformeId, agendaEntregableId, protocolId],
+    );
+    return asignacion;
   }
 
   private tienePermiso(reader: StorageReader, permiso: Permission): boolean {

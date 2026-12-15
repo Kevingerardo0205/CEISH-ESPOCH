@@ -18,6 +18,8 @@ function makeController(reassignExecute: jest.Mock): EvaluationsController {
     {} as any, // getActiveAssignmentsUseCase
     {} as any, // replenishEvaluatorUseCase
     {} as any, // getEvaluatorReplenishmentUseCase
+    {} as any, // requestFollowUpReviewUploadUseCase
+    {} as any, // submitFollowUpReviewUseCase
   );
 }
 
@@ -116,6 +118,8 @@ describe('EvaluationsController.getProtocolsPendingReplenishment (TSK-015-N28-6c
       {} as any,
       {} as any,
       { listWaiting } as any,
+      {} as any,
+      {} as any,
     );
 
     await expect(controller.getProtocolsPendingReplenishment()).resolves.toBe(

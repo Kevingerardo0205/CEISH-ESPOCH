@@ -219,6 +219,7 @@ export abstract class IEvaluationRepository {
   /**
    * TSK-016-SG08c: asignaciones del evaluador como revisor de informes de seguimiento
    * (`evaluacion.asignaciones_informe`) en estado ASIGNADO, por fecha límite.
+   * TSK-016-SG08d: después, las COMPLETADAS con los datos de la revisión (Anexo 19).
    */
   abstract findFollowUpAssignmentsByEvaluatorId(
     evaluatorId: number,
@@ -237,6 +238,12 @@ export interface FollowUpAssignmentRow {
   numeroSecuencia: number;
   /** Día calendario `YYYY-MM-DD` (columna `date`). */
   fechaLimite: string;
+  /** TSK-016-SG08d: true solo si la asignación está COMPLETADA (revisión entregada). */
+  entregado: boolean;
+  recomendacion: string | null;
+  fechaEntregaRevision: Date | null;
+  /** Clave de storage del PDF de la revisión (regla REVISION_INFORME). */
+  rutaInformePdf: string | null;
 }
 
 export interface ReplenishmentContext {

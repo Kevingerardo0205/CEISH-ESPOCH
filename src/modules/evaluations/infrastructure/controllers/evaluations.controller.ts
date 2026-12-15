@@ -43,6 +43,12 @@ import { ReassignEvaluatorUseCase } from '../../application/use-cases/reassign-e
 import { SubmitEvaluationUseCase } from '../../application/use-cases/submit-evaluation.use-case';
 import { GetReassignmentHistoryUseCase } from '../../application/use-cases/get-reassignment-history.use-case';
 import { GetActiveAssignmentsUseCase } from '../../application/use-cases/get-active-assignments.use-case';
+import { RequestFollowUpReviewUploadUseCase } from '../../application/use-cases/request-follow-up-review-upload.use-case';
+import { SubmitFollowUpReviewUseCase } from '../../application/use-cases/submit-follow-up-review.use-case';
+import {
+  RequestFollowUpReviewUploadDto,
+  SubmitFollowUpReviewDto,
+} from '../../application/dtos/submit-follow-up-review.dto';
 import {
   ApiTags,
   ApiOperation,
@@ -51,6 +57,11 @@ import {
 } from '@nestjs/swagger';
 
 import { EvaluatorAssignmentAdapterService } from '../../application/services/evaluator-assignment-adapter.service';
+
+/** TSK-016-SG08d: id de la asignación de un informe (evaluacion.asignaciones_informe). */
+const FOLLOW_UP_ASSIGNMENT_ID_PIPE = new ParseIntPipe({
+  exceptionFactory: () => new BadRequestException('ID de asignación inválido'),
+});
 
 @ApiTags('evaluations')
 @ApiBearerAuth()
@@ -68,6 +79,8 @@ export class EvaluationsController {
     private readonly getActiveAssignmentsUseCase: GetActiveAssignmentsUseCase,
     private readonly replenishEvaluatorUseCase: ReplenishEvaluatorUseCase,
     private readonly getEvaluatorReplenishmentUseCase: GetEvaluatorReplenishmentUseCase,
+    private readonly requestFollowUpReviewUploadUseCase: RequestFollowUpReviewUploadUseCase,
+    private readonly submitFollowUpReviewUseCase: SubmitFollowUpReviewUseCase,
   ) {}
 
   @Get('consolidate/:protocolId')
@@ -114,6 +127,36 @@ export class EvaluationsController {
     @Request() req: Request & { user: JwtPayload },
   ) {
     return this.evaluationsService.getMyFollowUpAssignments(req.user.id);
+  }
+
+  @Post('follow-up-assignments/:id/upload-url')
+  @Roles('EVALUADOR')
+  @ApiOperation({
+    summary:
+      'URL firmada para subir el PDF del Anexo 19 de una asignación de informe (TSK-016-SG08d)',
+  })
+  async requestFollowUpReviewUpload(
+    @Param('id', FOLLOW_UP_ASSIGNMENT_ID_PIPE) id: number,
+    // El DTO no aporta datos: existe para que ValidationPipe rechace propiedades extra (400).
+    @Body() _dto: RequestFollowUpReviewUploadDto,
+    @Request() req: Request & { user: JwtPayload },
+  ) {
+    return this.requestFollowUpReviewUploadUseCase.execute(id, req.user.id);
+  }
+
+  @Post('follow-up-assignments/:id/submit')
+  @Roles('EVALUADOR')
+  @Audit('FOLLOW_UP_REVIEW_SUBMITTED')
+  @ApiOperation({
+    summary:
+      'Evaluador entrega el Anexo 19 de un informe de seguimiento (TSK-016-SG08d)',
+  })
+  async submitFollowUpReview(
+    @Param('id', FOLLOW_UP_ASSIGNMENT_ID_PIPE) id: number,
+    @Body() dto: SubmitFollowUpReviewDto,
+    @Request() req: Request & { user: JwtPayload },
+  ) {
+    return this.submitFollowUpReviewUseCase.execute(id, dto, req.user.id);
   }
 
   @Post('submit')

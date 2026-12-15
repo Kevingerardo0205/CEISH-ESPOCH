@@ -36,6 +36,8 @@ import { ReplenishEvaluatorUseCase } from './application/use-cases/replenish-eva
 import { GetEvaluatorReplenishmentUseCase } from './application/use-cases/get-evaluator-replenishment.use-case';
 import { ActivateInheritedEvaluatorsUseCase } from './application/use-cases/activate-inherited-evaluators.use-case';
 import { InheritEvaluatorsUseCase } from './application/use-cases/inherit-evaluators.use-case';
+import { RequestFollowUpReviewUploadUseCase } from './application/use-cases/request-follow-up-review-upload.use-case';
+import { SubmitFollowUpReviewUseCase } from './application/use-cases/submit-follow-up-review.use-case';
 
 import { EvaluationsController } from './infrastructure/controllers/evaluations.controller';
 import { CallsController } from './infrastructure/controllers/calls.controller';
@@ -119,6 +121,9 @@ import {
     CallsService,
     EvaluatorAssignmentAdapterService,
     UnscheduledProtocolsAlertService,
+    // TSK-016-SG08d: revisión del evaluador (Anexo 19).
+    RequestFollowUpReviewUploadUseCase,
+    SubmitFollowUpReviewUseCase,
     {
       provide: CreateMeetingUseCase,
       useFactory: (

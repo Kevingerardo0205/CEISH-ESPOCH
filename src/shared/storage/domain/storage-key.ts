@@ -15,7 +15,8 @@ export type StorageKeyRule =
   | 'PLANTILLA'
   | 'ANEXO9'
   | 'CARTA_FIRMADA'
-  | 'INFORME_SEGUIMIENTO';
+  | 'INFORME_SEGUIMIENTO'
+  | 'REVISION_INFORME';
 
 export interface ParsedStorageKey {
   rule: StorageKeyRule | null;
@@ -28,6 +29,8 @@ export interface ParsedStorageKey {
   cartaVersion?: number;
   /** Solo en informes de seguimiento (TSK-016-SG07): `protocols/{id}/follow-up/{hito}/{uuid}.pdf`. */
   agendaEntregableId?: number;
+  /** Solo en revisiones del evaluador (TSK-016-SG08d): `protocols/{id}/follow-up/{hito}/reviews/{asignacionId}.pdf`. */
+  asignacionInformeId?: number;
 }
 
 const UUID_RE =
@@ -125,6 +128,22 @@ export function parseStorageKey(key: string): ParsedStorageKey {
     }
     // TSK-016-SG07 (RF-15.2 v1.7.34): informe de seguimiento, protocols/{id}/follow-up/{hito}/{uuid}.pdf.
     if (tercero === 'follow-up') {
+      // TSK-016-SG08d (RF-15.2 v1.7.38): revisión del evaluador, seis segmentos con 'reviews'.
+      if (segmentos.length === 6 && segmentos[4] === 'reviews') {
+        const [, , , hitoRevision, , archivoRevision] = segmentos;
+        if (
+          !/^[1-9]\d*$/.test(hitoRevision) ||
+          !/^[1-9]\d*\.pdf$/.test(archivoRevision)
+        ) {
+          throw new BadRequestException(KEY_INVALIDA);
+        }
+        return {
+          rule: 'REVISION_INFORME',
+          protocolId,
+          agendaEntregableId: Number(hitoRevision),
+          asignacionInformeId: Number(archivoRevision.slice(0, -4)),
+        };
+      }
       const [, , , hito, archivo] = segmentos;
       if (
         segmentos.length !== 5 ||

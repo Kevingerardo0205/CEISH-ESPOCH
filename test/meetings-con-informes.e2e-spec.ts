@@ -915,6 +915,11 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
           tipoHito: 'INFORME_AVANCE',
           numeroSecuencia: 3,
           fechaLimite: fila.f,
+          // TSK-016-SG08d (v1.7.38): campos aditivos de la revisión; null mientras no se entrega.
+          entregado: false,
+          recomendacion: null,
+          fechaEntregaRevision: null,
+          rutaInformePdf: null,
           daysRemaining: expect.any(Number),
           isUrgent: false,
           isExpired: false,
