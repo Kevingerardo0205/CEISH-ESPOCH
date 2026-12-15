@@ -2067,7 +2067,7 @@ Rama `feat/SG08c-revisores-informe` desde `dev` 885ecb7. Commits: `0f83ab8` (spe
 | M6: no avisar a la Secretaría (`notifyFollowUpReviewerIssues` retorna siempre) | Sin correo de omitidos ni de informes sin revisores | R2: evaluador inactivo omitido, en omittedInformeReviewers y en el aviso a la Secretaría; R3: 0 revisores activos → 201, advertencia INFORME_SIN_REVISORES y aviso a la Secretaría | Tests: 2 failed, 17 passed, 19 total |
 
 ### TSK-016-SG08d: Entrega del Anexo 19 por el evaluador
-- **Estado**: PENDIENTE
+- **Estado**: [x] IMPLEMENTADA (15/12/2026) — migración `2000000000012` pendiente de aplicar en ceish_db (la aplica la usuaria)
 - **Prerequisito**: SG08c (asignaciones en `evaluacion.asignaciones_informe`)
 - **ID tarea**: TSK-016-SG08d
 - **Requisito**: RF-15.2, RF-15.3, RF-17.6 (spec v1.7.38, decisiones 53 a 60). Antes de v1.7.38 esta tarea era «Lecturas y conteos», que pasa a SG08e (decisión 53).
@@ -2092,6 +2092,31 @@ Rama `feat/SG08c-revisores-informe` desde `dev` 885ecb7. Commits: `0f83ab8` (spe
   - E2E reales en `test/follow-up-review-informe.e2e-spec.ts` (AppModule, login real, ceish_test_db; correo, auditoría y storage en memoria): flujo completo; recomendación inválida 400; `OBSERVADO` sin observaciones 400; doble entrega 409; asignación ajena 404; clave de otra asignación o de `INFORME_SEGUIMIENTO` 400; PDF inválido 400; entrega fuera de plazo aceptada; la bandeja muestra la entrega; lectura del PDF por el dueño, la Secretaría y la Presidencia (200) y por otro evaluador y el investigador (404).
 - **Mutaciones**: sin el control de estado 6; sin validar la clave; recomendación sin restricción; no pasar a 7; observaciones no obligatorias con `OBSERVADO`; lectura abierta a otros evaluadores; `parseStorageKey` confunde `reviews` con `INFORME_SEGUIMIENTO`.
 - **Hecho cuando**: migración aplicada en ceish_test_db (`migration:show`); tsc sin errores nuevos; unitarias y E2E (follow-up-review-informe, real-db-evaluations, meetings-con-informes, follow-up-submit-deliverable, storage-access, convocatoria-item-tipo) pasan dos veces; mutaciones detectadas.
+
+#### Resultados (2026-12-15)
+Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec v1.7.38 y esta tarea), `399550d` (migración, código y pruebas).
+
+- **E2E real**: 17 pruebas en `test/follow-up-review-informe.e2e-spec.ts` con AppModule contra ceish_test_db, login real (SECRETARIA, PRESIDENTE, INVESTIGADOR y dos EVALUADOR) y repositorios, guards y política de storage reales. Solo se sustituyen correo, auditoría y el almacenamiento (doble en memoria, como en follow-up-submit-deliverable). Datos `ZZ_TEST_SG08D_`, dominio `@e2e-sg08d.test`, convocatorias del año lectivo 2094 creadas por SQL.
+- **Migración 2000000000012**: aplicada en ceish_test_db (`migration:show`: `[X] 132 RevisionInformeAnexo192000000000012`, ninguna `[ ]`); `ANEXO_19` sembrado con id 190. `down()` sin prueba automática (sus dos guardas y el borrado quedan sin ejecutar). No aplicada en ceish_db.
+- **Archivos fuera de la lista**: `src/modules/evaluations/domain/enums/assignment-status.enum.ts` (+`revisionInformeRejection` y `MENSAJE_REVISION_INFORME_ENTREGADA`, junto a `assignmentStatusRejection`; ponerlos en el caso de uso habría creado un ciclo de imports política ↔ caso de uso).
+- **Reutilizado**: `assignmentStatusRejection`, `PronunciamientoInformeSeguimiento` (valores de la recomendación), la verificación del PDF de SG07 (ahora `verificarPdfSubido`, exportada sin cambiar mensajes ni comportamiento; follow-up-submit-deliverable 13/13), `deadlineUrgency`, `parseStorageKey`.
+- **tsc**: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts(328,33)` y `(328,37)`, TS18048), 2 pasadas.
+- **Unitarias**: `Test Suites: 94 passed, 94 total`; `Tests: 1544 passed, 1544 total` (+22 en `storage-key-access.policy.spec.ts`), 2 pasadas.
+- **E2E** (2 pasadas, `--runInBand`, mismos totales): follow-up-review-informe 17/17, real-db-evaluations 61/61, meetings-con-informes 19/19 (R7 espera los 4 campos nuevos; antes del ajuste: `Tests: 1 failed, 18 passed, 19 total`), follow-up-submit-deliverable 13/13, storage-access 31/31, convocatoria-item-tipo 13/13, follow-up-informes-entregados 10/10 (no pedida; corre 011.down y 009.down).
+- **eslint** (17 archivos): 0 errores; 1 advertencia que ya está en `dev` (`storage-key-access.policy.spec.ts`, directiva eslint-disable sin uso).
+- **ceish_test_db**: 0 protocolos `ZZ_TEST_%`, 0 usuarios `@e2e-sg08d.test`, 0 convocatorias de 2093 y 2094, 0 filas en `asignaciones_informe`; convocatorias huérfanas 57 (igual que antes).
+- **Nota**: en una corrida de mutación (M3, primer intento con `@IsString()`) la suite dio `Tests: 17 failed, 17 total` sin listar pruebas; la salida no se guardó y no se reprodujo en las 5 corridas siguientes de esa suite ni en las 2 pasadas de verificación. Causa desconocida.
+- **Mutaciones** (cada una revertida editando; `git diff --stat` igual después de cada reversión):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: sin control de estado 6 (sin `assertAsignacionAdmiteRevision` antes y dentro de la transacción del submit) | Se reescribe una revisión entregada y se acepta una asignación ARCHIVADA | doble entrega → 409 sin corrección; upload-url también 409; asignación en un estado no vigente (ARCHIVADA) → 409 en los dos pasos | Tests: 2 failed, 15 passed, 17 total |
+| M2: sin validar la clave (`assertClaveDeLaAsignacion`) | Se acepta la clave de otra asignación o de `INFORME_SEGUIMIENTO` | clave de otra asignación o del informe del investigador (INFORME_SEGUIMIENTO) → 400 | Tests: 1 failed, 16 passed, 17 total |
+| M3: recomendación sin restricción (`@IsString()` en vez de `@IsEnum`) | `RECHAZADO` llega a la base y el CHECK responde 500 | recomendación no admitida → 400 y la asignación sigue en ASIGNADO | Tests: 1 failed, 16 passed, 17 total |
+| M4: no pasar a 7 (UPDATE con `estado_id` = 6) | La asignación queda en ASIGNADO tras entregar | flujo completo…; doble entrega…; entrega después de la fecha límite…; my-follow-up-assignments…; POST /storage/upload-url… | Tests: 5 failed, 12 passed, 17 total |
+| M5: observaciones no obligatorias con `OBSERVADO` (sin el `if`) | Se acepta OBSERVADO o CIERRE_DEFINITIVO sin observaciones | OBSERVADO sin observaciones → 400; CIERRE_DEFINITIVO con observaciones en blanco → 400 | Tests: 2 failed, 15 passed, 17 total |
+| M6: lectura abierta (`if (asignacion) return;` en vez del dueño) | Cualquiera lee el PDF de la revisión | EVB (otro revisor del mismo informe, investigador principal) → 404; INV (…) → 404 | Tests: 2 failed, 15 passed, 17 total |
+| M7: `parseStorageKey` devuelve `INFORME_SEGUIMIENTO` para `reviews` | La clave de revisión cae en la regla del informe del investigador | E2E: 13 pruebas (flujo completo, lecturas, bandeja…); unitarias: «reconoce la revisión con protocolo, hito y asignación» y 8 más | E2E Tests: 13 failed, 4 passed, 17 total; unitarias Tests: 9 failed, 133 passed, 142 total |
 
 ### TSK-016-SG08e: Sección III, PDF de la convocatoria, lecturas y contadores (resumen)
 - **Estado**: PENDIENTE
