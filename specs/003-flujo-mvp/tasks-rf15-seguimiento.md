@@ -1983,23 +1983,33 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
   - M5: quitar `FOR UPDATE` y revalidación → E11 falla (concurrencia)
 - **Hecho cuando**: tsc sin errores nuevos; unitarias 1515+ pasan; E2E E1-E11 pasan dos veces; mutaciones M1-M5 detectadas.
 
-#### Resultados (2026-12-14)
-- **tsc**: 0 errores nuevos (solo preexistente en reception-checklist-version.e2e-spec.ts)
-- **Unitarias**: 1518 passed, 1518 total (2 pasadas)
-- **E2E meetings-con-informes**: 11 passed (2 pasadas)
-- **E2E meetings + concurrency + convocatoria-item-tipo + pdf + resultado-pleno**: 48 passed (2 pasadas)
-- **meetings-next**: NO EJECUTADO — falta E2E_TEST_ACCOUNTS_PASSWORD
-- **Mutaciones**:
+#### Resultados (2026-12-14, corregidos)
+Reemplazan el primer reporte (commits ad81e9b y 505e99b): aquel E2E usaba mocks del repositorio y de `findById`, por lo que M2 y M5 no eran detectables y un defecto quedó oculto.
+
+- **E2E real**: `test/meetings-con-informes.e2e-spec.ts` usa AppModule contra ceish_test_db con repositorios, guards y login reales. Solo se sustituyen correo, auditoría, almacenamiento y el generador del PDF de la agenda (corre en segundo plano tras el 201). Año lectivo dedicado 2093; limpieza en beforeAll y afterAll.
+- **Defecto encontrado y corregido**: `findById` llamaba a `mapAgendaItem(cp)` sin los datos del informe, así que `GET /meetings/:id` devolvía `tipoHito`, `numeroSecuencia` y `tipoPuntoAgenda` en null. Con el E2E real, E7 y E8 fallaron (commit fb46e27, en rojo). Corregido en b736e3a: una sola consulta (`informes_entregados` JOIN `agenda_entregables`, `WHERE id = ANY`) para todos los informes de la convocatoria, sin relación TypeORM nueva; `tipoPuntoAgenda` sale de `TIPO_HITO_A_AGENDA_ITEM`.
+- **tsc**: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts(328,33)` y `(328,37)`, TS18048), 2 pasadas.
+- **Unitarias**: `Tests: 1518 passed, 1518 total` (94 suites), 2 pasadas.
+- **E2E** (2 pasadas, mismos totales): meetings-con-informes 11, meetings 16, meetings-concurrency 3, meeting-candidates-deadline 10, convocatoria-item-tipo 12, follow-up-informes-entregados 10, follow-up-submit-deliverable 13, meetings-pdf 3, meetings-resultado-pleno 3 → 81 passed.
+- **eslint** (archivos cambiados: `meeting-typeorm.repository.ts`, `meetings-con-informes.e2e-spec.ts`): 0 problemas.
+- **ceish_test_db**: residuos `ZZ_TEST_` 0, usuarios `@e2e-sg08b.test` 0, convocatorias y secuencias de 2093 0; convocatorias huérfanas 57 (igual que antes de la tarea).
+- **meetings-next**: NO EJECUTADO — falta E2E_TEST_ACCOUNTS_PASSWORD. Suite E2E completa: la corre la usuaria.
+- **Mutaciones** (con el fix aplicado; cada una revertida editando, `git diff --stat` sin cambios en `src/`):
 
 | Mutación | Qué se rompió | Prueba que falla | Resultado |
 |---|---|---|---|
-| M1: quitar V2-V4 (NOT_FOUND/NO_PRESENTADO/YA_AGENDADO) | No se lanzan errores en validación | E5, E6, E10 | Tests: 3 failed, 8 passed |
-| M2: INFORME_FINAL → INFORME_AVANCE en TIPO_HITO_A_AGENDA_ITEM | Mapeo incorrecto de hito | no detectable: findById mockeado en E2E; no invoca TIPO_HITO_A_AGENDA_ITEM | — |
-| M3: quitar V1 (REPORTES_DUPLICADOS) | Acepta IDs duplicados | E4 | Tests: 1 failed, 10 passed |
-| M4: quitar guard ORDEN_DEL_DIA_VACIO | Acepta convocatoria sin puntos | E3 | Tests: 1 failed, 10 passed |
-| M5: quitar SELECT FOR UPDATE del loop | Concurrencia sin revalidación | no detectable: saveMeetingWithAtomicNumber mockeado en E2E; E11 verifica que followUpReportInfos llega al repositorio | — |
+| M1: quitar V4 (YA_AGENDADO) en el use case | El informe ya agendado se filtra y se crea una convocatoria vacía | E10: informe ya agendado en otra convocatoria activa → 409 INFORME_YA_AGENDADO | Tests: 1 failed, 10 passed, 11 total |
+| M2: TIPO_HITO_A_AGENDA_ITEM todo a INFORME_AVANCE | Mapeo de hito a punto del orden del día | E7: GET /meetings/:id con hitos INICIO, AVANCE y FINAL → tipoHito, numeroSecuencia y tipoPuntoAgenda por ítem | Tests: 1 failed, 10 passed, 11 total |
+| M3: no grabar `cp.itemTipo = INFORME_SEGUIMIENTO` | Fila queda PROTOCOLO por DEFAULT; viola `ck_cp_item_coherencia` | E1, E2, E7, E8, E9, E10, E11 | Tests: 7 failed, 4 passed, 11 total |
+| M4: no grabar `cp.protocoloId` | Viola NOT NULL de `protocolo_id` (no el CHECK, como preveía la tarea) | E1, E2, E7, E8, E9, E10, E11 | Tests: 7 failed, 4 passed, 11 total |
+| M5: quitar `FOR UPDATE` y la revalidación | Dos POST simultáneos agendan el mismo informe | E11: dos POST simultáneos con el mismo informe → uno 201 y otro 409 INFORME_YA_AGENDADO (`[201, 201]`, estable en 4 corridas) | Tests: 1 failed, 10 passed, 11 total |
+| M6: quitar V2-V4 en el use case | Informes no elegibles se filtran y se crea convocatoria vacía | E5, E6, E10 | Tests: 3 failed, 8 passed, 11 total |
+| M7: quitar V1 (REPORTES_DUPLICADOS) | Duplicados llegan al repositorio (409 en vez de 400) | E4: el mismo informe dos veces → 400 REPORTES_DUPLICADOS | Tests: 1 failed, 10 passed, 11 total |
+| M8: quitar guard ORDEN_DEL_DIA_VACIO | Acepta convocatoria sin puntos (201) | E3: sin protocolos ni informes → 400 ORDEN_DEL_DIA_VACIO | Tests: 1 failed, 10 passed, 11 total |
+| M9: quitar solo `FOR UPDATE` (dejando la revalidación) | — | no detectable: el bloqueo de secuencias_convocatoria del mismo año ya serializa las transacciones | Tests: 11 passed, 11 total (2 corridas) |
 
-- **Commit**: ad81e9b
+- **Limitación de M9**: E11 retiene la fila de `secuencias_convocatoria` de 2093 para que las dos peticiones lleguen juntas a la transacción. Como ambas son del mismo año, el `INSERT … ON CONFLICT` sobre esa fila ya las serializa y la revalidación (lectura nueva en READ COMMITTED) ve el informe agendado por la primera. El `FOR UPDATE` solo protege de verdad entre convocatorias de años distintos, caso que E11 no cubre.
+- **Commits**: ad81e9b (código), fb46e27 (E2E real, E7 y E8 en rojo), b736e3a (fix de findById)
 
 
 ### TSK-016-SG08c: Revisores del informe y acceso al PDF (resumen)
