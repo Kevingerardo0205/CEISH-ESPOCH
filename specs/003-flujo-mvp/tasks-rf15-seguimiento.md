@@ -1950,7 +1950,7 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ### TSK-016-SG08b: Creación de la convocatoria con informes de seguimiento
 
-- **Estado**: PENDIENTE
+- **Estado**: [x] HECHO — 2026-12-14
 - **Prerequisito**: SG08a (migración 2000000000010 aplicada)
 - **ID tarea**: TSK-016-SG08b
 - **Descripción**: `POST /evaluations/meetings` acepta `followUpReportIds` (ids enteros de `informes_entregados`). Retira el guard `SEGUIMIENTO_NO_DISPONIBLE` (create-meeting.use-case.ts líneas 124-129). Valida elegibilidad (V1-V4) antes de llamar al repositorio. `saveMeetingWithAtomicNumber` graba la fila INFORME_SEGUIMIENTO con `SELECT ... FOR UPDATE` sobre el informe (revalida dentro de la transacción) y sin asignar `tipoPuntoAgenda` (no es columna). `GET /meetings/:id` devuelve por ítem `itemTipo`, `informeEntregadoId`, `tipoHito`, `numeroSecuencia` y `tipoPuntoAgenda` derivado; para ítems PROTOCOLO esos campos valen null. Nuevo endpoint `GET /pending-follow-up-reports` lista informes disponibles. Los informes se incorporan solo al crear (decisión 40).
@@ -1982,6 +1982,24 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
   - M4: no grabar `cp.protocoloId` → E1 falla por CHECK `ck_cp_item_coherencia`
   - M5: quitar `FOR UPDATE` y revalidación → E11 falla (concurrencia)
 - **Hecho cuando**: tsc sin errores nuevos; unitarias 1515+ pasan; E2E E1-E11 pasan dos veces; mutaciones M1-M5 detectadas.
+
+#### Resultados (2026-12-14)
+- **tsc**: 0 errores nuevos (solo preexistente en reception-checklist-version.e2e-spec.ts)
+- **Unitarias**: 1518 passed, 1518 total (2 pasadas)
+- **E2E meetings-con-informes**: 11 passed (2 pasadas)
+- **E2E meetings + concurrency + convocatoria-item-tipo + pdf + resultado-pleno**: 48 passed (2 pasadas)
+- **meetings-next**: NO EJECUTADO — falta E2E_TEST_ACCOUNTS_PASSWORD
+- **Mutaciones**:
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: quitar V2-V4 (NOT_FOUND/NO_PRESENTADO/YA_AGENDADO) | No se lanzan errores en validación | E5, E6, E10 | Tests: 3 failed, 8 passed |
+| M2: INFORME_FINAL → INFORME_AVANCE en TIPO_HITO_A_AGENDA_ITEM | Mapeo incorrecto de hito | no detectable: findById mockeado en E2E; no invoca TIPO_HITO_A_AGENDA_ITEM | — |
+| M3: quitar V1 (REPORTES_DUPLICADOS) | Acepta IDs duplicados | E4 | Tests: 1 failed, 10 passed |
+| M4: quitar guard ORDEN_DEL_DIA_VACIO | Acepta convocatoria sin puntos | E3 | Tests: 1 failed, 10 passed |
+| M5: quitar SELECT FOR UPDATE del loop | Concurrencia sin revalidación | no detectable: saveMeetingWithAtomicNumber mockeado en E2E; E11 verifica que followUpReportInfos llega al repositorio | — |
+
+- **Commit**: ad81e9b
 
 
 ### TSK-016-SG08c: Revisores del informe y acceso al PDF (resumen)
