@@ -198,13 +198,15 @@ describe('TSK-002-N52 — asignación por la PRESIDENTE (ceish_test_db)', () => 
   }
 
   /**
-   * Protocolo con dos versiones; la activa es la 2 (la asignación debe ir a la activa, no a la 1).
+   * Protocolo nuevo: la versión 1 es la activa (spec-003 P9: la ruta de la Presidenta solo asigna en
+   * una versión 1; una versión mayor que 1 responde 409 y se repone). Hay además una versión 2 SIN
+   * activar, para que la asignación demuestre que va a la activa y no a otra versión del protocolo.
    * La recepción y la aceptación de tiempos se aplican a la versión activa.
    */
   async function insertProtocol(
     key: string,
     opts: { receptionStatusId?: number | null; termsAccepted?: boolean } = {},
-  ): Promise<{ protocolId: number; versionId: number; oldVersionId: number }> {
+  ): Promise<{ protocolId: number; versionId: number }> {
     const [p] = await ds.query(
       `INSERT INTO public.protocolos
          (titulo, codigo_ceish, investigador_principal_id, estado_id, sometimiento_tiempos_aceptado)
@@ -223,12 +225,12 @@ describe('TSK-002-N52 — asignación por la PRESIDENTE (ceish_test_db)', () => 
        VALUES ($1, 1, $2) RETURNING id`,
       [protocolId, PROTOCOL_STATUS],
     );
-    const [v2] = await ds.query(
+    await ds.query(
       `INSERT INTO public.versiones_protocolo (protocolo_id, numero_version, estado_id)
        VALUES ($1, 2, $2) RETURNING id`,
       [protocolId, PROTOCOL_STATUS],
     );
-    const versionId = Number(v2.id);
+    const versionId = Number(v1.id);
     await ds.query(
       `UPDATE public.protocolos SET version_actual_id = $1 WHERE id = $2`,
       [versionId, protocolId],
@@ -243,7 +245,7 @@ describe('TSK-002-N52 — asignación por la PRESIDENTE (ceish_test_db)', () => 
         [versionId, reception],
       );
     }
-    return { protocolId, versionId, oldVersionId: Number(v1.id) };
+    return { protocolId, versionId };
   }
 
   type AssignmentRow = {
