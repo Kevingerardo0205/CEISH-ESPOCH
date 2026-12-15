@@ -1948,12 +1948,69 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
-### TSK-016-SG08b: Creación de la convocatoria con informes de seguimiento (resumen)
-- **Estado**: PENDIENTE
-- **Prerequisito**: SG08a
-- **Descripción**: `POST /evaluations/meetings` acepta `followUpReportIds` (ids de `informes_entregados` con el hito en `PRESENTADO` y sin pronunciamiento) y retira el guard `SEGUIMIENTO_NO_DISPONIBLE`. Crea filas `INFORME_SEGUIMIENTO` con `protocolo_id` del informe y `fecha_plazo_normativo` = `fecha_entrega_evaluacion` de la convocatoria (decisión 38). Los informes se incorporan solo al crear (decisión 40). Detalle en su Paso 0.
-- **Archivos afectados**: a determinar en su Paso 0 (`CreateMeetingUseCase`, `meeting-typeorm.repository.ts`, DTO).
-- **Tests**: E2E: informe `PRESENTADO` se agenda; informe en otro estado o repetido → 400/409; protocolos sin cambios.
+### TSK-016-SG08b: Creación de la convocatoria con informes de seguimiento
+
+- **Estado**: [x] HECHO — 2026-12-14
+- **Prerequisito**: SG08a (migración 2000000000010 aplicada)
+- **ID tarea**: TSK-016-SG08b
+- **Descripción**: `POST /evaluations/meetings` acepta `followUpReportIds` (ids enteros de `informes_entregados`). Retira el guard `SEGUIMIENTO_NO_DISPONIBLE` (create-meeting.use-case.ts líneas 124-129). Valida elegibilidad (V1-V4) antes de llamar al repositorio. `saveMeetingWithAtomicNumber` graba la fila INFORME_SEGUIMIENTO con `SELECT ... FOR UPDATE` sobre el informe (revalida dentro de la transacción) y sin asignar `tipoPuntoAgenda` (no es columna). `GET /meetings/:id` devuelve por ítem `itemTipo`, `informeEntregadoId`, `tipoHito`, `numeroSecuencia` y `tipoPuntoAgenda` derivado; para ítems PROTOCOLO esos campos valen null. Nuevo endpoint `GET /pending-follow-up-reports` lista informes disponibles. Los informes se incorporan solo al crear (decisión 40).
+- **Archivos afectados**:
+  - MODIFICAR `src/modules/evaluations/domain/ports/meeting-repository.port.ts`
+  - MODIFICAR `src/modules/evaluations/domain/entities/meeting.entity.ts`
+  - MODIFICAR `src/modules/evaluations/application/services/create-meeting.use-case.ts`
+  - MODIFICAR `src/modules/evaluations/application/services/create-meeting.use-case.spec.ts`
+  - MODIFICAR `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts`
+  - MODIFICAR `src/modules/evaluations/application/dtos/response/meeting-detail.dto.ts`
+  - MODIFICAR `src/modules/evaluations/application/dtos/response/pending-protocol.dto.ts`
+  - MODIFICAR `src/modules/evaluations/application/mappers/meeting.mapper.ts`
+  - MODIFICAR `src/modules/evaluations/infrastructure/controllers/meetings.controller.ts`
+  - CREAR `test/meetings-con-informes.e2e-spec.ts`
+- **Validaciones**:
+  - V1 `400 REPORTES_DUPLICADOS`: IDs repetidos en `followUpReportIds`
+  - V2 `404 INFORME_NO_ENCONTRADO`: el informe no existe
+  - V3 `409 INFORME_NO_PRESENTADO`: hito no está en `PRESENTADO` o `pronunciamiento IS NOT NULL`
+  - V4 `409 INFORME_YA_AGENDADO`: el informe está en otra convocatoria con estado <> `CANCELADA`
+- **Concurrencia**: `SELECT ... FOR UPDATE` sobre `informes_entregados` dentro de `saveMeetingWithAtomicNumber`; revalida antes del INSERT; 409 si falla.
+- **Nota SG09**: informe en convocatoria CONCLUIDA sin pronunciamiento queda fuera de pendientes (mismo criterio que protocolos); revisarlo al implementar el pronunciamiento.
+- **Pruebas**:
+  - Unitarias SG08b-U-01…U-07 en `create-meeting.use-case.spec.ts`
+  - E2E E1-E11 en `test/meetings-con-informes.e2e-spec.ts` (prefix `ZZ_TEST_SG08B_`, dominio `@e2e-sg08b.test`)
+- **Mutaciones**:
+  - M1: quitar V4 → E3 falla
+  - M2: mapeo de hito incorrecto (todo INFORME_AVANCE) → E7 falla vía GET
+  - M3: no grabar `cp.itemTipo = INFORME_SEGUIMIENTO` → E1 falla
+  - M4: no grabar `cp.protocoloId` → E1 falla por CHECK `ck_cp_item_coherencia`
+  - M5: quitar `FOR UPDATE` y revalidación → E11 falla (concurrencia)
+- **Hecho cuando**: tsc sin errores nuevos; unitarias 1515+ pasan; E2E E1-E11 pasan dos veces; mutaciones M1-M5 detectadas.
+
+#### Resultados (2026-12-14, corregidos)
+Reemplazan el primer reporte (commits ad81e9b y 505e99b): aquel E2E usaba mocks del repositorio y de `findById`, por lo que M2 y M5 no eran detectables y un defecto quedó oculto.
+
+- **E2E real**: `test/meetings-con-informes.e2e-spec.ts` usa AppModule contra ceish_test_db con repositorios, guards y login reales. Solo se sustituyen correo, auditoría, almacenamiento y el generador del PDF de la agenda (corre en segundo plano tras el 201). Año lectivo dedicado 2093; limpieza en beforeAll y afterAll.
+- **Defecto encontrado y corregido**: `findById` llamaba a `mapAgendaItem(cp)` sin los datos del informe, así que `GET /meetings/:id` devolvía `tipoHito`, `numeroSecuencia` y `tipoPuntoAgenda` en null. Con el E2E real, E7 y E8 fallaron (commit fb46e27, en rojo). Corregido en b736e3a: una sola consulta (`informes_entregados` JOIN `agenda_entregables`, `WHERE id = ANY`) para todos los informes de la convocatoria, sin relación TypeORM nueva; `tipoPuntoAgenda` sale de `TIPO_HITO_A_AGENDA_ITEM`.
+- **tsc**: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts(328,33)` y `(328,37)`, TS18048), 2 pasadas.
+- **Unitarias**: `Tests: 1518 passed, 1518 total` (94 suites), 2 pasadas.
+- **E2E** (2 pasadas, mismos totales): meetings-con-informes 11, meetings 16, meetings-concurrency 3, meeting-candidates-deadline 10, convocatoria-item-tipo 12, follow-up-informes-entregados 10, follow-up-submit-deliverable 13, meetings-pdf 3, meetings-resultado-pleno 3 → 81 passed.
+- **eslint** (archivos cambiados: `meeting-typeorm.repository.ts`, `meetings-con-informes.e2e-spec.ts`): 0 problemas.
+- **ceish_test_db**: residuos `ZZ_TEST_` 0, usuarios `@e2e-sg08b.test` 0, convocatorias y secuencias de 2093 0; convocatorias huérfanas 57 (igual que antes de la tarea).
+- **meetings-next**: NO EJECUTADO — falta E2E_TEST_ACCOUNTS_PASSWORD. Suite E2E completa: la corre la usuaria.
+- **Mutaciones** (con el fix aplicado; cada una revertida editando, `git diff --stat` sin cambios en `src/`):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: quitar V4 (YA_AGENDADO) en el use case | El informe ya agendado se filtra y se crea una convocatoria vacía | E10: informe ya agendado en otra convocatoria activa → 409 INFORME_YA_AGENDADO | Tests: 1 failed, 10 passed, 11 total |
+| M2: TIPO_HITO_A_AGENDA_ITEM todo a INFORME_AVANCE | Mapeo de hito a punto del orden del día | E7: GET /meetings/:id con hitos INICIO, AVANCE y FINAL → tipoHito, numeroSecuencia y tipoPuntoAgenda por ítem | Tests: 1 failed, 10 passed, 11 total |
+| M3: no grabar `cp.itemTipo = INFORME_SEGUIMIENTO` | Fila queda PROTOCOLO por DEFAULT; viola `ck_cp_item_coherencia` | E1, E2, E7, E8, E9, E10, E11 | Tests: 7 failed, 4 passed, 11 total |
+| M4: no grabar `cp.protocoloId` | Viola NOT NULL de `protocolo_id` (no el CHECK, como preveía la tarea) | E1, E2, E7, E8, E9, E10, E11 | Tests: 7 failed, 4 passed, 11 total |
+| M5: quitar `FOR UPDATE` y la revalidación | Dos POST simultáneos agendan el mismo informe | E11: dos POST simultáneos con el mismo informe → uno 201 y otro 409 INFORME_YA_AGENDADO (`[201, 201]`, estable en 4 corridas) | Tests: 1 failed, 10 passed, 11 total |
+| M6: quitar V2-V4 en el use case | Informes no elegibles se filtran y se crea convocatoria vacía | E5, E6, E10 | Tests: 3 failed, 8 passed, 11 total |
+| M7: quitar V1 (REPORTES_DUPLICADOS) | Duplicados llegan al repositorio (409 en vez de 400) | E4: el mismo informe dos veces → 400 REPORTES_DUPLICADOS | Tests: 1 failed, 10 passed, 11 total |
+| M8: quitar guard ORDEN_DEL_DIA_VACIO | Acepta convocatoria sin puntos (201) | E3: sin protocolos ni informes → 400 ORDEN_DEL_DIA_VACIO | Tests: 1 failed, 10 passed, 11 total |
+| M9: quitar solo `FOR UPDATE` (dejando la revalidación) | — | no detectable: el bloqueo de secuencias_convocatoria del mismo año ya serializa las transacciones | Tests: 11 passed, 11 total (2 corridas) |
+
+- **Limitación de M9**: E11 retiene la fila de `secuencias_convocatoria` de 2093 para que las dos peticiones lleguen juntas a la transacción. Como ambas son del mismo año, el `INSERT … ON CONFLICT` sobre esa fila ya las serializa y la revalidación (lectura nueva en READ COMMITTED) ve el informe agendado por la primera. El `FOR UPDATE` solo protege de verdad entre convocatorias de años distintos, caso que E11 no cubre.
+- **Commits**: ad81e9b (código), fb46e27 (E2E real, E7 y E8 en rojo), b736e3a (fix de findById)
+
 
 ### TSK-016-SG08c: Revisores del informe y acceso al PDF (resumen)
 - **Estado**: PENDIENTE

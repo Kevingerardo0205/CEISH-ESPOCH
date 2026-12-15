@@ -10,6 +10,7 @@ import type {
   PendingProtocolModel,
   NextMeetingModel,
 } from '../../domain/entities/meeting.entity';
+import { ConvocatoriaItemTipo } from '../../../../shared/enums/agenda-section.enum';
 
 const MEETING_DATE = new Date('2026-10-15T09:00:00.000Z');
 const EVAL_DEADLINE = new Date('2026-10-08T23:59:59.000Z');
@@ -115,6 +116,11 @@ describe('meeting.mapper', () => {
           studyType: 'Ensayo clínico',
           investigatorName: 'Juan Pérez',
           normativeDeadline: NORMATIVE_DATE,
+          itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
+          informeEntregadoId: null,
+          tipoHito: null,
+          numeroSecuencia: null,
+          tipoPuntoAgenda: null,
         },
         {
           order: 2,
@@ -126,6 +132,11 @@ describe('meeting.mapper', () => {
           studyType: null,
           investigatorName: null,
           normativeDeadline: null,
+          itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
+          informeEntregadoId: null,
+          tipoHito: null,
+          numeroSecuencia: null,
+          tipoPuntoAgenda: null,
         },
       ],
     };
@@ -183,11 +194,16 @@ describe('meeting.mapper', () => {
       const actual = Object.keys(dto.protocols[0]).sort();
       const expected = [
         'ceishCode',
+        'informeEntregadoId',
         'investigatorName',
+        'itemTipo',
         'normativeDeadline',
+        'numeroSecuencia',
         'order',
         'protocolId',
         'studyType',
+        'tipoHito',
+        'tipoPuntoAgenda',
         'title',
         'versionId',
         'versionNumber',
@@ -209,6 +225,11 @@ describe('meeting.mapper', () => {
             studyType: null,
             investigatorName: null,
             normativeDeadline: null,
+            itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
+            informeEntregadoId: null,
+            tipoHito: null,
+            numeroSecuencia: null,
+            tipoPuntoAgenda: null,
           },
           {
             order: 1,
@@ -220,6 +241,11 @@ describe('meeting.mapper', () => {
             studyType: null,
             investigatorName: null,
             normativeDeadline: null,
+            itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
+            informeEntregadoId: null,
+            tipoHito: null,
+            numeroSecuencia: null,
+            tipoPuntoAgenda: null,
           },
           {
             order: 2,
@@ -231,6 +257,11 @@ describe('meeting.mapper', () => {
             studyType: null,
             investigatorName: null,
             normativeDeadline: null,
+            itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
+            informeEntregadoId: null,
+            tipoHito: null,
+            numeroSecuencia: null,
+            tipoPuntoAgenda: null,
           },
         ],
       };

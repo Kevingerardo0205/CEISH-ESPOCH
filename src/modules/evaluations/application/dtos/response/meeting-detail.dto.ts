@@ -28,6 +28,22 @@ export class AgendaProtocolDto {
 
   @ApiProperty({ example: '2026-11-01T00:00:00.000Z', nullable: true })
   normativeDeadline!: string | null;
+
+  /** TSK-016-SG08b */
+  @ApiProperty({ example: 'PROTOCOLO', nullable: true })
+  itemTipo!: string | null;
+
+  @ApiProperty({ example: 7, nullable: true })
+  informeEntregadoId!: number | null;
+
+  @ApiProperty({ example: 'INFORME_AVANCE', nullable: true })
+  tipoHito!: string | null;
+
+  @ApiProperty({ example: 2, nullable: true })
+  numeroSecuencia!: number | null;
+
+  @ApiProperty({ example: 'INFORME_AVANCE', nullable: true })
+  tipoPuntoAgenda!: string | null;
 }
 
 export class MeetingDetailDto extends MeetingSummaryDto {
