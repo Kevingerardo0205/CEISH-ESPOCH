@@ -138,7 +138,7 @@ export class SubmitDeliverableUseCase {
     );
     this.assertClaveDelHito(dto.claveArchivo, protocolId, deliverableId);
     assertHitoAdmiteEntrega(hito);
-    await this.verificarArchivo(dto.claveArchivo);
+    await verificarPdfSubido(this.storage, dto.claveArchivo, this.logger);
 
     const qr = this.dataSource.createQueryRunner();
     await qr.connect();
@@ -200,61 +200,79 @@ export class SubmitDeliverableUseCase {
       throw new BadRequestException(MENSAJE_CLAVE_AJENA);
     }
   }
+}
 
-  /**
-   * Mismas comprobaciones y mensajes que la carta firmada (RF-17.4): existe, application/pdf,
-   * entre 1 byte y 10 MB, cabecera %PDF-. Si se rechaza, se borra del bucket (best effort).
-   */
-  private async verificarArchivo(clave: string): Promise<void> {
-    let meta: Record<string, unknown>;
-    try {
-      meta = await this.storage.getMetadata(clave);
-    } catch {
-      throw new BadRequestException(
-        'El archivo no existe en el almacenamiento. Súbalo antes de registrarlo.',
-      );
-    }
-    const tipo =
-      typeof meta.contentType === 'string'
-        ? meta.contentType.toLowerCase()
-        : '';
-    const tamano = Number(meta.contentLength);
-    if (tipo !== CONTENT_TYPE_PDF) {
-      await this.rechazarArchivo(clave, 'El archivo debe ser un PDF.');
-    }
-    if (!(tamano > 0 && tamano <= TAMANO_MAXIMO_CARTA_BYTES)) {
-      await this.rechazarArchivo(
-        clave,
-        'El PDF debe pesar entre 1 byte y 10 MB.',
-      );
-    }
-    let cabecera = '';
-    try {
-      const bytes = await this.storage.readRange(
-        clave,
-        0,
-        CABECERA_PDF.length - 1,
-      );
-      cabecera = bytes.toString('latin1');
-    } catch {
-      await this.rechazarArchivo(clave, 'No se pudo leer el archivo subido.');
-    }
-    if (cabecera !== CABECERA_PDF) {
-      await this.rechazarArchivo(clave, 'El archivo no es un PDF válido.');
-    }
+/**
+ * Mismas comprobaciones y mensajes que la carta firmada (RF-17.4): existe, application/pdf,
+ * entre 1 byte y 10 MB, cabecera %PDF-. Si se rechaza, se borra del bucket (best effort).
+ * TSK-016-SG08d: exportada para la revisión del evaluador (mismo comportamiento).
+ */
+export async function verificarPdfSubido(
+  storage: IStorageService,
+  clave: string,
+  logger: Logger,
+): Promise<void> {
+  let meta: Record<string, unknown>;
+  try {
+    meta = await storage.getMetadata(clave);
+  } catch {
+    throw new BadRequestException(
+      'El archivo no existe en el almacenamiento. Súbalo antes de registrarlo.',
+    );
   }
+  const tipo =
+    typeof meta.contentType === 'string' ? meta.contentType.toLowerCase() : '';
+  const tamano = Number(meta.contentLength);
+  if (tipo !== CONTENT_TYPE_PDF) {
+    await rechazarArchivo(
+      storage,
+      clave,
+      'El archivo debe ser un PDF.',
+      logger,
+    );
+  }
+  if (!(tamano > 0 && tamano <= TAMANO_MAXIMO_CARTA_BYTES)) {
+    await rechazarArchivo(
+      storage,
+      clave,
+      'El PDF debe pesar entre 1 byte y 10 MB.',
+      logger,
+    );
+  }
+  let cabecera = '';
+  try {
+    const bytes = await storage.readRange(clave, 0, CABECERA_PDF.length - 1);
+    cabecera = bytes.toString('latin1');
+  } catch {
+    await rechazarArchivo(
+      storage,
+      clave,
+      'No se pudo leer el archivo subido.',
+      logger,
+    );
+  }
+  if (cabecera !== CABECERA_PDF) {
+    await rechazarArchivo(
+      storage,
+      clave,
+      'El archivo no es un PDF válido.',
+      logger,
+    );
+  }
+}
 
-  private async rechazarArchivo(
-    clave: string,
-    mensaje: string,
-  ): Promise<never> {
-    try {
-      await this.storage.deleteFile(clave);
-    } catch (error) {
-      this.logger.warn(
-        `No se pudo borrar el archivo rechazado ${clave}: ${String(error)}`,
-      );
-    }
-    throw new BadRequestException(mensaje);
+async function rechazarArchivo(
+  storage: IStorageService,
+  clave: string,
+  mensaje: string,
+  logger: Logger,
+): Promise<never> {
+  try {
+    await storage.deleteFile(clave);
+  } catch (error) {
+    logger.warn(
+      `No se pudo borrar el archivo rechazado ${clave}: ${String(error)}`,
+    );
   }
+  throw new BadRequestException(mensaje);
 }

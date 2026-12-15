@@ -322,6 +322,7 @@ export class EvaluationsService {
   /**
    * TSK-016-SG08c (spec-003 RF-15.2 v1.7.37): bandeja de informes de seguimiento del evaluador,
    * con las mismas reglas de plazo que `getMyAssignments`.
+   * TSK-016-SG08d (v1.7.38): las revisiones entregadas ya no tienen plazo pendiente.
    */
   async getMyFollowUpAssignments(evaluatorId: number): Promise<
     Array<
@@ -339,7 +340,9 @@ export class EvaluationsService {
     const now = new Date();
     return rows.map((row) => ({
       ...row,
-      ...this.deadlineUrgency(row.fechaLimite, now),
+      ...(row.entregado
+        ? { daysRemaining: null, isUrgent: false, isExpired: false }
+        : this.deadlineUrgency(row.fechaLimite, now)),
     }));
   }
 

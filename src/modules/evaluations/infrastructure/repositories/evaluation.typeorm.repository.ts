@@ -1025,7 +1025,10 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
     );
   }
 
-  /** TSK-016-SG08c: bandeja de informes de seguimiento del evaluador (estado ASIGNADO). */
+  /**
+   * TSK-016-SG08c: bandeja de informes de seguimiento del evaluador (estado ASIGNADO).
+   * TSK-016-SG08d: también las COMPLETADAS, después de las ASIGNADAS, con los datos de la revisión.
+   */
   async findFollowUpAssignmentsByEvaluatorId(
     evaluatorId: number,
   ): Promise<FollowUpAssignmentRow[]> {
@@ -1040,6 +1043,10 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
         tipo_hito: string;
         numero_secuencia: number;
         fecha_limite: string;
+        estado_id: number;
+        recomendacion: string | null;
+        fecha_entrega_revision: Date | null;
+        ruta_informe_pdf: string | null;
       }>
     >(
       `SELECT ai.id,
@@ -1050,16 +1057,20 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
               p.titulo,
               ae.tipo_hito,
               ae.numero_secuencia,
-              to_char(ai.fecha_limite, 'YYYY-MM-DD') AS fecha_limite
+              to_char(ai.fecha_limite, 'YYYY-MM-DD') AS fecha_limite,
+              ai.estado_id,
+              ai.recomendacion,
+              ai.fecha_entrega_revision,
+              ai.ruta_informe_pdf
          FROM evaluacion.asignaciones_informe ai
          JOIN evaluacion.convocatorias c ON c.id = ai.convocatoria_id
          JOIN seguimiento.informes_entregados ie ON ie.id = ai.informe_entregado_id
          JOIN seguimiento.agenda_entregables ae ON ae.id = ie.agenda_entregable_id
          JOIN public.protocolos p ON p.id = ie.protocolo_id
         WHERE ai.evaluador_id = $1
-          AND ai.estado_id = $2
-        ORDER BY ai.fecha_limite, ai.id`,
-      [evaluatorId, AssignmentStatus.ASSIGNED],
+          AND ai.estado_id IN ($2, $3)
+        ORDER BY ai.estado_id = $3, ai.fecha_limite, ai.id`,
+      [evaluatorId, AssignmentStatus.ASSIGNED, AssignmentStatus.COMPLETED],
     );
     return rows.map((r) => ({
       id: Number(r.id),
@@ -1071,6 +1082,10 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
       tipoHito: r.tipo_hito,
       numeroSecuencia: Number(r.numero_secuencia),
       fechaLimite: r.fecha_limite,
+      entregado: Number(r.estado_id) === +AssignmentStatus.COMPLETED,
+      recomendacion: r.recomendacion,
+      fechaEntregaRevision: r.fecha_entrega_revision,
+      rutaInformePdf: r.ruta_informe_pdf,
     }));
   }
 }
