@@ -2118,11 +2118,25 @@ Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec
 | M6: lectura abierta (`if (asignacion) return;` en vez del dueño) | Cualquiera lee el PDF de la revisión | EVB (otro revisor del mismo informe, investigador principal) → 404; INV (…) → 404 | Tests: 2 failed, 15 passed, 17 total |
 | M7: `parseStorageKey` devuelve `INFORME_SEGUIMIENTO` para `reviews` | La clave de revisión cae en la regla del informe del investigador | E2E: 13 pruebas (flujo completo, lecturas, bandeja…); unitarias: «reconoce la revisión con protocolo, hito y asignación» y 8 más | E2E Tests: 13 failed, 4 passed, 17 total; unitarias Tests: 9 failed, 133 passed, 142 total |
 
-### TSK-016-SG08e: Sección III, PDF de la convocatoria, lecturas y contadores (resumen)
+### TSK-016-SG08e: Sección III, PDF de la convocatoria, lecturas y contadores
 - **Estado**: PENDIENTE
-- **Prerequisito**: SG08b
-- **Descripción** (v1.7.38, decisión 53: absorbe la antigua SG08d): el detalle, el listado y la próxima reunión muestran los ítems de informe en la Sección III del orden del día; `protocolCount` cuenta solo `PROTOCOLO` y se agrega `informesCount` (aditivo; decisión 39); `informesATratar` deja de ser null; lista de informes candidatos (`PRESENTADO` no agendados); el PDF de la convocatoria lista los informes en la Sección III. Detalle en su Paso 0.
-- **Tests**: E2E de `meetings`, `meetings-next`, `meetings-pdf` y candidatos con informes.
+- **ID tarea**: TSK-016-SG08e
+- **Requisito**: RF-09.2, RF-ALR.f.7 (spec v1.7.39, decisiones 61 a 66; decisión 53 absorbe la antigua SG08d)
+- **Prerequisito**: SG08b (informe agendado), SG08c (revisores) y SG08d (Anexo 19, v1.7.38)
+- **Rama**: `feat/SG08e-seccion-iii-pdf` desde `dev`
+- **Descripción**:
+  - Defecto (decisión 61): `MeetingPdfGeneratorAdapter` separa los ítems por `protocoloId != null`, lo que mete los `INFORME_SEGUIMIENTO` en la tabla de protocolos. Se corrige filtrando por `itemTipo`.
+  - PDF (decisión 62): cuatro secciones; sin ítems en una sección, «Sin puntos en esta sección».
+  - `revisionesResumen` (decisión 63): en `GET /meetings/:id`, para ítems `INFORME_SEGUIMIENTO` y solo con `EVALUACION_INFORMES`; `{ total, entregadas, recomendaciones: { APROBADO, OBSERVADO, CIERRE_DEFINITIVO } }`; en otro caso `null`.
+  - Conteos (decisión 64): `protocolCount` y `protocolosATratar` solo `PROTOCOLO`; `informesCount` e `informesATratar` con los `INFORME_SEGUIMIENTO`.
+- **Archivos afectados**:
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/adapters/meeting-pdf-generator.adapter.ts`, `.adapter.spec.ts`
+  - Acción EDITAR: `src/shared/utils/pdf-generator.service.ts` (`generateCallPdf`)
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` (`NEXT_MEETING_SQL`, `findById`, `findAll`, `mapAgendaItem`)
+  - Acción EDITAR: `src/modules/evaluations/domain/entities/meeting.entity.ts`, `src/modules/evaluations/application/dtos/response/next-meeting.dto.ts`, `src/modules/evaluations/application/dtos/response/meeting-detail.dto.ts`, `meeting-summary.dto.ts`
+  - Acción EDITAR: `test/meeting-pdf-real.e2e-spec.ts`, `test/meetings-pdf.e2e-spec.ts`, `test/meetings-next.e2e-spec.ts` (contrato exacto), `test/meetings-con-informes.e2e-spec.ts` (`GET /meetings/next` con protocolos e informes), `test/convocatoria-item-tipo.e2e-spec.ts` (`down()` de la migración 2000000000012, dos casos)
+- **Tests**: E2E de `meetings`, `meetings-pdf`, `meeting-pdf-real`, `meetings-con-informes`, `convocatoria-item-tipo`, `real-db-evaluations`, `follow-up-review-informe`; `meetings-next` requiere `E2E_TEST_ACCOUNTS_PASSWORD` y lo corre el usuario.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores; `npx jest` pasa; E2E indicados pasan dos veces; mutaciones de cada regla detectadas; `npx eslint` sin errores nuevos en archivos tocados.
 
 ---
 
