@@ -563,6 +563,9 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       },
     });
     if (!orm) return null;
+    const informeData = await this.findInformeDataForAgenda(
+      orm.convocatoriaProtocolos ?? [],
+    );
     return {
       id: orm.id,
       meetingNumber: orm.numeroConvocatoria,
@@ -574,9 +577,37 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       place: orm.lugar ? this.mapPlace(orm.lugar) : null,
       protocolCount: orm.convocatoriaProtocolos?.length ?? 0,
       protocols: (orm.convocatoriaProtocolos ?? []).map((cp) =>
-        this.mapAgendaItem(cp),
+        this.mapAgendaItem(cp, informeData),
       ),
     };
+  }
+
+  /**
+   * TSK-016-SG08b: tipo de hito y número de secuencia de los informes de la convocatoria, en una
+   * sola consulta para todos sus ítems INFORME_SEGUIMIENTO (sin relación TypeORM).
+   */
+  private async findInformeDataForAgenda(
+    items: ConvocatoriaProtocoloOrmEntity[],
+  ): Promise<Map<number, { tipoHito: string; numeroSecuencia: number }>> {
+    const ids = items
+      .map((cp) => cp.informeEntregadoId)
+      .filter((id): id is number => id != null);
+    if (!ids.length) return new Map();
+    const rows = await this.dataSource.query<
+      Array<{ id: number; tipo_hito: string; numero_secuencia: number }>
+    >(
+      `SELECT ie.id::int AS id, ae.tipo_hito, ae.numero_secuencia::int AS numero_secuencia
+         FROM seguimiento.informes_entregados ie
+         JOIN seguimiento.agenda_entregables ae ON ae.id = ie.agenda_entregable_id
+        WHERE ie.id = ANY($1)`,
+      [ids],
+    );
+    return new Map(
+      rows.map((r) => [
+        r.id,
+        { tipoHito: r.tipo_hito, numeroSecuencia: r.numero_secuencia },
+      ]),
+    );
   }
 
   async findAll(options?: FindMeetingsOptions): Promise<{
