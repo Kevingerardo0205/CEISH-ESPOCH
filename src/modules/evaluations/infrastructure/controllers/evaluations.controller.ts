@@ -104,6 +104,18 @@ export class EvaluationsController {
     return this.evaluationsService.getMyAssignments(req.user.id);
   }
 
+  @Get('my-follow-up-assignments')
+  @Roles('EVALUADOR')
+  @ApiOperation({
+    summary:
+      'Listar informes de seguimiento asignados para revisión al evaluador logueado (TSK-016-SG08c)',
+  })
+  async getMyFollowUpAssignments(
+    @Request() req: Request & { user: JwtPayload },
+  ) {
+    return this.evaluationsService.getMyFollowUpAssignments(req.user.id);
+  }
+
   @Post('submit')
   @Permissions(Permission.EVALUATION_FILL)
   @Audit('EVALUATION_SUBMITTED')

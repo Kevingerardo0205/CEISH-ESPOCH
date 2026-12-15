@@ -60,6 +60,7 @@ describe('Convocatorias Concurrency Stress Tests (e2e) - [TSK-009-009 / EARS 1]'
     findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
     findPendingFollowUpReports: jest.fn().mockResolvedValue([]),
     findFollowUpReportsForScheduling: jest.fn().mockResolvedValue([]),
+    findFollowUpReviewerSources: jest.fn().mockResolvedValue([]),
   };
 
   const mockPdfGenerator = {

@@ -948,10 +948,22 @@ describe('StorageKeyAccessPolicy — informe de seguimiento (TSK-016-SG07)', () 
     it.each([
       ['otro investigador', otroInvestigador],
       ['EVALUACION_INFORMES sin RESOLUCION_HISTORIAL', informes],
-    ])('%s → 404', async (_nombre, lector) => {
+    ])('%s sin asignación de revisor → 404', async (_nombre, lector) => {
+      // TSK-016-SG08c: sin fila en asignaciones_informe para el hito.
+      dataSource.query.mockResolvedValue([]);
       await expect(policy.assertCanRead(CLAVE, lector)).rejects.toThrow(
         new NotFoundException(ARCHIVO),
       );
+    });
+
+    it('TSK-016-SG08c: revisor con asignación para un informe del hito → permitido', async () => {
+      dataSource.query.mockResolvedValue([{ ok: 1 }]);
+      await expect(
+        policy.assertCanRead(CLAVE, otroInvestigador),
+      ).resolves.toBeUndefined();
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(String(sql)).toContain('evaluacion.asignaciones_informe');
+      expect(params).toEqual([2, 42, 5]);
     });
 
     it('protocolo inexistente → 404', async () => {

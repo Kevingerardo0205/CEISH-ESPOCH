@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { TypeOrmModule, getRepositoryToken } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { EvaluationAssignmentOrmEntity } from './infrastructure/database/evaluation-assignment.entity.orm';
 import { EvaluatorProfileOrmEntity } from './infrastructure/database/evaluator-profile.entity.orm';
 import { EvaluatorProfileUserOrmEntity } from './infrastructure/database/evaluator-profile-user.entity.orm';
@@ -127,6 +128,9 @@ import {
         emailService: IEmailServicePort,
         userRepo: IUserRepository,
         mailer: MailerNotificationAdapter,
+        evaluationRepo: IEvaluationRepository,
+        inheritance: InheritEvaluatorsUseCase,
+        users: Repository<UserOrmEntity>,
       ): CreateMeetingUseCase =>
         new CreateMeetingUseCase(
           meetingRepo,
@@ -135,6 +139,8 @@ import {
           emailService,
           userRepo,
           buildEvaluatorAssignedBridge(mailer, 'N41'),
+          // TSK-016-SG08c: revisores de informes de seguimiento.
+          { candidates: evaluationRepo, eligibility: inheritance, users },
         ),
       inject: [
         'IMeetingRepositoryPort',
@@ -143,6 +149,9 @@ import {
         IEmailServicePort,
         IUserRepository,
         MailerNotificationAdapter,
+        IEvaluationRepository,
+        InheritEvaluatorsUseCase,
+        getRepositoryToken(UserOrmEntity),
       ],
     },
     CalculateMeetingDatesService,

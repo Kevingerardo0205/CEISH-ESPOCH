@@ -54,6 +54,7 @@ const ANNEX9_ITEM_CATALOG: Record<string, string> = {
     'Existe póliza de seguro que cubra las responsabilidades de todos los implicados y prevea compensaciones.',
 };
 import { IEvaluationRepository } from '../../domain/ports/evaluation.repository.port';
+import type { FollowUpAssignmentRow } from '../../domain/ports/evaluation.repository.port';
 import { IProtocolRepository } from '../../../protocols/domain/ports/protocol.repository.port';
 import { ProtocolDeadlineService } from '../../../protocols/application/services/protocol-deadline.service';
 import {
@@ -255,21 +256,11 @@ export class EvaluationsService {
     const now = new Date();
 
     return panelAssignments.map((a) => {
-      // end-of-day ECT prevents the deadline day from appearing expired before
-      // midnight Ecuador time (new Date('YYYY-MM-DD') = midnight UTC = 19:00 ECT prev day).
-      const deadline = a.deadline ? endOfDayGuayaquil(a.deadline) : null;
-      let diffDays: number | null = null;
-      let isUrgent = false;
-      let isExpired = false;
-
-      if (deadline) {
-        const diffTime = deadline.getTime() - now.getTime();
-        diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-        isExpired = diffTime < 0;
-        isUrgent =
-          !isExpired &&
-          diffDays <= this.systemParams.get(SP_EVALUADOR_URGENTE_UMBRAL);
-      }
+      const {
+        daysRemaining: diffDays,
+        isUrgent,
+        isExpired,
+      } = this.deadlineUrgency(a.deadline, now);
 
       const isRiskDesignated = a.version?.protocol?.isRiskLevelDesignated;
       const reviewType = a.version?.protocol?.reviewType;
@@ -302,6 +293,54 @@ export class EvaluationsService {
         isAnnex9Unlocked,
       };
     });
+  }
+
+  /**
+   * Reglas de plazo de la bandeja del evaluador (HU-005), compartidas por `my-assignments` y
+   * `my-follow-up-assignments` (TSK-016-SG08c). El fin del día de Ecuador evita que el día límite
+   * aparezca vencido antes de la medianoche de Ecuador (new Date('YYYY-MM-DD') = medianoche UTC).
+   */
+  private deadlineUrgency(
+    deadlineDate: string | null | undefined,
+    now: Date,
+  ): { daysRemaining: number | null; isUrgent: boolean; isExpired: boolean } {
+    const deadline = deadlineDate ? endOfDayGuayaquil(deadlineDate) : null;
+    let daysRemaining: number | null = null;
+    let isUrgent = false;
+    let isExpired = false;
+    if (deadline) {
+      const diffTime = deadline.getTime() - now.getTime();
+      daysRemaining = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+      isExpired = diffTime < 0;
+      isUrgent =
+        !isExpired &&
+        daysRemaining <= this.systemParams.get(SP_EVALUADOR_URGENTE_UMBRAL);
+    }
+    return { daysRemaining, isUrgent, isExpired };
+  }
+
+  /**
+   * TSK-016-SG08c (spec-003 RF-15.2 v1.7.37): bandeja de informes de seguimiento del evaluador,
+   * con las mismas reglas de plazo que `getMyAssignments`.
+   */
+  async getMyFollowUpAssignments(evaluatorId: number): Promise<
+    Array<
+      FollowUpAssignmentRow & {
+        daysRemaining: number | null;
+        isUrgent: boolean;
+        isExpired: boolean;
+      }
+    >
+  > {
+    const rows =
+      await this.evaluationRepository.findFollowUpAssignmentsByEvaluatorId(
+        evaluatorId,
+      );
+    const now = new Date();
+    return rows.map((row) => ({
+      ...row,
+      ...this.deadlineUrgency(row.fechaLimite, now),
+    }));
   }
 
   /**

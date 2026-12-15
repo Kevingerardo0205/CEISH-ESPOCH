@@ -2,6 +2,7 @@
 
 /**
  * TSK-016-SG08b — E2E: incorporar informes de seguimiento a la convocatoria (ceish_test_db).
+ * TSK-016-SG08c — E2E: revisores del informe (asignaciones_informe), aviso, bandeja y acceso al PDF.
  *
  * App Nest completa (AppModule) contra ceish_test_db: repositorios, use cases, guards y login
  * reales. Solo se sustituyen efectos externos: correo, auditoría, almacenamiento y el generador
@@ -34,7 +35,7 @@ if (process.env.TEST_DB_USER)
 if (process.env.TEST_DB_PASSWORD)
   process.env.DB_PASSWORD = process.env.TEST_DB_PASSWORD;
 
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
@@ -54,7 +55,11 @@ const ANIO = 2093;
 const FECHA_REUNION = '2093-03-10T14:00:00.000Z';
 const TIPO_IO = 5;
 const ESTADO_APROBADO = 17;
+const ASIGNACION_SUGERIDA = 5;
 const ASIGNACION_ASIGNADA = 6;
+const ASIGNACION_COMPLETADA = 7;
+const PERFIL_METODOLOGICO = 6;
+const RESTRICCION_ROLLBACK = 'zz_test_sg08c_rollback';
 const MEETINGS = '/api/evaluations/meetings';
 
 type Hito = 'INFORME_INICIO' | 'INFORME_AVANCE' | 'INFORME_FINAL';
@@ -66,6 +71,28 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
   let investigadorId: number;
   let evaluadorId: number;
   let protocolos = 0;
+  let hash: string;
+  let password: string;
+  let secretariaId: number;
+  let investigadorToken: string;
+  let cartas = 0;
+  const emailMock = {
+    sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+    sendWelcomeEmail: jest.fn().mockResolvedValue(undefined),
+    sendEmailConfirmation: jest.fn().mockResolvedValue(undefined),
+    sendAccountInvitation: jest.fn().mockResolvedValue(undefined),
+    sendReceptionIncomplete: jest.fn().mockResolvedValue(undefined),
+    sendReceptionComplete: jest.fn().mockResolvedValue(undefined),
+    sendResolutionEmail: jest.fn().mockResolvedValue(undefined),
+    notifyPresidentNewProtocol: jest.fn().mockResolvedValue(undefined),
+    sendEvaluationAssignment: jest.fn().mockResolvedValue(undefined),
+    sendEvaluationSubmitted: jest.fn().mockResolvedValue(undefined),
+    sendCallNotification: jest.fn().mockResolvedValue(undefined),
+    sendUnscheduledProtocolsAlert: jest.fn().mockResolvedValue(undefined),
+    sendRiskLevelDesignated: jest.fn().mockResolvedValue(undefined),
+    sendRiskDiscrepancyAlert: jest.fn().mockResolvedValue(undefined),
+    sendHtml: jest.fn().mockResolvedValue(undefined),
+  };
 
   const api = () => request(app.getHttpServer());
   const crear = (body: object) =>
@@ -78,6 +105,21 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
 
   async function cleanup(): Promise<void> {
     const protocolIds = `SELECT id FROM public.protocolos WHERE titulo LIKE '${PREFIX}%'`;
+    // SG08c: la restricción del rollback (R8) no debe sobrevivir a la suite.
+    await ds.query(
+      `ALTER TABLE evaluacion.asignaciones_informe DROP CONSTRAINT IF EXISTS ${RESTRICCION_ROLLBACK}`,
+    );
+    // SG08c: revisores (FK RESTRICT a convocatorias e informes) y cartas (RESTRICT a cp).
+    await ds.query(
+      `DELETE FROM evaluacion.asignaciones_informe
+        WHERE convocatoria_id IN (SELECT id FROM evaluacion.convocatorias WHERE anio_lectivo = $1)
+           OR informe_entregado_id IN
+              (SELECT id FROM seguimiento.informes_entregados WHERE protocolo_id IN (${protocolIds}))`,
+      [ANIO],
+    );
+    await ds.query(
+      `DELETE FROM resolucion.cartas_firmadas WHERE protocolo_id IN (${protocolIds})`,
+    );
     // Las filas de convocatoria_protocolos caen en cascada con la convocatoria.
     await ds.query(
       `DELETE FROM evaluacion.convocatorias
@@ -108,6 +150,11 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
     );
     await ds.query(
       `DELETE FROM public.protocolos WHERE titulo LIKE '${PREFIX}%'`,
+    );
+    await ds.query(
+      `DELETE FROM catalogos.evaluadores_perfil WHERE usuario_id IN
+         (SELECT id FROM catalogos.usuarios WHERE email_institucional LIKE $1)`,
+      [`%${EMAIL_DOMAIN}`],
     );
     await ds.query(
       `DELETE FROM catalogos.usuarios_roles WHERE usuario_id IN
@@ -213,23 +260,7 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
       imports: [AppModule],
     })
       .overrideProvider(IEmailServicePort)
-      .useValue({
-        sendPasswordReset: jest.fn().mockResolvedValue(undefined),
-        sendWelcomeEmail: jest.fn().mockResolvedValue(undefined),
-        sendEmailConfirmation: jest.fn().mockResolvedValue(undefined),
-        sendAccountInvitation: jest.fn().mockResolvedValue(undefined),
-        sendReceptionIncomplete: jest.fn().mockResolvedValue(undefined),
-        sendReceptionComplete: jest.fn().mockResolvedValue(undefined),
-        sendResolutionEmail: jest.fn().mockResolvedValue(undefined),
-        notifyPresidentNewProtocol: jest.fn().mockResolvedValue(undefined),
-        sendEvaluationAssignment: jest.fn().mockResolvedValue(undefined),
-        sendEvaluationSubmitted: jest.fn().mockResolvedValue(undefined),
-        sendCallNotification: jest.fn().mockResolvedValue(undefined),
-        sendUnscheduledProtocolsAlert: jest.fn().mockResolvedValue(undefined),
-        sendRiskLevelDesignated: jest.fn().mockResolvedValue(undefined),
-        sendRiskDiscrepancyAlert: jest.fn().mockResolvedValue(undefined),
-        sendHtml: jest.fn().mockResolvedValue(undefined),
-      })
+      .useValue(emailMock)
       .overrideProvider(AuditService)
       .useValue({ createLog: jest.fn().mockResolvedValue(undefined) })
       .overrideProvider(IStorageService)
@@ -267,23 +298,29 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
     (PermissionsGuard as any).cache.clear();
 
     // Contraseña generada aquí; nunca se imprime ni se escribe en el código.
-    const generada = `${randomBytes(12).toString('base64url')}Aa1!`;
-    const hash = await bcrypt.hash(generada, 10);
-    await insertUser('SEC', hash, 'SECRETARIA');
+    password = `${randomBytes(12).toString('base64url')}Aa1!`;
+    hash = await bcrypt.hash(password, 10);
+    secretariaId = await insertUser('SEC', hash, 'SECRETARIA');
     evaluadorId = await insertUser('EVA', 'sin-login', 'EVALUADOR');
-    investigadorId = await insertUser('INV', 'sin-login');
+    // SG08c: el investigador inicia sesión para leer su informe (R6).
+    investigadorId = await insertUser('INV', hash, 'INVESTIGADOR');
 
+    token = await login('SEC');
+    investigadorToken = await login('INV');
+  }, 120_000);
+
+  async function login(key: string): Promise<string> {
     const res = await api()
       .post('/api/auth/login')
-      .send({ email: `SEC${EMAIL_DOMAIN}`, password: generada });
+      .send({ email: `${key}${EMAIL_DOMAIN}`, password });
     if (
       res.status !== 201 ||
       typeof res.body?.data?.access_token !== 'string'
     ) {
-      throw new Error(`Login de la secretaria falló con status ${res.status}`);
+      throw new Error(`Login de ${key} falló con status ${res.status}`);
     }
-    token = res.body.data.access_token;
-  }, 120_000);
+    return res.body.data.access_token as string;
+  }
 
   afterAll(async () => {
     if (ds) {
@@ -567,5 +604,368 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
       [informeId],
     );
     expect(filas).toBe(1);
+  });
+
+  // ───────────────────────── TSK-016-SG08c: revisores del informe ─────────────────────────
+
+  interface Fuente {
+    id: number;
+    estado: number;
+    perfil?: number | null;
+  }
+
+  /** Evaluador con login, rol EVALUADOR y, si se indica, un perfil activo. */
+  async function crearEvaluador(key: string, perfil?: number): Promise<number> {
+    const id = await insertUser(key, hash, 'EVALUADOR');
+    if (perfil) {
+      await ds.query(
+        `INSERT INTO catalogos.evaluadores_perfil (usuario_id, perfil_id, activo)
+         VALUES ($1, $2, true)`,
+        [id, perfil],
+      );
+    }
+    return id;
+  }
+
+  /**
+   * Protocolo aprobado: versión 1 con las asignaciones dadas (en orden de id) y carta vigente
+   * APROBADO_DEFINITIVO sobre una convocatoria del año 2093 creada por SQL.
+   */
+  async function aprobarConCarta(
+    protocoloId: number,
+    fuentes: Fuente[],
+  ): Promise<number> {
+    const [v] = await ds.query(
+      `INSERT INTO public.versiones_protocolo (protocolo_id, numero_version, estado_id)
+       VALUES ($1, 1, $2) RETURNING id`,
+      [protocoloId, ESTADO_APROBADO],
+    );
+    for (const f of fuentes) {
+      await ds.query(
+        `INSERT INTO evaluacion.asignaciones_evaluacion
+           (version_id, evaluador_id, perfil_id, estado_id, es_asignado_anexo_10)
+         VALUES ($1, $2, $3, $4, false)`,
+        [v.id, f.id, f.perfil ?? null, f.estado],
+      );
+    }
+    cartas += 1;
+    const [c] = await ds.query(
+      `INSERT INTO evaluacion.convocatorias
+         (numero_convocatoria, anio_lectivo, fecha_reunion, fecha_entrega_evaluacion, estado)
+       VALUES ($1, $2, NOW() - INTERVAL '10 days', NOW() - INTERVAL '5 days', 'CONCLUIDA')
+       RETURNING id`,
+      [`ZZ8C-${cartas}`, ANIO],
+    );
+    const [cp] = await ds.query(
+      `INSERT INTO evaluacion.convocatoria_protocolos
+         (convocatoria_id, protocolo_id, version_id, orden, fecha_plazo_normativo, item_tipo)
+       VALUES ($1, $2, $3, 1, NOW(), 'PROTOCOLO') RETURNING id`,
+      [c.id, protocoloId, v.id],
+    );
+    await ds.query(
+      `INSERT INTO resolucion.cartas_firmadas
+         (convocatoria_protocolo_id, protocolo_id, version_id, numero_version, resultado,
+          anexo_codigo, clave_archivo, vigente, subido_por)
+       VALUES ($1, $2, $3, 1, 'APROBADO_DEFINITIVO', 'ANEXO_13', $4, true, $5)`,
+      [
+        cp.id,
+        protocoloId,
+        v.id,
+        `protocols/${protocoloId}/resolutions/${cp.id}/v1/${randomUUID()}.pdf`,
+        secretariaId,
+      ],
+    );
+    return v.id as number;
+  }
+
+  async function revisoresDe(informeId: number): Promise<any[]> {
+    return ds.query(
+      `SELECT ai.evaluador_id, ai.estado_id, ai.perfil_id,
+              ai.convocatoria_id::text AS convocatoria_id,
+              ai.fecha_limite_ts = c.fecha_entrega_evaluacion AS plazo_ts_ok,
+              ai.fecha_limite =
+                (c.fecha_entrega_evaluacion AT TIME ZONE 'America/Guayaquil')::date AS plazo_ok
+         FROM evaluacion.asignaciones_informe ai
+         JOIN evaluacion.convocatorias c ON c.id = ai.convocatoria_id
+        WHERE ai.informe_entregado_id = $1
+        ORDER BY ai.evaluador_id`,
+      [informeId],
+    );
+  }
+
+  const urlDescarga = (clave: string) =>
+    `/api/storage/download-url?key=${encodeURIComponent(clave)}`;
+
+  describe('SG08c — revisores del informe de seguimiento', () => {
+    beforeEach(() => {
+      emailMock.sendHtml.mockClear();
+    });
+
+    it('R1/R9: revisores de la carta vigente (6 y 7, sin el 5), uno por evaluador, con el plazo de la convocatoria', async () => {
+      const a = await crearEvaluador('R1A', PERFIL_METODOLOGICO);
+      const b = await crearEvaluador('R1B');
+      const sugerido = await crearEvaluador('R1C');
+      const protocoloId = await crearProtocolo();
+      await aprobarConCarta(protocoloId, [
+        { id: a, estado: ASIGNACION_COMPLETADA, perfil: null },
+        { id: a, estado: ASIGNACION_ASIGNADA, perfil: PERFIL_METODOLOGICO },
+        { id: b, estado: ASIGNACION_COMPLETADA },
+        { id: sugerido, estado: ASIGNACION_SUGERIDA },
+      ]);
+      const informeId = await crearInforme(protocoloId, 'INFORME_AVANCE');
+
+      const res = await crear({ followUpReportIds: [informeId] });
+
+      expect(res.status).toBe(201);
+      expect(res.body.data.data.omittedInformeReviewers).toEqual([]);
+      const convocatoriaId = res.body.data.data.id;
+      expect(await revisoresDe(informeId)).toEqual([
+        {
+          evaluador_id: a,
+          estado_id: ASIGNACION_ASIGNADA,
+          perfil_id: PERFIL_METODOLOGICO,
+          convocatoria_id: convocatoriaId,
+          plazo_ts_ok: true,
+          plazo_ok: true,
+        },
+        {
+          evaluador_id: b,
+          estado_id: ASIGNACION_ASIGNADA,
+          perfil_id: null,
+          convocatoria_id: convocatoriaId,
+          plazo_ts_ok: true,
+          plazo_ok: true,
+        },
+      ]);
+      expect(emailMock.sendHtml).not.toHaveBeenCalled();
+    });
+
+    it('R2: evaluador inactivo omitido, en omittedInformeReviewers y en el aviso a la Secretaría', async () => {
+      const activo = await crearEvaluador('R2A');
+      const inactivo = await crearEvaluador('R2I');
+      await ds.query(
+        `UPDATE catalogos.usuarios SET activo = false WHERE id = $1`,
+        [inactivo],
+      );
+      const protocoloId = await crearProtocolo();
+      await aprobarConCarta(protocoloId, [
+        { id: activo, estado: ASIGNACION_ASIGNADA },
+        { id: inactivo, estado: ASIGNACION_COMPLETADA },
+      ]);
+      const informeId = await crearInforme(protocoloId, 'INFORME_INICIO');
+
+      const res = await crear({ followUpReportIds: [informeId] });
+
+      expect(res.status).toBe(201);
+      expect(res.body.data.data.omittedInformeReviewers).toEqual([
+        {
+          informeEntregadoId: informeId,
+          evaluatorId: inactivo,
+          reason: 'USUARIO_INACTIVO',
+        },
+      ]);
+      expect((await revisoresDe(informeId)).map((r) => r.evaluador_id)).toEqual(
+        [activo],
+      );
+      expect(emailMock.sendHtml).toHaveBeenCalledWith(
+        `SEC${EMAIL_DOMAIN}`,
+        expect.stringContaining(res.body.data.data.meetingNumber),
+        expect.stringContaining(`(usuario ${inactivo}): usuario inactivo`),
+      );
+    });
+
+    it('R3: 0 revisores activos → 201, advertencia INFORME_SIN_REVISORES y aviso a la Secretaría', async () => {
+      const inactivo = await crearEvaluador('R3I');
+      await ds.query(
+        `UPDATE catalogos.usuarios SET activo = false WHERE id = $1`,
+        [inactivo],
+      );
+      const protocoloId = await crearProtocolo();
+      await aprobarConCarta(protocoloId, [
+        { id: inactivo, estado: ASIGNACION_ASIGNADA },
+      ]);
+      const informeId = await crearInforme(protocoloId, 'INFORME_FINAL');
+
+      const res = await crear({ followUpReportIds: [informeId] });
+
+      expect(res.status).toBe(201);
+      expect(await revisoresDe(informeId)).toEqual([]);
+      expect(res.body.data.advertencias).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining(`INFORME_SIN_REVISORES`),
+        ]),
+      );
+      expect(emailMock.sendHtml).toHaveBeenCalledWith(
+        `SEC${EMAIL_DOMAIN}`,
+        expect.any(String),
+        expect.stringContaining(
+          `Informes que quedaron sin revisores: informe ${informeId}`,
+        ),
+      );
+    });
+
+    describe('R4-R7: acceso al PDF y bandeja', () => {
+      let revisor: number;
+      let revisorToken: string;
+      let otroToken: string;
+      let informeId: number;
+      let claveActual: string;
+      let claveObservada: string;
+      let numeroConvocatoria: string;
+      let convocatoriaId: string;
+      let misAsignacionesAntes: any;
+
+      beforeAll(async () => {
+        revisor = await crearEvaluador('R4R');
+        const otro = await crearEvaluador('R4O');
+        revisorToken = await login('R4R');
+        otroToken = await login('R4O');
+        const protocoloId = await crearProtocolo();
+        await aprobarConCarta(protocoloId, [
+          { id: revisor, estado: ASIGNACION_ASIGNADA },
+        ]);
+        // Otra versión cualquiera para el evaluador ajeno: no le da acceso al informe.
+        const ajeno = await crearProtocolo();
+        await aprobarConCarta(ajeno, [
+          { id: otro, estado: ASIGNACION_ASIGNADA },
+        ]);
+
+        // Hito con historial: una entrega OBSERVADO y la actual en revisión.
+        const [h] = await ds.query(
+          `INSERT INTO seguimiento.agenda_entregables
+             (protocolo_id, tipo_hito, numero_secuencia, fecha_vencimiento, estado)
+           VALUES ($1, 'INFORME_AVANCE', 3, CURRENT_DATE + 30, 'PRESENTADO') RETURNING id`,
+          [protocoloId],
+        );
+        claveObservada = `protocols/${protocoloId}/follow-up/${h.id}/${randomUUID()}.pdf`;
+        claveActual = `protocols/${protocoloId}/follow-up/${h.id}/${randomUUID()}.pdf`;
+        await ds.query(
+          `INSERT INTO seguimiento.informes_entregados
+             (agenda_entregable_id, protocolo_id, subido_por, ruta_archivo, pronunciamiento,
+              fecha_entrega)
+           VALUES ($1, $2, $3, $4, 'OBSERVADO', NOW() - INTERVAL '40 days')`,
+          [h.id, protocoloId, investigadorId, claveObservada],
+        );
+        const [ie] = await ds.query(
+          `INSERT INTO seguimiento.informes_entregados
+             (agenda_entregable_id, protocolo_id, subido_por, ruta_archivo)
+           VALUES ($1, $2, $3, $4) RETURNING id`,
+          [h.id, protocoloId, investigadorId, claveActual],
+        );
+        informeId = ie.id;
+
+        misAsignacionesAntes = (
+          await api()
+            .get('/api/evaluations/my-assignments')
+            .set('Authorization', `Bearer ${revisorToken}`)
+        ).body;
+
+        const res = await crear({ followUpReportIds: [informeId] });
+        expect(res.status).toBe(201);
+        numeroConvocatoria = res.body.data.data.meetingNumber;
+        convocatoriaId = res.body.data.data.id;
+      });
+
+      it('R4: el revisor lee el PDF del informe y el de la entrega OBSERVADO', async () => {
+        for (const clave of [claveActual, claveObservada]) {
+          const res = await api()
+            .get(urlDescarga(clave))
+            .set('Authorization', `Bearer ${revisorToken}`);
+          expect(res.status).toBe(200);
+        }
+      });
+
+      it('R5: otro evaluador sin asignación → 404 «Archivo no encontrado.»', async () => {
+        const res = await api()
+          .get(urlDescarga(claveActual))
+          .set('Authorization', `Bearer ${otroToken}`);
+        expect(res.status).toBe(404);
+        expect(res.body.message).toBe('Archivo no encontrado.');
+      });
+
+      it('R6: el investigador principal y la Secretaría siguen leyendo', async () => {
+        for (const t of [investigadorToken, token]) {
+          const res = await api()
+            .get(urlDescarga(claveObservada))
+            .set('Authorization', `Bearer ${t}`);
+          expect(res.status).toBe(200);
+        }
+      });
+
+      it('R7: la bandeja nueva devuelve el informe; my-assignments no cambia', async () => {
+        const res = await api()
+          .get('/api/evaluations/my-follow-up-assignments')
+          .set('Authorization', `Bearer ${revisorToken}`);
+        expect(res.status).toBe(200);
+        const [fila] = await ds.query(
+          `SELECT to_char((fecha_entrega_evaluacion AT TIME ZONE 'America/Guayaquil')::date,
+                          'YYYY-MM-DD') AS f
+             FROM evaluacion.convocatorias WHERE id = $1`,
+          [convocatoriaId],
+        );
+        const items = res.body.data;
+        expect(items).toHaveLength(1);
+        expect(items[0]).toEqual({
+          id: expect.any(Number),
+          informeEntregadoId: informeId,
+          convocatoriaId,
+          numeroConvocatoria,
+          codigoCeish: null,
+          titulo: expect.stringContaining(PREFIX),
+          tipoHito: 'INFORME_AVANCE',
+          numeroSecuencia: 3,
+          fechaLimite: fila.f,
+          daysRemaining: expect.any(Number),
+          isUrgent: false,
+          isExpired: false,
+        });
+
+        const despues = await api()
+          .get('/api/evaluations/my-assignments')
+          .set('Authorization', `Bearer ${revisorToken}`);
+        expect(despues.status).toBe(200);
+        expect(despues.body).toEqual(misAsignacionesAntes);
+      });
+    });
+
+    it('R8: si falla la asignación de revisores, no queda convocatoria ni fila del informe', async () => {
+      const revisor = await crearEvaluador('R8R');
+      const protocoloId = await crearProtocolo();
+      await aprobarConCarta(protocoloId, [
+        { id: revisor, estado: ASIGNACION_ASIGNADA },
+      ]);
+      const informeId = await crearInforme(protocoloId, 'INFORME_AVANCE');
+      const [{ n: antes }] = await ds.query(
+        `SELECT count(*)::int AS n FROM evaluacion.convocatorias WHERE anio_lectivo = $1`,
+        [ANIO],
+      );
+
+      await ds.query(
+        `ALTER TABLE evaluacion.asignaciones_informe
+           ADD CONSTRAINT ${RESTRICCION_ROLLBACK} CHECK (evaluador_id <> ${Number(revisor)}) NOT VALID`,
+      );
+      let res: request.Response;
+      try {
+        res = await crear({ followUpReportIds: [informeId] });
+      } finally {
+        await ds.query(
+          `ALTER TABLE evaluacion.asignaciones_informe DROP CONSTRAINT IF EXISTS ${RESTRICCION_ROLLBACK}`,
+        );
+      }
+
+      expect(res.status).toBe(500);
+      const [{ n: despues }] = await ds.query(
+        `SELECT count(*)::int AS n FROM evaluacion.convocatorias WHERE anio_lectivo = $1`,
+        [ANIO],
+      );
+      expect(despues).toBe(antes);
+      const [{ filas }] = await ds.query(
+        `SELECT count(*)::int AS filas FROM evaluacion.convocatoria_protocolos
+          WHERE informe_entregado_id = $1`,
+        [informeId],
+      );
+      expect(filas).toBe(0);
+      expect(await revisoresDe(informeId)).toEqual([]);
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { EntityManager, FindManyOptions, In } from 'typeorm';
+import { EntityManager, In } from 'typeorm';
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
 import { incompleteGroupPhrase } from '../../domain/services/replenishment-rules';
 import type { EvaluatorGroup } from '../../domain/services/replenishment-rules';
@@ -7,25 +7,30 @@ import { IEvaluationRepository } from '../../domain/ports/evaluation.repository.
 import type { EvaluatorCandidateRow } from '../../domain/ports/evaluation.repository.port';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
 import { EvaluatorInheritanceOrmEntity } from '../../infrastructure/database/entities/evaluator-inheritance.orm-entity';
-import { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
+import {
+  activeUsersWithRole,
+  escapeHtml,
+  sendOmittedEvaluatorsNotice,
+} from '../services/omitted-evaluators-notice';
+import type {
+  ISecretaryNoticeMailer,
+  ISecretaryNoticeUsers,
+  OmittedEvaluatorReason,
+} from '../services/omitted-evaluators-notice';
+
+// TSK-016-SG08c: los tipos del aviso viven en el helper compartido; se reexportan para no
+// cambiar a quienes los importan desde aquí.
+export type {
+  ISecretaryNoticeMailer,
+  ISecretaryNoticeUsers,
+  OmittedEvaluatorReason,
+};
 
 export type IInheritEvaluatorsRepository = Pick<
   IEvaluationRepository,
   'findEvaluatorCandidates'
 >;
-
-/** Lectura de usuarios para los avisos a la Secretaría y a la Presidencia. */
-export interface ISecretaryNoticeUsers {
-  find(options: FindManyOptions<UserOrmEntity>): Promise<UserOrmEntity[]>;
-}
-
-export interface ISecretaryNoticeMailer {
-  sendHtml(email: string, subject: string, html: string): Promise<void>;
-}
-
-export type OmittedEvaluatorReason =
-  'USUARIO_INACTIVO' | 'SIN_ROL_EVALUADOR' | 'PERFIL_INACTIVO';
 
 /** Evaluador de la versión anterior que no pasa a la versión nueva (RF-14.5). */
 export interface OmittedEvaluator {
@@ -40,20 +45,6 @@ export interface InheritEvaluatorsResult {
 
 /** Piso de la copia (RF-14.15): por debajo de este número de heredados se avisa a la Presidencia. */
 const FLOOR_MIN_INHERITED = 2;
-
-const OMISSION_REASON_TEXT: Record<OmittedEvaluatorReason, string> = {
-  USUARIO_INACTIVO: 'usuario inactivo o eliminado',
-  SIN_ROL_EVALUADOR: 'sin el rol de evaluador vigente',
-  PERFIL_INACTIVO: 'perfil de evaluación inactivo',
-};
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 /**
  * TSK-015-N28-6a (spec-003 RF-14.5 v1.7.7): copia a la versión nueva las asignaciones de la versión
@@ -156,53 +147,21 @@ export class InheritEvaluatorsUseCase {
   ): Promise<void> {
     if (omitted.length === 0) return;
     const code = protocol.protocolCode || 'S/C';
-    this.logger.warn(
-      `[N28-6] Protocolo ${protocol.protocolId} (${code}): evaluadores omitidos en la herencia: ${omitted
-        .map((o) => `usuario ${o.evaluatorId} (${o.reason})`)
-        .join(', ')}`,
+    // TSK-016-SG08c: el envío vive en el helper compartido; textos sin cambios.
+    await sendOmittedEvaluatorsNotice(
+      { users: this.users, mailer: this.mailer, logger: this.logger },
+      omitted,
+      {
+        logTag: '[N28-6]',
+        logMessage: `[N28-6] Protocolo ${protocol.protocolId} (${code}): evaluadores omitidos en la herencia: ${omitted
+          .map((o) => `usuario ${o.evaluatorId} (${o.reason})`)
+          .join(', ')}`,
+        subject: `CEISH: evaluadores omitidos en la nueva versión del protocolo ${code}`,
+        introHtml: `<p>En la herencia de evaluadores de la nueva versión del protocolo <b>${escapeHtml(code)}</b> no se asignó a:</p>`,
+        closingHtml:
+          '<p>Consulte a la Presidencia el reemplazo: la Presidencia lo designa y lo registra.</p>',
+      },
     );
-    try {
-      const secretaries = await this.users.find(
-        this.activeUsersWithRole(RoleCode.SECRETARIA),
-      );
-      if (secretaries.length === 0) {
-        this.logger.warn(
-          '[N28-6] Sin usuarios con rol SECRETARIA para avisar de los evaluadores omitidos.',
-        );
-        return;
-      }
-      // withDeleted: un omitido puede estar eliminado y aun así hay que nombrarlo.
-      const people = await this.users.find({
-        where: { id: In(omitted.map((o) => o.evaluatorId)) },
-        select: { id: true, fullName: true },
-        withDeleted: true,
-      });
-      const nameById = new Map(people.map((p) => [p.id, p.fullName]));
-      const items = omitted
-        .map((o) => {
-          const name = nameById.get(o.evaluatorId) ?? 'Sin nombre';
-          return `<li>${escapeHtml(name)} (usuario ${o.evaluatorId}): ${OMISSION_REASON_TEXT[o.reason]}</li>`;
-        })
-        .join('');
-      const subject = `CEISH: evaluadores omitidos en la nueva versión del protocolo ${code}`;
-      const html =
-        `<p>En la herencia de evaluadores de la nueva versión del protocolo <b>${escapeHtml(code)}</b> no se asignó a:</p>` +
-        `<ul>${items}</ul>` +
-        '<p>Consulte a la Presidencia el reemplazo: la Presidencia lo designa y lo registra.</p>';
-      for (const secretary of secretaries) {
-        await this.mailer
-          .sendHtml(secretary.institutionalEmail, subject, html)
-          .catch((err: unknown) =>
-            this.logger.warn(
-              `[N28-6] Error al avisar a la Secretaría (usuario ${secretary.id}): ${err instanceof Error ? err.message : String(err)}`,
-            ),
-          );
-      }
-    } catch (err: unknown) {
-      this.logger.warn(
-        `[N28-6] Error al preparar el aviso de evaluadores omitidos: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
   }
 
   /**
@@ -220,7 +179,7 @@ export class InheritEvaluatorsUseCase {
     );
     try {
       const presidents = await this.users.find(
-        this.activeUsersWithRole(RoleCode.PRESIDENTE),
+        activeUsersWithRole(RoleCode.PRESIDENTE),
       );
       if (presidents.length === 0) {
         this.logger.warn(
@@ -263,7 +222,7 @@ export class InheritEvaluatorsUseCase {
     );
     try {
       const presidents = await this.users.find(
-        this.activeUsersWithRole(RoleCode.PRESIDENTE),
+        activeUsersWithRole(RoleCode.PRESIDENTE),
       );
       if (presidents.length === 0) {
         this.logger.warn(
@@ -289,15 +248,6 @@ export class InheritEvaluatorsUseCase {
         `[N28-6c-3b] Error al preparar el aviso del piso de evaluadores: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-  }
-
-  /** Destinatarios de un aviso: usuarios activos con el rol, solo id y correo. */
-  private activeUsersWithRole(role: RoleCode): FindManyOptions<UserOrmEntity> {
-    return {
-      where: { isActive: true, roles: { code: role } },
-      relations: ['roles'],
-      select: { id: true, institutionalEmail: true },
-    };
   }
 
   /**

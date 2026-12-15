@@ -109,16 +109,24 @@ export class StorageKeyAccessPolicy {
       }
       case 'INFORME_SEGUIMIENTO': {
         // TSK-016-SG07 (RF-15.2 v1.7.34): investigador principal o RESOLUCION_HISTORIAL.
-        // Los evaluadores de la convocatoria se agregan en SG08.
+        // TSK-016-SG08c (v1.7.37): también el revisor con asignación para un informe de ese
+        // hito y protocolo (incluye las entregas anteriores con OBSERVADO).
         const protocol = await this.protocolRepository.findById(
           parsed.protocolId as number,
         );
-        if (
-          !protocol ||
-          !canReadResolution(protocol.principalInvestigatorId, reader)
-        ) {
-          throw noEncontrado;
-        }
+        if (!protocol) throw noEncontrado;
+        if (canReadResolution(protocol.principalInvestigatorId, reader)) return;
+        const [revisor] = await this.dataSource.query<Array<{ ok: number }>>(
+          `SELECT 1 AS ok
+             FROM evaluacion.asignaciones_informe ai
+             JOIN seguimiento.informes_entregados ie ON ie.id = ai.informe_entregado_id
+            WHERE ai.evaluador_id = $1
+              AND ie.agenda_entregable_id = $2
+              AND ie.protocolo_id = $3
+            LIMIT 1`,
+          [reader.id, parsed.agendaEntregableId, parsed.protocolId],
+        );
+        if (!revisor) throw noEncontrado;
         return;
       }
       case 'REQUISITO':

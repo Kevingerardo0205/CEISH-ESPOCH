@@ -82,6 +82,25 @@ export interface FollowUpReportInfo {
   id: number;
   protocoloId: number;
   tipoHito: TipoHitoSeguimiento;
+  /**
+   * TSK-016-SG08c: revisores elegibles del informe; el repositorio inserta una fila de
+   * `evaluacion.asignaciones_informe` por cada uno, en la misma transacción.
+   */
+  reviewers?: FollowUpReviewer[];
+}
+
+/** TSK-016-SG08c: revisor de un informe de seguimiento (evaluador y su perfil de origen). */
+export interface FollowUpReviewer {
+  evaluatorId: number;
+  profileId: number | null;
+}
+
+/**
+ * TSK-016-SG08c: evaluador de la versión de la carta vigente APROBADO_DEFINITIVO del protocolo
+ * del informe, con asignación en 6 o 7; una fila por (informe, evaluador).
+ */
+export interface FollowUpReviewerSource extends FollowUpReviewer {
+  informeEntregadoId: number;
 }
 
 /**
@@ -184,6 +203,16 @@ export interface IMeetingRepositoryPort {
   findFollowUpReportsForScheduling(
     reportIds: number[],
   ): Promise<FollowUpReportSchedulingInfo[]>;
+
+  /**
+   * TSK-016-SG08c: revisores candidatos de los informes: evaluadores de la versión de la carta
+   * vigente APROBADO_DEFINITIVO (la más reciente) del protocolo de cada informe, con asignación
+   * en 6 o 7; DISTINCT por (informe, evaluador), con el perfil de la asignación de id mayor.
+   * Sin carta o sin asignaciones, el informe no aparece.
+   */
+  findFollowUpReviewerSources(
+    reportIds: number[],
+  ): Promise<FollowUpReviewerSource[]>;
 
   /**
    * Próxima reunión (RF-ALR.f.7, TSK-015-N07): convocatoria PROGRAMADA o EN_CURSO con

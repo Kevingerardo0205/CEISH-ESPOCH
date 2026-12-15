@@ -9,6 +9,7 @@ import {
   CreateAssignmentsResult,
   EvaluatorCandidateRow,
   EvaluatorEnrichmentInfo,
+  FollowUpAssignmentRow,
   IEvaluationRepository,
   InheritanceOmissionRow,
   ReassignmentHistoryRawRow,
@@ -1022,5 +1023,54 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
         newData: omitSecrets(entry.newData),
       }),
     );
+  }
+
+  /** TSK-016-SG08c: bandeja de informes de seguimiento del evaluador (estado ASIGNADO). */
+  async findFollowUpAssignmentsByEvaluatorId(
+    evaluatorId: number,
+  ): Promise<FollowUpAssignmentRow[]> {
+    const rows = await this.dataSource.query<
+      Array<{
+        id: number;
+        informe_entregado_id: number;
+        convocatoria_id: string;
+        numero_convocatoria: string;
+        codigo_ceish: string | null;
+        titulo: string | null;
+        tipo_hito: string;
+        numero_secuencia: number;
+        fecha_limite: string;
+      }>
+    >(
+      `SELECT ai.id,
+              ai.informe_entregado_id,
+              ai.convocatoria_id,
+              c.numero_convocatoria,
+              p.codigo_ceish,
+              p.titulo,
+              ae.tipo_hito,
+              ae.numero_secuencia,
+              to_char(ai.fecha_limite, 'YYYY-MM-DD') AS fecha_limite
+         FROM evaluacion.asignaciones_informe ai
+         JOIN evaluacion.convocatorias c ON c.id = ai.convocatoria_id
+         JOIN seguimiento.informes_entregados ie ON ie.id = ai.informe_entregado_id
+         JOIN seguimiento.agenda_entregables ae ON ae.id = ie.agenda_entregable_id
+         JOIN public.protocolos p ON p.id = ie.protocolo_id
+        WHERE ai.evaluador_id = $1
+          AND ai.estado_id = $2
+        ORDER BY ai.fecha_limite, ai.id`,
+      [evaluatorId, AssignmentStatus.ASSIGNED],
+    );
+    return rows.map((r) => ({
+      id: Number(r.id),
+      informeEntregadoId: Number(r.informe_entregado_id),
+      convocatoriaId: r.convocatoria_id,
+      numeroConvocatoria: r.numero_convocatoria,
+      codigoCeish: r.codigo_ceish,
+      titulo: r.titulo,
+      tipoHito: r.tipo_hito,
+      numeroSecuencia: Number(r.numero_secuencia),
+      fechaLimite: r.fecha_limite,
+    }));
   }
 }

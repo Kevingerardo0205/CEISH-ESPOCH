@@ -41,6 +41,7 @@ import { AuditService } from '../src/modules/audit/application/services/audit.se
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
 import { CreateInformesEntregados2000000000009 } from '../src/migrations/2000000000009-CreateInformesEntregados';
 import { ConvocatoriaItemTipoInformes2000000000010 } from '../src/migrations/2000000000010-ConvocatoriaItemTipoInformes';
+import { CreateAsignacionesInforme2000000000011 } from '../src/migrations/2000000000011-CreateAsignacionesInforme';
 
 const PREFIX = 'ZZ_TEST_SG06_';
 const EMAIL_DOMAIN = '@e2e-sg06.test';
@@ -346,8 +347,12 @@ describe('SG06 — seguimiento.informes_entregados y tipos de documento (ceish_t
       await qr.connect();
       await qr.startTransaction();
       try {
+        // TSK-016-SG08c: asignaciones_informe tiene FK RESTRICT hacia informes_entregados.
+        await qr.query(`DELETE FROM evaluacion.asignaciones_informe`);
         await qr.query(`DELETE FROM seguimiento.informes_entregados`);
-        // TSK-016-SG08a: orden real de migration:revert; la 010 tiene una FK hacia esta tabla.
+        // TSK-016-SG08a/SG08c: orden real de migration:revert; la 011 y la 010 tienen FK hacia
+        // esta tabla.
+        await new CreateAsignacionesInforme2000000000011().down(qr);
         await new ConvocatoriaItemTipoInformes2000000000010().down(qr);
         await migration.down(qr);
         const [r] = await qr.query(
