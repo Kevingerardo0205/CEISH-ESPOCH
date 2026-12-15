@@ -2066,23 +2066,44 @@ Rama `feat/SG08c-revisores-informe` desde `dev` 885ecb7. Commits: `0f83ab8` (spe
 | M5: storage abierto a cualquier evaluador (sin `ai.evaluador_id = $1`) | Cualquier lector con un revisor en el hito obtiene el PDF | R5: otro evaluador sin asignación → 404 «Archivo no encontrado.» | Tests: 1 failed, 18 passed, 19 total |
 | M6: no avisar a la Secretaría (`notifyFollowUpReviewerIssues` retorna siempre) | Sin correo de omitidos ni de informes sin revisores | R2: evaluador inactivo omitido, en omittedInformeReviewers y en el aviso a la Secretaría; R3: 0 revisores activos → 201, advertencia INFORME_SIN_REVISORES y aviso a la Secretaría | Tests: 2 failed, 17 passed, 19 total |
 
-### TSK-016-SG08d: Lecturas y conteos de la convocatoria (resumen)
+### TSK-016-SG08d: Entrega del Anexo 19 por el evaluador
 - **Estado**: PENDIENTE
-- **Prerequisito**: SG08b
-- **Descripción**: detalle, listado y próxima reunión muestran los ítems de informe en la Sección III; `protocolCount` cuenta solo `PROTOCOLO` y se agrega `informesCount` (aditivo; decisión 39); `informesATratar` deja de ser null. Lista de informes candidatos (`PRESENTADO` no agendados). Detalle en su Paso 0.
-- **Tests**: E2E de `meetings`, `meetings-next` y candidatos con informes.
+- **Prerequisito**: SG08c (asignaciones en `evaluacion.asignaciones_informe`)
+- **ID tarea**: TSK-016-SG08d
+- **Requisito**: RF-15.2, RF-15.3, RF-17.6 (spec v1.7.38, decisiones 53 a 60). Antes de v1.7.38 esta tarea era «Lecturas y conteos», que pasa a SG08e (decisión 53).
+- **Descripción**: cada revisor entrega antes del pleno su «informe de evaluación del seguimiento» (Anexo 19, PET 4.4.2): recomendación (`APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`), observaciones (obligatorias con `OBSERVADO` o `CIERRE_DEFINITIVO`) y el PDF firmado que sube él mismo; el sistema no genera el PDF. Dos pasos: `POST /api/evaluations/follow-up-assignments/:id/upload-url` → `{ uploadUrl, claveArchivo }` con la clave `protocols/{id}/follow-up/{hito}/reviews/{asignacionId}.pdf`, y `POST …/submit` con `{ claveArchivo, recomendacion, observaciones? }`, que verifica el PDF igual que SG07 y, en una transacción con `SELECT … FOR UPDATE` de la asignación, graba la revisión con `fecha_entrega_revision = NOW()` y pasa la asignación a 7. Solo con la asignación en 6 (`assignmentStatusRejection`); en 7, 409 sin corrección; se acepta fuera de plazo. Regla de almacenamiento nueva `REVISION_INFORME` (escritura: el dueño con la asignación en 6; lectura: el dueño, `EVALUACION_INFORMES` o `RESOLUCION_HISTORIAL`). `GET /evaluations/my-follow-up-assignments` incluye también las asignaciones en 7 con `entregado`, `recomendacion`, `fechaEntregaRevision` y `rutaInformePdf` (aditivo). Migración `2000000000012` con las columnas y la siembra de `ANEXO_19`.
+- **Fuera de alcance**: pronunciamiento del pleno (SG09); generar el PDF del Anexo 19; alerta de incumplimiento RF-09.3 (SG10).
+- **Archivos afectados**:
+  - Acción CREAR: `src/migrations/2000000000012-RevisionInformeAnexo19.ts`
+  - Acción CREAR: `src/modules/evaluations/application/dtos/submit-follow-up-review.dto.ts`
+  - Acción CREAR: `src/modules/evaluations/application/use-cases/request-follow-up-review-upload.use-case.ts`
+  - Acción CREAR: `src/modules/evaluations/application/use-cases/submit-follow-up-review.use-case.ts`
+  - Acción CREAR: `test/follow-up-review-informe.e2e-spec.ts`
+  - Acción EDITAR: `src/shared/storage/domain/storage-key.ts` (regla `REVISION_INFORME`)
+  - Acción EDITAR: `src/modules/storage-access/application/storage-key-access.policy.ts` y su `.spec.ts` (lectura y escritura de `REVISION_INFORME`)
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.ts` (la verificación del PDF pasa a una función exportada que reutiliza SG08d, sin cambiar su comportamiento)
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/controllers/evaluations.controller.ts` y su `.spec.ts` (dos endpoints)
+  - Acción EDITAR: `src/modules/evaluations/evaluations.module.ts` (proveedores de los casos de uso)
+  - Acción EDITAR: `src/modules/evaluations/domain/ports/evaluation.repository.port.ts` y `src/modules/evaluations/infrastructure/repositories/evaluation.typeorm.repository.ts` (bandeja con estado 7 y campos nuevos)
+  - Acción EDITAR: `src/modules/evaluations/application/services/evaluations.service.ts` (urgencia solo para las filas en 6)
+  - Acción EDITAR: `test/meetings-con-informes.e2e-spec.ts` (R7 espera los campos nuevos)
+- **Tests**:
+  - Unitarias en `storage-key-access.policy.spec.ts`: `parseStorageKey` distingue `REVISION_INFORME` de `INFORME_SEGUIMIENTO` y rechaza formas mal escritas; lectura y escritura de la regla.
+  - E2E reales en `test/follow-up-review-informe.e2e-spec.ts` (AppModule, login real, ceish_test_db; correo, auditoría y storage en memoria): flujo completo; recomendación inválida 400; `OBSERVADO` sin observaciones 400; doble entrega 409; asignación ajena 404; clave de otra asignación o de `INFORME_SEGUIMIENTO` 400; PDF inválido 400; entrega fuera de plazo aceptada; la bandeja muestra la entrega; lectura del PDF por el dueño, la Secretaría y la Presidencia (200) y por otro evaluador y el investigador (404).
+- **Mutaciones**: sin el control de estado 6; sin validar la clave; recomendación sin restricción; no pasar a 7; observaciones no obligatorias con `OBSERVADO`; lectura abierta a otros evaluadores; `parseStorageKey` confunde `reviews` con `INFORME_SEGUIMIENTO`.
+- **Hecho cuando**: migración aplicada en ceish_test_db (`migration:show`); tsc sin errores nuevos; unitarias y E2E (follow-up-review-informe, real-db-evaluations, meetings-con-informes, follow-up-submit-deliverable, storage-access, convocatoria-item-tipo) pasan dos veces; mutaciones detectadas.
 
-### TSK-016-SG08e: PDF de la convocatoria y Anexo 19 (resumen)
+### TSK-016-SG08e: Sección III, PDF de la convocatoria, lecturas y contadores (resumen)
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG08b
-- **Descripción**: el PDF de la convocatoria lista los informes en la Sección III; la evaluación del informe en el pleno es el Anexo 19 formal (decisión 36). Detalle en su Paso 0.
-- **Tests**: E2E `meetings-pdf` con un informe agendado.
+- **Descripción** (v1.7.38, decisión 53: absorbe la antigua SG08d): el detalle, el listado y la próxima reunión muestran los ítems de informe en la Sección III del orden del día; `protocolCount` cuenta solo `PROTOCOLO` y se agrega `informesCount` (aditivo; decisión 39); `informesATratar` deja de ser null; lista de informes candidatos (`PRESENTADO` no agendados); el PDF de la convocatoria lista los informes en la Sección III. Detalle en su Paso 0.
+- **Tests**: E2E de `meetings`, `meetings-next`, `meetings-pdf` y candidatos con informes.
 
 ---
 
 ### TSK-016-SG09: Pronunciamiento del pleno sobre informe de seguimiento
 - **Estado**: PENDIENTE
-- **Prerequisito**: SG08b (informe agendado en una convocatoria) y SG08c (revisores); antes decía SG08 (dividida en v1.7.35)
+- **Prerequisito**: SG08b (informe agendado en una convocatoria), SG08c (revisores) y SG08d (Anexo 19 de los revisores, v1.7.38); antes decía SG08 (dividida en v1.7.35)
 - **Descripción**: El pleno emite pronunciamiento sobre un informe de seguimiento: `APROBADO`, `OBSERVADO` o `CIERRE_DEFINITIVO`. Los pronunciamientos `APROBADO` y `CIERRE_DEFINITIVO` cierran el hito. `OBSERVADO` abre un plazo de `plazo_observaciones_seguimiento_dias` días hábiles (inicial 30). Ver Sección 9 pendiente #24 para desenlaces adicionales (informe no válido, condicionamiento) y la discrepancia del plazo en días hábiles vs. calendario.
 - **Requisito**: RF-15.3
 - **Archivos afectados**:
