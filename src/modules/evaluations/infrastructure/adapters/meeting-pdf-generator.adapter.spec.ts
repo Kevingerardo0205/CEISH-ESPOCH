@@ -58,6 +58,7 @@ describe('MeetingPdfGeneratorAdapter (TSK-009-007)', () => {
       {
         id: 'item-01',
         protocoloId: 101,
+        itemTipo: 'PROTOCOLO',
         tipoPuntoAgenda: 'EVALUACION_INICIAL',
         orden: 1,
         protocolo: {
@@ -79,6 +80,50 @@ describe('MeetingPdfGeneratorAdapter (TSK-009-007)', () => {
     };
     expect(callArg.protocols[0].investigatorName).toBe('Dra. María Pérez');
     expect(convocatoriaRepoMock.save).toHaveBeenCalled();
+  });
+
+  it('con un informe agendado, la sección de protocolos del PDF NO debe listarlo', async () => {
+    convocatoriaRepoMock.findOne.mockResolvedValue({
+      id: 'meet-004',
+      numeroConvocatoria: '004-2026',
+      tipoSession: 'ORDINARIA',
+      fechaReunion: new Date('2026-09-10T14:00:00.000Z'),
+      lugar: null,
+      ordenDiaPdfPath: null,
+    });
+    itemsRepoMock.find.mockResolvedValue([
+      {
+        id: 'item-10',
+        protocoloId: 101,
+        itemTipo: 'PROTOCOLO',
+        orden: 1,
+        protocolo: {
+          ceishCode: 'CEISH-2026-010',
+          title: 'Protocolo',
+          principalInvestigator: null,
+        },
+      },
+      {
+        id: 'item-11',
+        protocoloId: 202,
+        itemTipo: 'INFORME_SEGUIMIENTO',
+        orden: 2,
+        protocolo: {
+          ceishCode: 'CEISH-2026-020',
+          title: 'Con informe',
+          principalInvestigator: null,
+        },
+      },
+    ]);
+
+    await adapter.generateAgendaPdf('meet-004');
+
+    const callArg = pdfGeneratorMock.generateCallPdf.mock.calls[0][0] as {
+      protocols: Array<{ ceishCode: string }>;
+    };
+    expect(callArg.protocols.map((p) => p.ceishCode)).toEqual([
+      'CEISH-2026-010',
+    ]);
   });
 
   it('should pass date=null and time="Por definir" when fechaReunion is null', async () => {

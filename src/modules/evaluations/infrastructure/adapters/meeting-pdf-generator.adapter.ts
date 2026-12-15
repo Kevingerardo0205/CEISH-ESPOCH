@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { IMeetingPdfGeneratorPort } from '../../domain/ports/meeting-pdf-generator.port';
 import { PdfGeneratorService } from '../../../../shared/utils/pdf-generator.service';
 import { meetingPdfUrl } from '../../../../shared/utils/meeting-pdf-url.helper';
+import { ConvocatoriaItemTipo } from '../../../../shared/enums/agenda-section.enum';
 import { ConvocatoriaOrmEntity } from '../database/entities/convocatoria.orm-entity';
 import { ConvocatoriaProtocoloOrmEntity } from '../database/entities/convocatoria-protocolo.orm-entity';
 import * as fs from 'fs';
@@ -42,9 +43,7 @@ export class MeetingPdfGeneratorAdapter implements IMeetingPdfGeneratorPort {
     });
 
     const evaluationProtocols = agendaItems
-      .filter(
-        (item) => item.protocoloId !== null && item.protocoloId !== undefined,
-      )
+      .filter((item) => item.itemTipo === ConvocatoriaItemTipo.PROTOCOLO)
       .map((item) => ({
         ceishCode: item.protocolo?.ceishCode || `PROT-${item.protocoloId}`,
         title: item.protocolo?.title || 'Sin título',
