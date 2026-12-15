@@ -2013,7 +2013,7 @@ Reemplazan el primer reporte (commits ad81e9b y 505e99b): aquel E2E usaba mocks 
 
 
 ### TSK-016-SG08c: Revisores del informe y acceso al PDF
-- **Estado**: PENDIENTE
+- **Estado**: IMPLEMENTADA (15/12/2026) — pendiente de la decisión de la usuaria sobre `real-db-evaluations` (falla igual en `dev`, ver Resultados)
 - **Prerequisito**: SG08b
 - **ID tarea**: TSK-016-SG08c
 - **Requisito**: RF-15.2, RF-15.3, RF-17.6 (spec v1.7.37, decisiones 37, 38 y 47 a 52)
@@ -2038,6 +2038,33 @@ Reemplazan el primer reporte (commits ad81e9b y 505e99b): aquel E2E usaba mocks 
   - E2E reales en `test/meetings-con-informes.e2e-spec.ts` (AppModule, login real, ceish_test_db; correo, auditoría, storage y PDF de la agenda mockeados): R1 revisores creados con su plazo; R2 evaluador inactivo omitido, con aviso a la Secretaría y `omittedInformeReviewers`; R3 0 revisores activos → 201 con aviso; R4 el revisor lee el PDF del informe y del historial `OBSERVADO`; R5 otro evaluador → 404; R6 el investigador y la Secretaría siguen leyendo; R7 la bandeja nueva devuelve el informe y `my-assignments` no cambia; R8 rollback: si falla la asignación, no queda convocatoria; R9 evaluador con dos asignaciones en la versión → una sola fila.
 - **Mutaciones**: no insertar las asignaciones; plazo distinto de `fecha_entrega_evaluacion`; no omitir inactivos; sin DISTINCT; abrir el storage a cualquier evaluador; no avisar a la Secretaría.
 - **Hecho cuando**: migración aplicada en ceish_test_db y `down()` probado; tsc sin errores nuevos; unitarias y E2E (meetings-con-informes, storage-access, resolutions-herencia-evaluadores-v2, real-db-evaluations) pasan dos veces; mutaciones detectadas.
+
+#### Resultados (2026-12-15)
+Rama `feat/SG08c-revisores-informe` desde `dev` 885ecb7. Commits: `0f83ab8` (spec v1.7.37), `1673ec6` (migración, código y pruebas).
+
+- **E2E real**: R1-R9 en `test/meetings-con-informes.e2e-spec.ts` con AppModule contra ceish_test_db, login real y repositorios reales. Solo se sustituyen correo, auditoría, almacenamiento y el generador del PDF de la agenda. R8 provoca el fallo con una restricción `CHECK … NOT VALID` temporal sobre `asignaciones_informe` (se borra en `finally` y en la limpieza).
+- **Migración 2000000000011**: aplicada en ceish_test_db (`migration:show`: `[X] 131 CreateAsignacionesInforme2000000000011`, 0 pendientes). `down()` probado solo en el camino sin filas, dentro de la transacción con ROLLBACK de `follow-up-informes-entregados`; el camino «aborta si hay filas» no tiene prueba automática. No aplicada en ceish_db.
+- **Archivos fuera de la lista**:
+  - `test/follow-up-informes-entregados.e2e-spec.ts`: la prueba de `009.down()` falló con `cannot drop table seguimiento.informes_entregados because other objects depend on it`, por la FK nueva de la 011. Ahora borra `asignaciones_informe` y ejecuta `011.down()` antes de `010.down()`, en el orden real de `migration:revert` (mismo arreglo que en SG08a).
+  - `storage-key-access.policy.spec.ts`: +1 unitaria del revisor con asignación; el caso de 404 ahora simula «sin asignación».
+  - `meetings.controller.spec.ts`, `test/meetings.e2e-spec.ts`, `test/meetings-pdf.e2e-spec.ts`, `test/meetings-concurrency.e2e-spec.ts`: se agrega `findFollowUpReviewerSources` a los mocks que ya existían (y `omittedInformeReviewers` en el controlador).
+- **tsc**: solo los 2 errores preexistentes (`test/reception-checklist-version.e2e-spec.ts(328,33)` y `(328,37)`, TS18048), 2 pasadas.
+- **Unitarias**: `Test Suites: 94 passed, 94 total`; `Tests: 1522 passed, 1522 total` (+4: SG08c-U-01 a U-03 y la de la política de storage), 2 pasadas.
+- **E2E** (2 pasadas, `--runInBand`, mismos totales): meetings-con-informes 19/19, meetings 16/16, meetings-concurrency 3/3, meeting-candidates-deadline 10/10, convocatoria-item-tipo 12/12, follow-up-informes-entregados 10/10 (tras el arreglo; en la 1.ª pasada fue 9/10), follow-up-submit-deliverable 13/13, storage-access 31/31, resolutions-herencia-evaluadores-v2 51/51, meetings-pdf 3/3, meetings-resultado-pleno 3/3.
+- **real-db-evaluations**: `Tests: 17 failed, 44 passed, 61 total` las 2 veces. Corrido sobre `dev` 885ecb7 (worktree temporal, misma base): `Tests: 17 failed, 44 passed, 61 total`, con las mismas 17 pruebas. No lo causa SG08c. Causas vistas: 409 «El evaluador con ID 901 forma parte del equipo investigador del protocolo» (regla de DT14/DT20, `a81eaf7`) en 1a, 1b, 1d-1f, 6b, 7a-7d, 12a, 12c, 12d, 13b; TEST-N09-01/02 esperan el 400 `SEGUIMIENTO_NO_DISPONIBLE` que SG08b reemplazó (ahora 404); TEST-M1-01 no conoce las 5 claves nuevas del ítem de SG08b. El «Hecho cuando» pide que pase: decide la usuaria.
+- **meetings-next**: NO EJECUTADO, falta `E2E_TEST_ACCOUNTS_PASSWORD`. La suite E2E completa la corre la usuaria.
+- **eslint** (21 archivos cambiados o nuevos): 0 errores, 2 advertencias que ya están en `dev` (`meetings.controller.spec.ts` no-unsafe-argument; `storage-key-access.policy.spec.ts` directiva eslint-disable sin uso).
+- **ceish_test_db**: 0 protocolos `ZZ_TEST_%`, 0 usuarios `@e2e-sg08b.test`, 0 convocatorias y 0 secuencias de 2093, 0 filas en `asignaciones_informe`, restricción `zz_test_sg08c_rollback` ausente; convocatorias huérfanas 57 (igual que antes).
+- **Mutaciones** (cada una revertida editando; `git diff --stat` igual a la línea base después de cada reversión):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: no insertar las asignaciones (bucle de revisores vacío) | No se crean filas en `asignaciones_informe` | R1/R9: revisores de la carta vigente (6 y 7, sin el 5), uno por evaluador, con el plazo de la convocatoria; R2: evaluador inactivo omitido, en omittedInformeReviewers y en el aviso a la Secretaría; R8: si falla la asignación de revisores, no queda convocatoria ni fila del informe; R4: el revisor lee el PDF del informe y el de la entrega OBSERVADO; R7: la bandeja nueva devuelve el informe; my-assignments no cambia | Tests: 5 failed, 14 passed, 19 total |
+| M2: plazo = fecha de la reunión en vez de `fecha_entrega_evaluacion` | `fecha_limite` y `fecha_limite_ts` distintos del plazo de la convocatoria | R1/R9: revisores de la carta vigente (6 y 7, sin el 5), uno por evaluador, con el plazo de la convocatoria; R7: la bandeja nueva devuelve el informe; my-assignments no cambia | Tests: 2 failed, 17 passed, 19 total |
+| M3: no omitir inactivos (se ignora `omissionReason`) | El inactivo queda como revisor | R2: evaluador inactivo omitido, en omittedInformeReviewers y en el aviso a la Secretaría; R3: 0 revisores activos → 201, advertencia INFORME_SIN_REVISORES y aviso a la Secretaría | Tests: 2 failed, 17 passed, 19 total |
+| M4: sin `DISTINCT ON` | Evaluador con dos asignaciones repetido; viola `uq_asignaciones_informe_evaluador` | R1/R9: revisores de la carta vigente (6 y 7, sin el 5), uno por evaluador, con el plazo de la convocatoria | Tests: 1 failed, 18 passed, 19 total |
+| M5: storage abierto a cualquier evaluador (sin `ai.evaluador_id = $1`) | Cualquier lector con un revisor en el hito obtiene el PDF | R5: otro evaluador sin asignación → 404 «Archivo no encontrado.» | Tests: 1 failed, 18 passed, 19 total |
+| M6: no avisar a la Secretaría (`notifyFollowUpReviewerIssues` retorna siempre) | Sin correo de omitidos ni de informes sin revisores | R2: evaluador inactivo omitido, en omittedInformeReviewers y en el aviso a la Secretaría; R3: 0 revisores activos → 201, advertencia INFORME_SIN_REVISORES y aviso a la Secretaría | Tests: 2 failed, 17 passed, 19 total |
 
 ### TSK-016-SG08d: Lecturas y conteos de la convocatoria (resumen)
 - **Estado**: PENDIENTE
