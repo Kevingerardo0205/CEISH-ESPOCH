@@ -2012,11 +2012,32 @@ Reemplazan el primer reporte (commits ad81e9b y 505e99b): aquel E2E usaba mocks 
 - **Commits**: ad81e9b (código), fb46e27 (E2E real, E7 y E8 en rojo), b736e3a (fix de findById)
 
 
-### TSK-016-SG08c: Revisores del informe y acceso al PDF (resumen)
+### TSK-016-SG08c: Revisores del informe y acceso al PDF
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG08b
-- **Descripción**: los revisores de un informe agendado son los evaluadores de la versión aprobada del protocolo; los inactivos se omiten y se avisa a la Secretaría (decisión 37). Su plazo es la fecha de entrega de la convocatoria (decisión 38). La regla de almacenamiento `INFORME_SEGUIMIENTO` agrega la lectura de esos revisores (pendiente de SG07). Detalle en su Paso 0.
-- **Tests**: E2E: revisor activo lee el PDF; inactivo omitido y aviso; otro evaluador 404.
+- **ID tarea**: TSK-016-SG08c
+- **Requisito**: RF-15.2, RF-15.3, RF-17.6 (spec v1.7.37, decisiones 37, 38 y 47 a 52)
+- **Descripción**: al crear la convocatoria con informes (`POST /evaluations/meetings`), cada informe recibe como revisores a los evaluadores de la versión de la carta vigente `APROBADO_DEFINITIVO` de su protocolo con asignación en 6 o 7, uno por evaluador. Los no elegibles se omiten con `omissionReason` (la regla de la herencia). Las filas van a la tabla nueva `evaluacion.asignaciones_informe`, en estado 6, dentro de la transacción de `saveMeetingWithAtomicNumber` y justo después de las filas `INFORME_SEGUIMIENTO`, con `fecha_limite`/`fecha_limite_ts` = `fecha_entrega_evaluacion`. Con 0 revisores la convocatoria se crea igual. Tras el commit (best-effort) se avisa solo a la Secretaría de los omitidos y de los informes sin revisores; la respuesta agrega `omittedInformeReviewers` y una línea `INFORME_SIN_REVISORES` en `advertencias`. El aviso de omitidos de la herencia v2 se extrae a un helper compartido sin cambiar su comportamiento. Bandeja nueva `GET /api/evaluations/my-follow-up-assignments` (rol EVALUADOR) con las reglas de urgencia de `my-assignments` (reutilizadas); `my-assignments` no cambia. La lectura de almacenamiento `INFORME_SEGUIMIENTO` admite al evaluador con asignación para un informe del mismo hito (incluido el historial `OBSERVADO`); sin asignación, 404.
+- **Fuera de alcance (anotado para SG10)**: alerta de incumplimiento RF-09.3 para las asignaciones de informes.
+- **Archivos afectados**:
+  - Acción CREAR: `src/migrations/2000000000011-CreateAsignacionesInforme.ts`
+  - Acción CREAR: `src/modules/evaluations/application/services/omitted-evaluators-notice.ts` (helper compartido del aviso de omitidos a la Secretaría)
+  - Acción EDITAR: `src/modules/evaluations/application/use-cases/inherit-evaluators.use-case.ts` (usa el helper)
+  - Acción EDITAR: `src/modules/evaluations/domain/ports/meeting-repository.port.ts` (revisores por informe; `findFollowUpReviewerSources`)
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` (lectura de revisores; INSERT en `asignaciones_informe`)
+  - Acción EDITAR: `src/modules/evaluations/application/services/create-meeting.use-case.ts` y su `.spec.ts`
+  - Acción EDITAR: `src/modules/evaluations/evaluations.module.ts` (dependencias de `CreateMeetingUseCase`)
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/controllers/meetings.controller.ts` (`omittedInformeReviewers`)
+  - Acción EDITAR: `src/modules/evaluations/domain/ports/evaluation.repository.port.ts` y `src/modules/evaluations/infrastructure/repositories/evaluation.typeorm.repository.ts` (`findFollowUpAssignmentsByEvaluatorId`)
+  - Acción EDITAR: `src/modules/evaluations/application/services/evaluations.service.ts` (bandeja y reglas de urgencia compartidas)
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/controllers/evaluations.controller.ts` (endpoint nuevo)
+  - Acción EDITAR: `src/modules/storage-access/application/storage-key-access.policy.ts` (lectura del revisor)
+  - Acción EDITAR: `test/meetings-con-informes.e2e-spec.ts` (limpieza de `asignaciones_informe` y E2E de SG08c)
+- **Tests**:
+  - Unitarias en `create-meeting.use-case.spec.ts`: omitidos en la respuesta, revisores pasados al repositorio, aviso con 0 revisores.
+  - E2E reales en `test/meetings-con-informes.e2e-spec.ts` (AppModule, login real, ceish_test_db; correo, auditoría, storage y PDF de la agenda mockeados): R1 revisores creados con su plazo; R2 evaluador inactivo omitido, con aviso a la Secretaría y `omittedInformeReviewers`; R3 0 revisores activos → 201 con aviso; R4 el revisor lee el PDF del informe y del historial `OBSERVADO`; R5 otro evaluador → 404; R6 el investigador y la Secretaría siguen leyendo; R7 la bandeja nueva devuelve el informe y `my-assignments` no cambia; R8 rollback: si falla la asignación, no queda convocatoria; R9 evaluador con dos asignaciones en la versión → una sola fila.
+- **Mutaciones**: no insertar las asignaciones; plazo distinto de `fecha_entrega_evaluacion`; no omitir inactivos; sin DISTINCT; abrir el storage a cualquier evaluador; no avisar a la Secretaría.
+- **Hecho cuando**: migración aplicada en ceish_test_db y `down()` probado; tsc sin errores nuevos; unitarias y E2E (meetings-con-informes, storage-access, resolutions-herencia-evaluadores-v2, real-db-evaluations) pasan dos veces; mutaciones detectadas.
 
 ### TSK-016-SG08d: Lecturas y conteos de la convocatoria (resumen)
 - **Estado**: PENDIENTE
