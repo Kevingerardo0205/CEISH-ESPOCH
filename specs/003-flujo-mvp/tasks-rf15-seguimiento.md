@@ -1948,12 +1948,41 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
-### TSK-016-SG08b: Creación de la convocatoria con informes de seguimiento (resumen)
+### TSK-016-SG08b: Creación de la convocatoria con informes de seguimiento
+
 - **Estado**: PENDIENTE
-- **Prerequisito**: SG08a
-- **Descripción**: `POST /evaluations/meetings` acepta `followUpReportIds` (ids de `informes_entregados` con el hito en `PRESENTADO` y sin pronunciamiento) y retira el guard `SEGUIMIENTO_NO_DISPONIBLE`. Crea filas `INFORME_SEGUIMIENTO` con `protocolo_id` del informe y `fecha_plazo_normativo` = `fecha_entrega_evaluacion` de la convocatoria (decisión 38). Los informes se incorporan solo al crear (decisión 40). Detalle en su Paso 0.
-- **Archivos afectados**: a determinar en su Paso 0 (`CreateMeetingUseCase`, `meeting-typeorm.repository.ts`, DTO).
-- **Tests**: E2E: informe `PRESENTADO` se agenda; informe en otro estado o repetido → 400/409; protocolos sin cambios.
+- **Prerequisito**: SG08a (migración 2000000000010 aplicada)
+- **ID tarea**: TSK-016-SG08b
+- **Descripción**: `POST /evaluations/meetings` acepta `followUpReportIds` (ids enteros de `informes_entregados`). Retira el guard `SEGUIMIENTO_NO_DISPONIBLE` (create-meeting.use-case.ts líneas 124-129). Valida elegibilidad (V1-V4) antes de llamar al repositorio. `saveMeetingWithAtomicNumber` graba la fila INFORME_SEGUIMIENTO con `SELECT ... FOR UPDATE` sobre el informe (revalida dentro de la transacción) y sin asignar `tipoPuntoAgenda` (no es columna). `GET /meetings/:id` devuelve por ítem `itemTipo`, `informeEntregadoId`, `tipoHito`, `numeroSecuencia` y `tipoPuntoAgenda` derivado; para ítems PROTOCOLO esos campos valen null. Nuevo endpoint `GET /pending-follow-up-reports` lista informes disponibles. Los informes se incorporan solo al crear (decisión 40).
+- **Archivos afectados**:
+  - MODIFICAR `src/modules/evaluations/domain/ports/meeting-repository.port.ts`
+  - MODIFICAR `src/modules/evaluations/domain/entities/meeting.entity.ts`
+  - MODIFICAR `src/modules/evaluations/application/services/create-meeting.use-case.ts`
+  - MODIFICAR `src/modules/evaluations/application/services/create-meeting.use-case.spec.ts`
+  - MODIFICAR `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts`
+  - MODIFICAR `src/modules/evaluations/application/dtos/response/meeting-detail.dto.ts`
+  - MODIFICAR `src/modules/evaluations/application/dtos/response/pending-protocol.dto.ts`
+  - MODIFICAR `src/modules/evaluations/application/mappers/meeting.mapper.ts`
+  - MODIFICAR `src/modules/evaluations/infrastructure/controllers/meetings.controller.ts`
+  - CREAR `test/meetings-con-informes.e2e-spec.ts`
+- **Validaciones**:
+  - V1 `400 REPORTES_DUPLICADOS`: IDs repetidos en `followUpReportIds`
+  - V2 `404 INFORME_NO_ENCONTRADO`: el informe no existe
+  - V3 `409 INFORME_NO_PRESENTADO`: hito no está en `PRESENTADO` o `pronunciamiento IS NOT NULL`
+  - V4 `409 INFORME_YA_AGENDADO`: el informe está en otra convocatoria con estado <> `CANCELADA`
+- **Concurrencia**: `SELECT ... FOR UPDATE` sobre `informes_entregados` dentro de `saveMeetingWithAtomicNumber`; revalida antes del INSERT; 409 si falla.
+- **Nota SG09**: informe en convocatoria CONCLUIDA sin pronunciamiento queda fuera de pendientes (mismo criterio que protocolos); revisarlo al implementar el pronunciamiento.
+- **Pruebas**:
+  - Unitarias SG08b-U-01…U-07 en `create-meeting.use-case.spec.ts`
+  - E2E E1-E11 en `test/meetings-con-informes.e2e-spec.ts` (prefix `ZZ_TEST_SG08B_`, dominio `@e2e-sg08b.test`)
+- **Mutaciones**:
+  - M1: quitar V4 → E3 falla
+  - M2: mapeo de hito incorrecto (todo INFORME_AVANCE) → E7 falla vía GET
+  - M3: no grabar `cp.itemTipo = INFORME_SEGUIMIENTO` → E1 falla
+  - M4: no grabar `cp.protocoloId` → E1 falla por CHECK `ck_cp_item_coherencia`
+  - M5: quitar `FOR UPDATE` y revalidación → E11 falla (concurrencia)
+- **Hecho cuando**: tsc sin errores nuevos; unitarias 1515+ pasan; E2E E1-E11 pasan dos veces; mutaciones M1-M5 detectadas.
+
 
 ### TSK-016-SG08c: Revisores del informe y acceso al PDF (resumen)
 - **Estado**: PENDIENTE
