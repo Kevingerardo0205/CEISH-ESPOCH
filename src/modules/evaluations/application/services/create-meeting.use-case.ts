@@ -12,7 +12,18 @@ import type {
   AssignedEvaluatorInfo,
   ReviewDeadlinePendingVersion,
   VersionEvaluatorGroup,
+  FollowUpReportInfo,
 } from '../../domain/ports/meeting-repository.port';
+import type { IEvaluationRepository } from '../../domain/ports/evaluation.repository.port';
+import type { InheritEvaluatorsUseCase } from '../use-cases/inherit-evaluators.use-case';
+import {
+  escapeHtml,
+  sendOmittedEvaluatorsNotice,
+} from './omitted-evaluators-notice';
+import type {
+  ISecretaryNoticeUsers,
+  OmittedEvaluatorReason,
+} from './omitted-evaluators-notice';
 import {
   MIN_ASSIGNED_EVALUATORS,
   QuotaEvaluatorValidatorService,
@@ -81,6 +92,30 @@ interface IEvaluatorEventEmitter {
   emit(event: string, payload: Record<string, unknown>): void;
 }
 
+/**
+ * TSK-016-SG08c: dependencias de los revisores de informes de seguimiento: estado de los
+ * evaluadores, la regla de elegibilidad de la herencia (`omissionReason`) y los usuarios de la
+ * Secretaría para el aviso.
+ */
+export interface IFollowUpReviewerSupport {
+  candidates: Pick<IEvaluationRepository, 'findEvaluatorCandidates'>;
+  eligibility: Pick<InheritEvaluatorsUseCase, 'omissionReason'>;
+  users: ISecretaryNoticeUsers;
+}
+
+/** TSK-016-SG08c: informes con sus revisores elegibles y los omitidos. */
+interface ResolvedFollowUpReviewers {
+  infos: FollowUpReportInfo[];
+  omitted: OmittedInformeReviewer[];
+}
+
+/** TSK-016-SG08c: revisor omitido de un informe, tal como sale en la respuesta del POST. */
+export interface OmittedInformeReviewer {
+  informeEntregadoId: number;
+  evaluatorId: number;
+  reason: OmittedEvaluatorReason;
+}
+
 @Injectable()
 export class CreateMeetingUseCase {
   private readonly logger = new Logger(CreateMeetingUseCase.name);
@@ -96,6 +131,7 @@ export class CreateMeetingUseCase {
     @Inject(IUserRepository)
     private readonly userRepository: IUserRepository,
     private readonly evaluatorEmitter: IEvaluatorEventEmitter,
+    private readonly followUpReviewers: IFollowUpReviewerSupport,
   ) {}
 
   async execute(params: CreateMeetingParams): Promise<{
@@ -103,6 +139,7 @@ export class CreateMeetingUseCase {
     meetingNumber: string;
     pdfUrl: string;
     warnings: string[];
+    omittedInformeReviewers: OmittedInformeReviewer[];
   }> {
     // Guard TSK-009-N10: protocolVersionIds no puede contener IDs repetidos
     if (params.protocolVersionIds && params.protocolVersionIds.length > 0) {
@@ -154,6 +191,8 @@ export class CreateMeetingUseCase {
       );
     }
 
+    let omittedInformeReviewers: OmittedInformeReviewer[] = [];
+
     // TSK-016-SG08b V2-V4: validar elegibilidad de los informes de seguimiento
     if (hasFollowUpReports) {
       const reportInfos =
@@ -177,16 +216,18 @@ export class CreateMeetingUseCase {
           );
         }
       }
-      params = {
-        ...params,
-        followUpReportInfos: reportInfos
+      // TSK-016-SG08c: revisores de cada informe; los no elegibles se omiten.
+      const withReviewers = await this.resolveFollowUpReviewers(
+        reportInfos
           .filter((r) => r.isEligible)
           .map((r) => ({
             id: r.id,
             protocoloId: r.protocoloId,
             tipoHito: r.tipoHito,
           })),
-      };
+      );
+      omittedInformeReviewers = withReviewers.omitted;
+      params = { ...params, followUpReportInfos: withReviewers.infos };
     }
 
     // 2. Pre-calcular o usar la fecha de entrega de evaluación indicada
@@ -279,6 +320,22 @@ export class CreateMeetingUseCase {
         datesVo.evalSubmissionDeadline,
       );
 
+    // 6b. TSK-016-SG08c: informes sin revisores (advertencia) y aviso a la Secretaría tras el
+    // commit; best-effort, nunca lanza.
+    const withoutReviewers = (repoParams.followUpReportInfos ?? [])
+      .filter((r) => (r.reviewers ?? []).length === 0)
+      .map((r) => r.id);
+    for (const id of withoutReviewers) {
+      warnings.push(
+        `INFORME_SIN_REVISORES: El informe de seguimiento con ID ${id} quedó sin revisores activos; la Secretaría fue avisada.`,
+      );
+    }
+    await this.notifyFollowUpReviewerIssues(
+      savedMeeting.numeroConvocatoria,
+      omittedInformeReviewers,
+      withoutReviewers,
+    );
+
     // 7. URL del PDF es determinista; la generación y envío de correos son fire-and-forget
     const pdfUrl = meetingPdfUrl(savedMeeting.id);
     void this.notifyMembersAsync(savedMeeting, params);
@@ -292,7 +349,94 @@ export class CreateMeetingUseCase {
       meetingNumber: savedMeeting.numeroConvocatoria,
       pdfUrl,
       warnings,
+      omittedInformeReviewers,
     };
+  }
+
+  /**
+   * TSK-016-SG08c (spec-003 RF-15.2 v1.7.37): revisores de cada informe = evaluadores de la versión
+   * de la carta vigente APROBADO_DEFINITIVO con asignación en 6 o 7 (uno por evaluador), menos los
+   * que no pasan `omissionReason`.
+   */
+  private async resolveFollowUpReviewers(
+    infos: FollowUpReportInfo[],
+  ): Promise<ResolvedFollowUpReviewers> {
+    const sources = await this.meetingRepository.findFollowUpReviewerSources(
+      infos.map((i) => i.id),
+    );
+    const candidates =
+      await this.followUpReviewers.candidates.findEvaluatorCandidates([
+        ...new Set(sources.map((s) => s.evaluatorId)),
+      ]);
+    const candidateById = new Map(candidates.map((c) => [c.userId, c]));
+    const omitted: OmittedInformeReviewer[] = [];
+    const withReviewers = infos.map((info) => {
+      const reviewers: FollowUpReportInfo['reviewers'] = [];
+      for (const source of sources) {
+        if (source.informeEntregadoId !== info.id) continue;
+        const reason = this.followUpReviewers.eligibility.omissionReason(
+          candidateById.get(source.evaluatorId),
+          source.profileId,
+        );
+        if (reason) {
+          omitted.push({
+            informeEntregadoId: info.id,
+            evaluatorId: source.evaluatorId,
+            reason,
+          });
+          continue;
+        }
+        reviewers.push({
+          evaluatorId: source.evaluatorId,
+          profileId: source.profileId,
+        });
+      }
+      return { ...info, reviewers };
+    });
+    return { infos: withReviewers, omitted };
+  }
+
+  /** TSK-016-SG08c: aviso a la Secretaría de omitidos e informes sin revisores (best-effort). */
+  private async notifyFollowUpReviewerIssues(
+    meetingNumber: string,
+    omitted: OmittedInformeReviewer[],
+    withoutReviewers: number[],
+  ): Promise<void> {
+    if (omitted.length === 0 && withoutReviewers.length === 0) return;
+    const sinRevisores =
+      withoutReviewers.length > 0
+        ? `<p>Informes que quedaron sin revisores: ${withoutReviewers.map((id) => `informe ${id}`).join(', ')}.</p>`
+        : '';
+    await sendOmittedEvaluatorsNotice(
+      {
+        users: this.followUpReviewers.users,
+        mailer: this.emailService,
+        logger: this.logger,
+      },
+      omitted.map((o) => ({
+        evaluatorId: o.evaluatorId,
+        reason: o.reason,
+        context: `informe ${o.informeEntregadoId}`,
+      })),
+      {
+        logTag: '[SG08c]',
+        logMessage: `[SG08c] Convocatoria ${meetingNumber}: revisores omitidos: ${
+          omitted
+            .map(
+              (o) =>
+                `usuario ${o.evaluatorId} (${o.reason}, informe ${o.informeEntregadoId})`,
+            )
+            .join(', ') || 'ninguno'
+        }; informes sin revisores: ${withoutReviewers.join(', ') || 'ninguno'}`,
+        subject: `CEISH: revisores omitidos en los informes de seguimiento de la convocatoria ${meetingNumber}`,
+        introHtml:
+          `<p>En la convocatoria <b>${escapeHtml(meetingNumber)}</b> no se asignó como revisor de informes de seguimiento a:</p>` +
+          (omitted.length === 0 ? '<p>(ningún evaluador omitido)</p>' : ''),
+        closingHtml:
+          sinRevisores +
+          '<p>Consulte a la Presidencia cómo completar la revisión de estos informes.</p>',
+      },
+    );
   }
 
   private async notifyAssignedEvaluatorsAsync(

@@ -15,6 +15,7 @@ import {
   AssignedEvaluatorInfo,
   VersionEvaluatorGroup,
   FollowUpReportSchedulingInfo,
+  FollowUpReviewerSource,
 } from '../../domain/ports/meeting-repository.port';
 import {
   MeetingEntity,
@@ -340,6 +341,31 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
             cp.fechaPlazoNormativo = evalSubmissionDeadline;
             cp.orden = order++;
             await queryRunner.manager.save(ConvocatoriaProtocoloOrmEntity, cp);
+          }
+
+          // 4b. TSK-016-SG08c: revisores de cada informe, en estado ASIGNADO, con el plazo de
+          // la convocatoria (fecha_entrega_evaluacion). Un fallo revierte la convocatoria.
+          const fechaLimiteInforme = toCalendarDateString(
+            evalSubmissionDeadline,
+          );
+          for (const report of params.followUpReportInfos) {
+            for (const reviewer of report.reviewers ?? []) {
+              await queryRunner.query(
+                `INSERT INTO evaluacion.asignaciones_informe
+                   (informe_entregado_id, convocatoria_id, evaluador_id, estado_id, perfil_id,
+                    fecha_limite, fecha_limite_ts)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                [
+                  report.id,
+                  savedMeeting.id,
+                  reviewer.evaluatorId,
+                  AssignmentStatus.ASSIGNED,
+                  reviewer.profileId,
+                  fechaLimiteInforme,
+                  evalSubmissionDeadline,
+                ],
+              );
+            }
           }
         }
 
@@ -928,6 +954,50 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
         isEligible: true,
       };
     });
+  }
+
+  /**
+   * TSK-016-SG08c: evaluadores de la versión de la carta vigente APROBADO_DEFINITIVO (la más
+   * reciente) del protocolo de cada informe, con asignación en 6 o 7. DISTINCT ON por
+   * (informe, evaluador): el perfil sale de la asignación de id mayor.
+   */
+  async findFollowUpReviewerSources(
+    reportIds: number[],
+  ): Promise<FollowUpReviewerSource[]> {
+    if (!reportIds.length) return [];
+    const rows = await this.dataSource.query<
+      Array<{
+        informe_id: number;
+        evaluador_id: number;
+        perfil_id: number | null;
+      }>
+    >(
+      `SELECT DISTINCT ON (ie.id, a.evaluador_id)
+              ie.id AS informe_id,
+              a.evaluador_id,
+              a.perfil_id
+         FROM seguimiento.informes_entregados ie
+         JOIN LATERAL (
+           SELECT cf.version_id
+             FROM resolucion.cartas_firmadas cf
+            WHERE cf.protocolo_id = ie.protocolo_id
+              AND cf.vigente = true
+              AND cf.resultado = 'APROBADO_DEFINITIVO'
+            ORDER BY cf.subido_en DESC
+            LIMIT 1
+         ) carta ON true
+         JOIN evaluacion.asignaciones_evaluacion a
+           ON a.version_id = carta.version_id
+          AND a.estado_id IN ($2, $3)
+        WHERE ie.id = ANY($1)
+        ORDER BY ie.id, a.evaluador_id, a.id DESC`,
+      [reportIds, AssignmentStatus.ASSIGNED, AssignmentStatus.COMPLETED],
+    );
+    return rows.map((r) => ({
+      informeEntregadoId: Number(r.informe_id),
+      evaluatorId: Number(r.evaluador_id),
+      profileId: r.perfil_id === null ? null : Number(r.perfil_id),
+    }));
   }
 
   /** TSK-016-SG08b: informes en estado PRESENTADO sin pronunciamiento y no agendados. */

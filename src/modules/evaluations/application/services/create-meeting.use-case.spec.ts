@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/unbound-method, @typescript-eslint/no-unnecessary-type-assertion */
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { CreateMeetingUseCase } from './create-meeting.use-case';
+import type { IFollowUpReviewerSupport } from './create-meeting.use-case';
 import type { IMeetingRepositoryPort } from '../../domain/ports/meeting-repository.port';
 import type { IMeetingPdfGeneratorPort } from '../../domain/ports/meeting-pdf-generator.port';
 import { CalculateMeetingDatesService } from './calculate-meeting-dates.service';
@@ -31,6 +32,11 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
   let emailServiceMock: jest.Mocked<IEmailServicePort>;
   let userRepoMock: jest.Mocked<IUserRepository>;
   let evaluatorEmitterMock: { emit: jest.Mock };
+  let followUpReviewersMock: {
+    candidates: { findEvaluatorCandidates: jest.Mock };
+    eligibility: { omissionReason: jest.Mock };
+    users: { find: jest.Mock };
+  };
   let calculateDatesService: CalculateMeetingDatesService;
 
   beforeEach(() => {
@@ -54,6 +60,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
       findPendingFollowUpReports: jest.fn().mockResolvedValue([]),
       findFollowUpReportsForScheduling: jest.fn().mockResolvedValue([]),
+      findFollowUpReviewerSources: jest.fn().mockResolvedValue([]),
     };
     pdfGeneratorMock = {
       generateAgendaPdf: jest.fn().mockResolvedValue({
@@ -74,6 +81,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       sendEvaluationAssignment: jest.fn(),
       sendEvaluationSubmitted: jest.fn(),
       sendUnscheduledProtocolsAlert: jest.fn(),
+      sendHtml: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<IEmailServicePort>;
     userRepoMock = {
       findByRoleCodes: jest.fn().mockResolvedValue([
@@ -96,6 +104,16 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       findWithToken: jest.fn(),
     } as unknown as jest.Mocked<IUserRepository>;
     evaluatorEmitterMock = { emit: jest.fn() };
+    const secretaria = {
+      id: 9,
+      institutionalEmail: 'sec@test.local',
+      fullName: 'Revisor',
+    };
+    followUpReviewersMock = {
+      candidates: { findEvaluatorCandidates: jest.fn().mockResolvedValue([]) },
+      eligibility: { omissionReason: jest.fn().mockReturnValue(null) },
+      users: { find: jest.fn().mockResolvedValue([secretaria]) },
+    };
     calculateDatesService = new CalculateMeetingDatesService(mockSystemParams);
 
     useCase = new CreateMeetingUseCase(
@@ -105,6 +123,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       emailServiceMock,
       userRepoMock,
       evaluatorEmitterMock,
+      followUpReviewersMock as unknown as IFollowUpReviewerSupport,
     );
   });
 
@@ -389,6 +408,109 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
     });
   });
 
+  describe('TSK-016-SG08c: revisores de los informes de seguimiento', () => {
+    const meetingDate = new Date('2026-10-15T09:00:00.000Z');
+    const savedEntity: MeetingEntity = {
+      id: 'meet-sg08c',
+      numeroConvocatoria: '009-2026',
+      anioLectivo: 2026,
+      tipoSession: SessionType.ORDINARIA,
+      fechaReunion: meetingDate,
+      fechaEntregaEvaluacion: new Date('2026-10-19T17:00:00.000Z'),
+      estado: ConvocatoriaStatus.PROGRAMADA,
+    };
+
+    beforeEach(() => {
+      repositoryMock.findFollowUpReportsForScheduling.mockResolvedValue([
+        {
+          id: 301,
+          protocoloId: 42,
+          tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+          isEligible: true,
+        },
+      ]);
+      repositoryMock.saveMeetingWithAtomicNumber.mockResolvedValue(savedEntity);
+    });
+
+    it('(SG08c-U-01) elegibles al repositorio y omitidos en la respuesta, con aviso a la Secretaría', async () => {
+      repositoryMock.findFollowUpReviewerSources.mockResolvedValue([
+        { informeEntregadoId: 301, evaluatorId: 11, profileId: 2 },
+        { informeEntregadoId: 301, evaluatorId: 12, profileId: null },
+      ]);
+      followUpReviewersMock.eligibility.omissionReason.mockImplementation(
+        (candidate: { userId: number } | undefined) =>
+          candidate?.userId === 11 ? null : 'USUARIO_INACTIVO',
+      );
+      followUpReviewersMock.candidates.findEvaluatorCandidates.mockResolvedValue(
+        [{ userId: 11, isActive: true, hasEvaluatorRole: true, profiles: [] }],
+      );
+
+      const result = await useCase.execute({
+        sessionType: SessionType.ORDINARIA,
+        meetingDate,
+        followUpReportIds: [301],
+      });
+
+      const repoParams =
+        repositoryMock.saveMeetingWithAtomicNumber.mock.calls[0][0];
+      expect(repoParams.followUpReportInfos).toEqual([
+        {
+          id: 301,
+          protocoloId: 42,
+          tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+          reviewers: [{ evaluatorId: 11, profileId: 2 }],
+        },
+      ]);
+      expect(result.omittedInformeReviewers).toEqual([
+        {
+          informeEntregadoId: 301,
+          evaluatorId: 12,
+          reason: 'USUARIO_INACTIVO',
+        },
+      ]);
+      expect(emailServiceMock.sendHtml).toHaveBeenCalledWith(
+        'sec@test.local',
+        expect.stringContaining('009-2026'),
+        expect.stringContaining('informe 301'),
+      );
+    });
+
+    it('(SG08c-U-02) sin revisores → crea igual, advertencia INFORME_SIN_REVISORES y aviso', async () => {
+      const result = await useCase.execute({
+        sessionType: SessionType.ORDINARIA,
+        meetingDate,
+        followUpReportIds: [301],
+      });
+
+      expect(result.id).toBe('meet-sg08c');
+      expect(result.omittedInformeReviewers).toEqual([]);
+      expect(result.warnings).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('INFORME_SIN_REVISORES'),
+        ]),
+      );
+      expect(emailServiceMock.sendHtml).toHaveBeenCalledWith(
+        'sec@test.local',
+        expect.any(String),
+        expect.stringContaining(
+          'Informes que quedaron sin revisores: informe 301',
+        ),
+      );
+    });
+
+    it('(SG08c-U-03) solo protocolos → no busca revisores ni avisa', async () => {
+      const result = await useCase.execute({
+        sessionType: SessionType.ORDINARIA,
+        meetingDate,
+        protocolVersionIds: [137],
+      });
+
+      expect(result.omittedInformeReviewers).toEqual([]);
+      expect(repositoryMock.findFollowUpReviewerSources).not.toHaveBeenCalled();
+      expect(emailServiceMock.sendHtml).not.toHaveBeenCalled();
+    });
+  });
+
   it('should throw BadRequestException when both protocolVersionIds and followUpReportIds are empty/missing', async () => {
     const meetingDate = new Date('2026-10-15T09:00:00.000Z');
     const params = {
@@ -431,6 +553,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       emailServiceMock,
       userRepoMock,
       evaluatorEmitterMock,
+      followUpReviewersMock as unknown as IFollowUpReviewerSupport,
     );
 
     const meetingDate = new Date('2026-11-03T14:00:00.000Z'); // Lunes

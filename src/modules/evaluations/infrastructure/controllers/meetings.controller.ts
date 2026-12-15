@@ -384,6 +384,8 @@ export class MeetingsController {
         meetingDate: dto.meetingDate,
         evalSubmissionDeadline: dto.evalSubmissionDeadline,
         agendaPdfUrl: result.pdfUrl,
+        // TSK-016-SG08c: revisores de informes omitidos (aditivo).
+        omittedInformeReviewers: result.omittedInformeReviewers,
       },
       advertencias: result.warnings,
     };

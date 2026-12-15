@@ -215,6 +215,28 @@ export abstract class IEvaluationRepository {
     entry: TransactionalAuditEntry,
     transaction: unknown,
   ): Promise<void>;
+
+  /**
+   * TSK-016-SG08c: asignaciones del evaluador como revisor de informes de seguimiento
+   * (`evaluacion.asignaciones_informe`) en estado ASIGNADO, por fecha límite.
+   */
+  abstract findFollowUpAssignmentsByEvaluatorId(
+    evaluatorId: number,
+  ): Promise<FollowUpAssignmentRow[]>;
+}
+
+/** TSK-016-SG08c: fila de la bandeja de informes de seguimiento del evaluador. */
+export interface FollowUpAssignmentRow {
+  id: number;
+  informeEntregadoId: number;
+  convocatoriaId: string;
+  numeroConvocatoria: string;
+  codigoCeish: string | null;
+  titulo: string | null;
+  tipoHito: string;
+  numeroSecuencia: number;
+  /** Día calendario `YYYY-MM-DD` (columna `date`). */
+  fechaLimite: string;
 }
 
 export interface ReplenishmentContext {

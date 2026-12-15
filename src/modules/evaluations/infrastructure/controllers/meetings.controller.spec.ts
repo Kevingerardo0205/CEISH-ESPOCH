@@ -64,6 +64,7 @@ describe('MeetingsController (T017 / RF-09)', () => {
       findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
       findPendingFollowUpReports: jest.fn().mockResolvedValue([]),
       findFollowUpReportsForScheduling: jest.fn().mockResolvedValue([]),
+      findFollowUpReviewerSources: jest.fn().mockResolvedValue([]),
     };
 
     pdfGeneratorMock = {
@@ -136,6 +137,8 @@ describe('MeetingsController (T017 / RF-09)', () => {
         meetingNumber: '001-2026',
         pdfUrl: '/api/evaluations/meetings/meet-001/pdf',
         warnings: [],
+
+        omittedInformeReviewers: [],
       });
 
       const result = await controller.createMeeting(dto);
