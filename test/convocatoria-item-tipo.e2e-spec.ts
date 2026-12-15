@@ -8,6 +8,7 @@
  * - UNIQUE (convocatoria_id, informe_entregado_id) y FK a seguimiento.informes_entregados.
  * - saveMeetingWithAtomicNumber graba item_tipo = 'PROTOCOLO'.
  * - down() aborta con filas INFORME_SEGUIMIENTO (en transacción con ROLLBACK).
+ * - DT-32: down() de la 2000000000011 aborta con filas en asignaciones_informe (ídem).
  * Solo ceish_test_db.
  */
 
@@ -43,6 +44,7 @@ import { AuditService } from '../src/modules/audit/application/services/audit.se
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
 import type { IMeetingRepositoryPort } from '../src/modules/evaluations/domain/ports/meeting-repository.port';
 import { ConvocatoriaItemTipoInformes2000000000010 } from '../src/migrations/2000000000010-ConvocatoriaItemTipoInformes';
+import { CreateAsignacionesInforme2000000000011 } from '../src/migrations/2000000000011-CreateAsignacionesInforme';
 
 const PREFIX = 'ZZ_TEST_SG08A_';
 const EMAIL_DOMAIN = '@e2e-sg08a.test';
@@ -432,6 +434,36 @@ describe('SG08a — convocatoria_protocolos admite informes de seguimiento (ceis
         await expect(migration.down(qr)).rejects.toThrow(
           /SG08a: 1 fila\(s\) INFORME_SEGUIMIENTO/,
         );
+      } finally {
+        await qr.rollbackTransaction();
+        await qr.release();
+      }
+    });
+  });
+
+  // DT-32: faltaba la prueba del guard de down() de la 2000000000011 (TSK-016-SG08c).
+  describe('down() de la migración 2000000000011 (transacción con ROLLBACK)', () => {
+    const migration = new CreateAsignacionesInforme2000000000011();
+
+    it('aborta si asignaciones_informe tiene filas', async () => {
+      const qr = ds.createQueryRunner();
+      await qr.connect();
+      await qr.startTransaction();
+      try {
+        await qr.query(
+          `INSERT INTO evaluacion.asignaciones_informe
+             (informe_entregado_id, convocatoria_id, evaluador_id, fecha_limite, fecha_limite_ts)
+           VALUES ($1, $2, $3, CURRENT_DATE + 10, NOW() + interval '10 days')`,
+          [informeId, convocatoriaId, usuarioId],
+        );
+        await expect(migration.down(qr)).rejects.toThrow(
+          /SG08c: 1 fila\(s\) en evaluacion\.asignaciones_informe/,
+        );
+        // La tabla sigue en su sitio: down() no llegó al DROP.
+        const [{ tabla }] = await qr.query(
+          `SELECT to_regclass('evaluacion.asignaciones_informe')::text AS tabla`,
+        );
+        expect(tabla).toBe('evaluacion.asignaciones_informe');
       } finally {
         await qr.rollbackTransaction();
         await qr.release();

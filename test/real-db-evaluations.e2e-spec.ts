@@ -293,7 +293,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       DELETE FROM public.versiones_protocolo WHERE id IN (970, 971, 980, 990, 991, 992, 993, 994, 995, 996, 997, 998, 999);
       DELETE FROM public.protocolos WHERE id IN (970, 971, 980, 990, 991, 992, 993, 994, 995, 996, 997, 998, 999);
       DELETE FROM catalogos.evaluadores_perfil WHERE usuario_id IN (901, 902, 903, 904, 905);
-      DELETE FROM catalogos.usuarios WHERE id IN (901, 902, 903, 904, 905);
+      DELETE FROM catalogos.usuarios WHERE id IN (901, 902, 903, 904, 905, 906);
       DELETE FROM evaluacion.lugares WHERE nombre LIKE 'TEST-E2E-%' OR nombre LIKE '%Sala de Consejo%';
     `);
 
@@ -390,7 +390,10 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
         (902, 'metodologo@test.com', 'Dra. Metodologa', '2222222222'),
         (903, 'juridico@test.com', 'Abg. Juridico', '3333333333'),
         (904, 'lego@test.com', 'Lic. Lego', '4444444444'),
-        (905, 'reemplazo@test.com', 'Dr. Reemplazo', '5555555555')
+        (905, 'reemplazo@test.com', 'Dr. Reemplazo', '5555555555'),
+        -- DT-32: investigador principal de los protocolos de prueba; no es evaluador, para no
+        -- violar la regla del equipo investigador (RF-14.16, DT-14/DT-20) al asignar a 901–905.
+        (906, 'dt32-investigador@test.com', 'Inv. Principal Prueba', '6666666666')
       ON CONFLICT (id) DO NOTHING;
 
       INSERT INTO catalogos.evaluadores_perfil (usuario_id, perfil_id, activo)
@@ -412,7 +415,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
 
       -- Protocolo 991 EXPEDITA
       INSERT INTO public.protocolos (id, titulo, investigador_principal_id, nivel_riesgo_id, estado_id, tipo_revision)
-      VALUES (991, 'Protocolo Expedita Test', 901, ${expeditaRiskId}, 10, 'EXPEDITA')
+      VALUES (991, 'Protocolo Expedita Test', 906, ${expeditaRiskId}, 10, 'EXPEDITA')
       ON CONFLICT (id) DO UPDATE SET tipo_revision = 'EXPEDITA', nivel_riesgo_id = ${expeditaRiskId};
       INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
       VALUES (991, 991, 1, 10)
@@ -421,7 +424,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
 
       -- Protocolo 992 PLENO
       INSERT INTO public.protocolos (id, titulo, investigador_principal_id, nivel_riesgo_id, estado_id, tipo_revision)
-      VALUES (992, 'Protocolo Pleno Test', 901, ${plenoRiskId}, 10, 'PLENO')
+      VALUES (992, 'Protocolo Pleno Test', 906, ${plenoRiskId}, 10, 'PLENO')
       ON CONFLICT (id) DO UPDATE SET tipo_revision = 'PLENO', nivel_riesgo_id = ${plenoRiskId};
       INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
       VALUES (992, 992, 1, 10)
@@ -449,7 +452,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           DELETE FROM public.versiones_protocolo WHERE id IN (970, 971, 980, 990, 991, 992, 993, 994, 995, 996, 997, 998, 999);
           DELETE FROM public.protocolos WHERE id IN (970, 971, 980, 990, 991, 992, 993, 994, 995, 996, 997, 998, 999);
           DELETE FROM catalogos.evaluadores_perfil WHERE usuario_id IN (901, 902, 903, 904, 905);
-          DELETE FROM catalogos.usuarios WHERE id IN (901, 902, 903, 904, 905);
+          DELETE FROM catalogos.usuarios WHERE id IN (901, 902, 903, 904, 905, 906);
           DELETE FROM evaluacion.lugares WHERE nombre LIKE 'TEST-E2E-%' OR nombre LIKE '%Sala de Consejo%' OR nombre LIKE 'TEST-N08-%';
         `);
 
@@ -656,7 +659,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id)
-        VALUES (998, 'Protocolo Concurrencia E2E', 901, 10)
+        VALUES (998, 'Protocolo Concurrencia E2E', 906, 10)
         ON CONFLICT (id) DO NOTHING;
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (998, 998, 1, 10)
@@ -874,7 +877,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       // 1. Sembrar Protocolo 999 con 4 evaluadores (2 de Anexo 10: 901 y 902)
       await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id)
-        VALUES (999, 'Protocolo Reasignacion Anexo 10 E2E', 901, 10)
+        VALUES (999, 'Protocolo Reasignacion Anexo 10 E2E', 906, 10)
         ON CONFLICT (id) DO NOTHING;
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (999, 999, 1, 10)
@@ -1080,7 +1083,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       // Sembrar protocolo 997 limpio para este test
       await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision)
-        VALUES (997, 'Protocolo B2 Deadline Test', 901, 10, 'PLENO')
+        VALUES (997, 'Protocolo B2 Deadline Test', 906, 10, 'PLENO')
         ON CONFLICT (id) DO NOTHING;
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (997, 997, 1, 10)
@@ -1193,7 +1196,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
     beforeAll(async () => {
       await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision)
-        VALUES (996, 'Protocolo estadoConvocatoria Test', 901, 10, 'PLENO')
+        VALUES (996, 'Protocolo estadoConvocatoria Test', 906, 10, 'PLENO')
         ON CONFLICT (id) DO NOTHING;
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (996, 996, 1, 10)
@@ -1602,13 +1605,20 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           expect(data.protocols).toHaveLength(1);
           const proto = data.protocols[0];
           const protoKeys = Object.keys(proto).sort();
+          // DT-32: TSK-016-SG08b añadió itemTipo, informeEntregadoId, numeroSecuencia, tipoHito
+          // y tipoPuntoAgenda a cada ítem (spec v1.7.36, decisión 44).
           expect(protoKeys).toEqual([
             'ceishCode',
+            'informeEntregadoId',
             'investigatorName',
+            'itemTipo',
             'normativeDeadline',
+            'numeroSecuencia',
             'order',
             'protocolId',
             'studyType',
+            'tipoHito',
+            'tipoPuntoAgenda',
             'title',
             'versionId',
             'versionNumber',
@@ -1617,6 +1627,13 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           // versionId === 991 (el que se agendó)
           expect(proto.versionId).toBe(991);
           expect(proto.order).toBe(1);
+
+          // DT-32: ítem PROTOCOLO → item_tipo de la BD y los campos de informe en null (SG08b)
+          expect(proto.itemTipo).toBe('PROTOCOLO');
+          expect(proto.informeEntregadoId).toBeNull();
+          expect(proto.numeroSecuencia).toBeNull();
+          expect(proto.tipoHito).toBeNull();
+          expect(proto.tipoPuntoAgenda).toBeNull();
 
           // protocolId debe coincidir con la BD (no hardcodeado)
           expect(proto.protocolId).toBe(expectedProtocolId);
@@ -2067,7 +2084,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
           INSERT INTO public.protocolos (id, titulo, investigador_principal_id, nivel_riesgo_id, estado_id, tipo_revision)
-          VALUES (993, 'Test Normativo Vencido', 901, ${expeditaRiskId}, 10, 'EXPEDITA')
+          VALUES (993, 'Test Normativo Vencido', 906, ${expeditaRiskId}, 10, 'EXPEDITA')
           ON CONFLICT (id) DO UPDATE SET tipo_revision = 'EXPEDITA', nivel_riesgo_id = ${expeditaRiskId};
           INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
           VALUES (993, 993, 1, 10) ON CONFLICT (id) DO NOTHING;
@@ -2122,7 +2139,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
           INSERT INTO public.protocolos (id, titulo, investigador_principal_id, nivel_riesgo_id, estado_id, tipo_revision)
-          VALUES (994, 'Test Normativo Vigente', 901, ${expeditaRiskId}, 10, 'EXPEDITA')
+          VALUES (994, 'Test Normativo Vigente', 906, ${expeditaRiskId}, 10, 'EXPEDITA')
           ON CONFLICT (id) DO UPDATE SET tipo_revision = 'EXPEDITA', nivel_riesgo_id = ${expeditaRiskId};
           INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
           VALUES (994, 994, 1, 10) ON CONFLICT (id) DO NOTHING;
@@ -2213,7 +2230,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
           INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision)
-          VALUES (${P_SIN}, 'Test TSK-N03 SIN', 901, 10, 'EXPEDITA')
+          VALUES (${P_SIN}, 'Test TSK-N03 SIN', 906, 10, 'EXPEDITA')
           ON CONFLICT (id) DO NOTHING;
           INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
           VALUES (${P_SIN}, ${P_SIN}, 1, 10) ON CONFLICT (id) DO NOTHING;
@@ -2241,7 +2258,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
           INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision)
-          VALUES (${P_CON}, 'Test TSK-N03 CON', 901, 10, 'EXPEDITA')
+          VALUES (${P_CON}, 'Test TSK-N03 CON', 906, 10, 'EXPEDITA')
           ON CONFLICT (id) DO NOTHING;
           INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
           VALUES (${P_CON}, ${P_CON}, 1, 10) ON CONFLICT (id) DO NOTHING;
@@ -2284,7 +2301,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
           INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision)
-          VALUES (${P_REA}, 'Test TSK-N03 REA', 901, 10, 'EXPEDITA')
+          VALUES (${P_REA}, 'Test TSK-N03 REA', 906, 10, 'EXPEDITA')
           ON CONFLICT (id) DO NOTHING;
           INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
           VALUES (${P_REA}, ${P_REA}, 1, 10) ON CONFLICT (id) DO NOTHING;
@@ -2344,7 +2361,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
           INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision)
-          VALUES (${P_CONC}, 'Test TSK-N03 CONC', 901, 10, 'EXPEDITA')
+          VALUES (${P_CONC}, 'Test TSK-N03 CONC', 906, 10, 'EXPEDITA')
           ON CONFLICT (id) DO NOTHING;
           INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
           VALUES (${P_CONC}, ${P_CONC}, 1, 10) ON CONFLICT (id) DO NOTHING;
@@ -2388,7 +2405,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
           INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision)
-          VALUES (${P_CXL}, 'Test TSK-N03 CXL', 901, 10, 'EXPEDITA')
+          VALUES (${P_CXL}, 'Test TSK-N03 CXL', 906, 10, 'EXPEDITA')
           ON CONFLICT (id) DO NOTHING;
           INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
           VALUES (${P_CXL}, ${P_CXL}, 1, 10) ON CONFLICT (id) DO NOTHING;
@@ -2432,7 +2449,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
           INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision)
-          VALUES (${P_FUT}, 'ZZ_TEST_N58 FUT', 901, 10, 'EXPEDITA')
+          VALUES (${P_FUT}, 'ZZ_TEST_N58 FUT', 906, 10, 'EXPEDITA')
           ON CONFLICT (id) DO NOTHING;
           INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
           VALUES (${P_FUT}, ${P_FUT}, 1, 10) ON CONFLICT (id) DO NOTHING;
@@ -2462,7 +2479,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       try {
         await dataSource.query(`
           INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision)
-          VALUES (${P_COMP}, 'ZZ_TEST_N58 COMP', 901, 10, 'EXPEDITA')
+          VALUES (${P_COMP}, 'ZZ_TEST_N58 COMP', 906, 10, 'EXPEDITA')
           ON CONFLICT (id) DO NOTHING;
           INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
           VALUES (${P_COMP}, ${P_COMP}, 1, 10) ON CONFLICT (id) DO NOTHING;
@@ -2490,8 +2507,18 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
     });
   });
 
-  describe('TSK-009-N09 (COUNT=65): guard SEGUIMIENTO_NO_DISPONIBLE — followUpReportIds rechazado con 400', () => {
-    it('TEST-N09-01: POST con followUpReportIds no vacío y sin versiones → 400 SEGUIMIENTO_NO_DISPONIBLE; COUNT(*) no varía', async () => {
+  // DT-32: SG08b retiró el guard SEGUIMIENTO_NO_DISPONIBLE; un informe inexistente responde
+  // 404 INFORME_NO_ENCONTRADO (spec v1.7.36, decisión 43, V2) y no crea la convocatoria.
+  describe('TSK-009-N09 (COUNT=65): followUpReportIds con informe inexistente → 404 INFORME_NO_ENCONTRADO (SG08b)', () => {
+    // Id que no existe en seguimiento.informes_entregados (no depende de que el id 1 falte).
+    const missingInformeId = async (): Promise<number> => {
+      const rows: Array<{ id: string }> = await dataSource.query(
+        `SELECT COALESCE(MAX(id), 0) + 1000 AS id FROM seguimiento.informes_entregados`,
+      );
+      return Number(rows[0].id);
+    };
+
+    it('TEST-N09-01: POST con followUpReportIds de un informe inexistente y sin versiones → 404 INFORME_NO_ENCONTRADO; COUNT(*) no varía', async () => {
       const countBefore = await dataSource
         .query<{ count: string }[]>(
           `SELECT COUNT(*) AS count FROM evaluacion.convocatorias`,
@@ -2499,6 +2526,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
         .then((r) => parseInt(r[0].count, 10));
 
       let convocatoriaId: string | undefined;
+      const informeId = await missingInformeId();
       try {
         const res = await request(app.getHttpServer())
           .post('/api/evaluations/meetings')
@@ -2510,14 +2538,15 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
             evalSubmissionDeadline: new Date(
               Date.now() + 17 * 24 * 60 * 60 * 1000,
             ).toISOString(),
-            followUpReportIds: [1],
+            followUpReportIds: [informeId],
           });
 
-        expect(res.status).toBe(400);
+        expect(res.status).toBe(404);
         const msg: string = Array.isArray(res.body.message)
           ? (res.body.message as string[]).join(' ')
           : (res.body.message as string);
-        expect(msg).toContain('SEGUIMIENTO_NO_DISPONIBLE');
+        expect(msg).toContain('INFORME_NO_ENCONTRADO');
+        expect(msg).toContain(`ID ${informeId}`);
 
         const countAfter = await dataSource
           .query<{ count: string }[]>(
@@ -2540,7 +2569,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       }
     });
 
-    it('TEST-N09-02: POST con protocolVersionIds + followUpReportIds mezclados → 400; COUNT(*) no varía', async () => {
+    it('TEST-N09-02: POST con protocolVersionIds + followUpReportIds (inexistente) mezclados → 404 INFORME_NO_ENCONTRADO; COUNT(*) no varía', async () => {
       const countBefore = await dataSource
         .query<{ count: string }[]>(
           `SELECT COUNT(*) AS count FROM evaluacion.convocatorias`,
@@ -2548,6 +2577,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
         .then((r) => parseInt(r[0].count, 10));
 
       let convocatoriaId: string | undefined;
+      const informeId = await missingInformeId();
       try {
         const res = await request(app.getHttpServer())
           .post('/api/evaluations/meetings')
@@ -2560,14 +2590,15 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
               Date.now() + 17 * 24 * 60 * 60 * 1000,
             ).toISOString(),
             protocolVersionIds: [991],
-            followUpReportIds: [1],
+            followUpReportIds: [informeId],
           });
 
-        expect(res.status).toBe(400);
+        expect(res.status).toBe(404);
         const msg: string = Array.isArray(res.body.message)
           ? (res.body.message as string[]).join(' ')
           : (res.body.message as string);
-        expect(msg).toContain('SEGUIMIENTO_NO_DISPONIBLE');
+        expect(msg).toContain('INFORME_NO_ENCONTRADO');
+        expect(msg).toContain(`ID ${informeId}`);
 
         const countAfter = await dataSource
           .query<{ count: string }[]>(
@@ -3006,7 +3037,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       // 12a: protocolo con codigo_ceish conocido para asignar vía endpoint
       await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision, codigo_ceish)
-        VALUES (${PA}, 'Protocolo N17-A Enriquecimiento Assign E2E', 901, 10, 'PLENO', 'CEISH-ESPOCH-EI-993-2099')
+        VALUES (${PA}, 'Protocolo N17-A Enriquecimiento Assign E2E', 906, 10, 'PLENO', 'CEISH-ESPOCH-EI-993-2099')
         ON CONFLICT (id) DO NOTHING;
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (${PA}, ${PA}, 1, 10)
@@ -3017,7 +3048,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       // 12b: protocolo con codigo_ceish conocido y asignación sembrada (perfil_id explícito para reassign)
       await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision, codigo_ceish)
-        VALUES (${PB}, 'Protocolo N17-B Enriquecimiento Reassign E2E', 901, 10, 'PLENO', 'CEISH-ESPOCH-EI-994-2099')
+        VALUES (${PB}, 'Protocolo N17-B Enriquecimiento Reassign E2E', 906, 10, 'PLENO', 'CEISH-ESPOCH-EI-994-2099')
         ON CONFLICT (id) DO NOTHING;
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (${PB}, ${PB}, 1, 10)
@@ -3312,7 +3343,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       `);
       await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id, tipo_revision, codigo_ceish)
-        VALUES (${PC}, 'Protocolo N36 Mismo Evaluador E2E', 901, 10, 'PLENO', 'CEISH-ESPOCH-EI-995-2099')
+        VALUES (${PC}, 'Protocolo N36 Mismo Evaluador E2E', 906, 10, 'PLENO', 'CEISH-ESPOCH-EI-995-2099')
         ON CONFLICT (id) DO NOTHING;
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (${PC}, ${PC}, 1, 10)
@@ -3474,7 +3505,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
 
       await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, estado_id)
-        VALUES (${PROTO_N42}, 'Protocolo N42 E2E', 901, 10)
+        VALUES (${PROTO_N42}, 'Protocolo N42 E2E', 906, 10)
         ON CONFLICT (id) DO NOTHING;
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (${VER_N42}, ${PROTO_N42}, 1, 10)
@@ -3608,7 +3639,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
 
       await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, nivel_riesgo_id, estado_id, tipo_revision)
-        VALUES (${PROTO_N43}, 'Protocolo N43 E2E', 901, ${expeditaRiskId}, 10, 'EXPEDITA')
+        VALUES (${PROTO_N43}, 'Protocolo N43 E2E', 906, ${expeditaRiskId}, 10, 'EXPEDITA')
         ON CONFLICT (id) DO UPDATE SET tipo_revision = 'EXPEDITA', nivel_riesgo_id = ${expeditaRiskId};
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (${VER_N43}, ${PROTO_N43}, 1, 10)
@@ -3761,7 +3792,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
 
       await dataSource.query(`
         INSERT INTO public.protocolos (id, titulo, investigador_principal_id, nivel_riesgo_id, estado_id, tipo_revision)
-        VALUES (${PROTO_N48}, 'Protocolo N48 E2E', 901, ${expeditaRiskId}, 10, 'EXPEDITA')
+        VALUES (${PROTO_N48}, 'Protocolo N48 E2E', 906, ${expeditaRiskId}, 10, 'EXPEDITA')
         ON CONFLICT (id) DO UPDATE SET tipo_revision = 'EXPEDITA', nivel_riesgo_id = ${expeditaRiskId};
         INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
         VALUES (${VER_N48}, ${PROTO_N48}, 1, 10)
