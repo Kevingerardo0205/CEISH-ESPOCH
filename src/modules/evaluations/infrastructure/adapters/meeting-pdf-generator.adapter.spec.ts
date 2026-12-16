@@ -32,6 +32,8 @@ describe('MeetingPdfGeneratorAdapter (TSK-009-007)', () => {
         }
         return itemsRepoMock;
       }),
+      // TSK-016-SG08e: tipo de hito y secuencia de los informes (findInformeHitos).
+      query: jest.fn().mockResolvedValue([]),
     };
 
     pdfGeneratorMock = {
@@ -123,6 +125,77 @@ describe('MeetingPdfGeneratorAdapter (TSK-009-007)', () => {
     };
     expect(callArg.protocols.map((p) => p.ceishCode)).toEqual([
       'CEISH-2026-010',
+    ]);
+  });
+
+  it('TSK-016-SG08e: los INFORME_SEGUIMIENTO van a informes (Sección III) con el rótulo del hito, en el orden del día', async () => {
+    convocatoriaRepoMock.findOne.mockResolvedValue({
+      id: 'meet-005',
+      numeroConvocatoria: '005-2026',
+      tipoSession: 'ORDINARIA',
+      fechaReunion: new Date('2026-09-10T14:00:00.000Z'),
+      lugar: null,
+      ordenDiaPdfPath: null,
+    });
+    const informe = (orden: number, informeEntregadoId: number) => ({
+      id: `item-${orden}`,
+      protocoloId: 300 + orden,
+      itemTipo: 'INFORME_SEGUIMIENTO',
+      informeEntregadoId,
+      orden,
+      protocolo: {
+        ceishCode: `CEISH-2026-3${orden}`,
+        title: `Seguimiento ${orden}`,
+        principalInvestigator: { fullName: `Investigador ${orden}` },
+      },
+    });
+    itemsRepoMock.find.mockResolvedValue([
+      {
+        id: 'item-p',
+        protocoloId: 101,
+        itemTipo: 'PROTOCOLO',
+        orden: 1,
+        protocolo: { ceishCode: 'CEISH-2026-101', title: 'P' },
+      },
+      informe(2, 81),
+      informe(3, 82),
+      informe(4, 83),
+    ]);
+    dataSourceMock.query.mockResolvedValue([
+      { id: 81, tipo_hito: 'INFORME_AVANCE', numero_secuencia: 2 },
+      { id: 82, tipo_hito: 'INFORME_INICIO', numero_secuencia: 1 },
+      { id: 83, tipo_hito: 'INFORME_FINAL', numero_secuencia: 1 },
+    ]);
+
+    await adapter.generateAgendaPdf('meet-005');
+
+    expect(dataSourceMock.query.mock.calls[0][1]).toEqual([[81, 82, 83]]);
+    const callArg = pdfGeneratorMock.generateCallPdf.mock.calls[0][0] as {
+      protocols: Array<{ ceishCode: string }>;
+      informes: unknown[];
+    };
+    expect(callArg.protocols.map((p) => p.ceishCode)).toEqual([
+      'CEISH-2026-101',
+    ]);
+    expect(callArg.informes).toEqual([
+      {
+        ceishCode: 'CEISH-2026-32',
+        title: 'Seguimiento 2',
+        investigatorName: 'Investigador 2',
+        informeLabel: 'Informe periódico de avance n.º 2',
+      },
+      {
+        ceishCode: 'CEISH-2026-33',
+        title: 'Seguimiento 3',
+        investigatorName: 'Investigador 3',
+        informeLabel: 'Informe de inicio de actividades',
+      },
+      {
+        ceishCode: 'CEISH-2026-34',
+        title: 'Seguimiento 4',
+        investigatorName: 'Investigador 4',
+        informeLabel: 'Informe final',
+      },
     ]);
   });
 

@@ -3,6 +3,7 @@
 /**
  * TSK-016-SG08b — E2E: incorporar informes de seguimiento a la convocatoria (ceish_test_db).
  * TSK-016-SG08c — E2E: revisores del informe (asignaciones_informe), aviso, bandeja y acceso al PDF.
+ * TSK-016-SG08e — E2E: conteos de listado, detalle y próxima reunión; revisionesResumen por lector.
  *
  * App Nest completa (AppModule) contra ceish_test_db: repositorios, use cases, guards y login
  * reales. Solo se sustituyen efectos externos: correo, auditoría, almacenamiento y el generador
@@ -53,6 +54,8 @@ const PREFIX = 'ZZ_TEST_SG08B_';
 const EMAIL_DOMAIN = '@e2e-sg08b.test';
 const ANIO = 2093;
 const FECHA_REUNION = '2093-03-10T14:00:00.000Z';
+/** SG08e: antes que FECHA_REUNION, para que GET /meetings/next devuelva esta convocatoria. */
+const FECHA_NEXT = '2093-01-05T14:00:00.000Z';
 const TIPO_IO = 5;
 const ESTADO_APROBADO = 17;
 const ASIGNACION_SUGERIDA = 5;
@@ -971,6 +974,158 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
       );
       expect(filas).toBe(0);
       expect(await revisoresDe(informeId)).toEqual([]);
+    });
+  });
+
+  // ──────────── TSK-016-SG08e: conteos, próxima reunión y resumen de revisiones ────────────
+
+  describe('SG08e — conteos y revisionesResumen (decisiones 63 a 65)', () => {
+    it('C1: GET /meetings/next con protocolos e informes → protocolosATratar 2 e informesATratar 2', async () => {
+      // Convocatorias ajenas PROGRAMADA o EN_CURSO desde hoy y antes de la de la prueba la taparían.
+      const [{ n: ajenas }] = await ds.query(
+        `SELECT count(*)::int AS n FROM evaluacion.convocatorias
+          WHERE estado IN ('PROGRAMADA', 'EN_CURSO')
+            AND fecha_reunion IS NOT NULL
+            AND fecha_reunion >= NOW() - interval '1 day'
+            AND fecha_reunion < $1::timestamptz
+            AND anio_lectivo IS DISTINCT FROM $2`,
+        [FECHA_NEXT, ANIO],
+      );
+      expect(ajenas).toBe(0);
+
+      const p1 = await crearProtocolo();
+      const v1 = await crearVersionAgendable(p1);
+      const p2 = await crearProtocolo();
+      const v2 = await crearVersionAgendable(p2);
+      // Dos informes del mismo protocolo: cuentan como 2 informes y el protocolo no cuenta.
+      const p3 = await crearProtocolo();
+      const inicio = await crearInforme(p3, 'INFORME_INICIO');
+      const avance = await crearInforme(p3, 'INFORME_AVANCE', 2);
+
+      const post = await crear({
+        meetingDate: FECHA_NEXT,
+        protocolVersionIds: [v1, v2],
+        followUpReportIds: [inicio, avance],
+      });
+      expect(post.status).toBe(201);
+
+      const res = await api()
+        .get(`${MEETINGS}/next`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(200);
+      expect(res.body.data.data).toMatchObject({
+        id: post.body.data.data.id,
+        protocolosATratar: 2,
+        informesATratar: 2,
+      });
+    });
+
+    it('C2: GET /meetings/:id y GET /meetings → protocolCount solo PROTOCOLO e informesCount los informes', async () => {
+      const p1 = await crearProtocolo();
+      const v1 = await crearVersionAgendable(p1);
+      const p2 = await crearProtocolo();
+      const i1 = await crearInforme(p2, 'INFORME_AVANCE');
+      const i2 = await crearInforme(p2, 'INFORME_FINAL');
+      const post = await crear({
+        protocolVersionIds: [v1],
+        followUpReportIds: [i1, i2],
+      });
+      expect(post.status).toBe(201);
+      const id = post.body.data.data.id;
+
+      const get = await detalle(id);
+      expect(get.status).toBe(200);
+      expect(get.body.data.data).toMatchObject({
+        protocolCount: 1,
+        informesCount: 2,
+      });
+
+      const lista = await api()
+        .get(`${MEETINGS}?limit=100`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(lista.status).toBe(200);
+      expect(lista.body.data.data.find((m: any) => m.id === id)).toMatchObject({
+        protocolCount: 1,
+        informesCount: 2,
+      });
+    });
+
+    describe('C3-C4: revisionesResumen en GET /meetings/:id', () => {
+      let convocatoriaId: string;
+      let informeId: number;
+      let otroInformeId: number;
+      let revisorToken: string;
+
+      beforeAll(async () => {
+        const a = await crearEvaluador('C3A');
+        const b = await crearEvaluador('C3B');
+        revisorToken = await login('C3A');
+        const protocoloId = await crearProtocolo();
+        await aprobarConCarta(protocoloId, [
+          { id: a, estado: ASIGNACION_ASIGNADA },
+          { id: b, estado: ASIGNACION_ASIGNADA },
+        ]);
+        informeId = await crearInforme(protocoloId, 'INFORME_AVANCE');
+        // Informe sin revisores (protocolo sin carta): resumen en ceros.
+        otroInformeId = await crearInforme(
+          await crearProtocolo(),
+          'INFORME_INICIO',
+        );
+        const protocoloEval = await crearProtocolo();
+        const versionId = await crearVersionAgendable(protocoloEval);
+
+        const res = await crear({
+          protocolVersionIds: [versionId],
+          followUpReportIds: [informeId, otroInformeId],
+        });
+        expect(res.status).toBe(201);
+        convocatoriaId = res.body.data.data.id;
+
+        // Entrega del revisor A (lo que deja SG08d al enviar el Anexo 19).
+        await ds.query(
+          `UPDATE evaluacion.asignaciones_informe
+              SET estado_id = $1, recomendacion = 'OBSERVADO',
+                  observaciones_evaluador = 'Observación de prueba',
+                  ruta_informe_pdf = 'zz-test-sg08e.pdf',
+                  fecha_entrega_revision = NOW()
+            WHERE informe_entregado_id = $2 AND evaluador_id = $3`,
+          [ASIGNACION_COMPLETADA, informeId, a],
+        );
+      });
+
+      const item = (body: any, informe: number) =>
+        body.data.data.protocols.find(
+          (p: any) => p.informeEntregadoId === informe,
+        );
+
+      it('C3: con EVALUACION_INFORMES (SECRETARIA) → total, entregadas y recomendaciones; ceros sin revisores; null en PROTOCOLO', async () => {
+        const res = await detalle(convocatoriaId);
+        expect(res.status).toBe(200);
+        expect(item(res.body, informeId).revisionesResumen).toEqual({
+          total: 2,
+          entregadas: 1,
+          recomendaciones: { APROBADO: 0, OBSERVADO: 1, CIERRE_DEFINITIVO: 0 },
+        });
+        expect(item(res.body, otroInformeId).revisionesResumen).toEqual({
+          total: 0,
+          entregadas: 0,
+          recomendaciones: { APROBADO: 0, OBSERVADO: 0, CIERRE_DEFINITIVO: 0 },
+        });
+        const protocolo = res.body.data.data.protocols.find(
+          (p: any) => p.itemTipo === 'PROTOCOLO',
+        );
+        expect(protocolo.revisionesResumen).toBeNull();
+      });
+
+      it('C4: sin EVALUACION_INFORMES (EVALUADOR revisor del informe) → revisionesResumen null en todos los ítems', async () => {
+        const res = await api()
+          .get(`${MEETINGS}/${convocatoriaId}`)
+          .set('Authorization', `Bearer ${revisorToken}`);
+        expect(res.status).toBe(200);
+        expect(
+          res.body.data.data.protocols.map((p: any) => p.revisionesResumen),
+        ).toEqual([null, null, null]);
+      });
     });
   });
 });

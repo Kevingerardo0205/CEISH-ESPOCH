@@ -177,7 +177,14 @@ export interface IMeetingRepositoryPort {
     UnscheduledVersionInfo[]
   >;
 
-  findById(id: string): Promise<MeetingDetailEntity | null>;
+  /**
+   * TSK-016-SG08e (decisión 63): con `withReviewSummary` los ítems INFORME_SEGUIMIENTO traen
+   * `revisionesResumen`; sin la opción (o en false), null. Lo decide el lector (EVALUACION_INFORMES).
+   */
+  findById(
+    id: string,
+    options?: { withReviewSummary?: boolean },
+  ): Promise<MeetingDetailEntity | null>;
 
   findAll(options?: FindMeetingsOptions): Promise<{
     items: MeetingSummaryEntity[];

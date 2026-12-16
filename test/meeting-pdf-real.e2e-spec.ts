@@ -159,6 +159,8 @@ describe('TEST-M4: MeetingPdfGeneratorAdapter real — TSK-009-N21 (ceish_test_d
       DELETE FROM evaluacion.asignaciones_evaluacion WHERE version_id = 988;
       DELETE FROM evaluacion.convocatorias WHERE id IN (SELECT convocatoria_id FROM evaluacion.convocatoria_protocolos WHERE version_id = 988) OR numero_convocatoria LIKE 'TEST-M4-%';
       DELETE FROM evaluacion.convocatoria_protocolos WHERE version_id = 988;
+      DELETE FROM seguimiento.informes_entregados WHERE protocolo_id = 988;
+      DELETE FROM seguimiento.agenda_entregables WHERE protocolo_id = 988;
       DELETE FROM evaluacion.lugares WHERE nombre LIKE 'TEST-M4-%';
       UPDATE public.protocolos SET version_actual_id = NULL WHERE id = 988;
       DELETE FROM public.versiones_protocolo WHERE id = 988;
@@ -208,6 +210,8 @@ describe('TEST-M4: MeetingPdfGeneratorAdapter real — TSK-009-N21 (ceish_test_d
           DELETE FROM evaluacion.asignaciones_evaluacion WHERE version_id = 988;
           DELETE FROM evaluacion.convocatorias WHERE id IN (SELECT convocatoria_id FROM evaluacion.convocatoria_protocolos WHERE version_id = 988) OR numero_convocatoria LIKE 'TEST-M4-%';
           DELETE FROM evaluacion.convocatoria_protocolos WHERE version_id = 988;
+          DELETE FROM seguimiento.informes_entregados WHERE protocolo_id = 988;
+          DELETE FROM seguimiento.agenda_entregables WHERE protocolo_id = 988;
           DELETE FROM evaluacion.lugares WHERE nombre LIKE 'TEST-M4-%';
           UPDATE public.protocolos SET version_actual_id = NULL WHERE id = 988;
           DELETE FROM public.versiones_protocolo WHERE id = 988;
@@ -387,6 +391,148 @@ describe('TEST-M4: MeetingPdfGeneratorAdapter real — TSK-009-N21 (ceish_test_d
     expect(Buffer.isBuffer(body)).toBe(true);
     expect(body.slice(0, 5).toString('ascii')).toBe('%PDF-');
     // Genera el PDF real; tarda 24–34 s en la corrida E2E completa (medido el 04/11/2026).
+  }, 60000);
+
+  /** Todos los textos de una definición de pdfmake, en orden. */
+  function textos(node: unknown): string[] {
+    if (Array.isArray(node)) return node.flatMap(textos);
+    if (node && typeof node === 'object') {
+      const n = node as Record<string, unknown>;
+      return [
+        ...(typeof n.text === 'string' ? [n.text] : []),
+        ...Object.entries(n)
+          .filter(([k]) => k !== 'text')
+          .flatMap(([, v]) => textos(v)),
+      ];
+    }
+    return [];
+  }
+
+  it('M4-05 (TSK-016-SG08e): PDF real en 4 secciones; el informe va en la III y no en la tabla de protocolos', async () => {
+    // Informe de avance n.º 2 del protocolo 988, agendado junto con su versión (SQL de prueba).
+    const [hito] = await dataSource.query(
+      `INSERT INTO seguimiento.agenda_entregables
+         (protocolo_id, tipo_hito, numero_secuencia, fecha_vencimiento, estado)
+       VALUES (988, 'INFORME_AVANCE', 2, CURRENT_DATE + 30, 'PRESENTADO') RETURNING id`,
+    );
+    const [informe] = await dataSource.query(
+      `INSERT INTO seguimiento.informes_entregados
+         (agenda_entregable_id, protocolo_id, subido_por, ruta_archivo)
+       VALUES ($1, 988, 910, $2) RETURNING id`,
+      [hito.id, `protocols/988/follow-up/${hito.id}/informe.pdf`],
+    );
+    const tag = `TEST-M4-IN${Date.now().toString().slice(-10)}`;
+    const [conv] = await dataSource.query(
+      `INSERT INTO evaluacion.convocatorias
+         (numero_convocatoria, anio_lectivo, tipo_session, fecha_reunion,
+          fecha_entrega_evaluacion, estado)
+       VALUES ($1, 2026, 'ORDINARIA', NOW() + INTERVAL '10 days',
+               NOW() + INTERVAL '17 days', 'PROGRAMADA')
+       RETURNING id`,
+      [tag],
+    );
+    await dataSource.query(
+      `INSERT INTO evaluacion.convocatoria_protocolos
+         (convocatoria_id, item_tipo, protocolo_id, version_id, informe_entregado_id, orden,
+          fecha_plazo_normativo)
+       VALUES ($1, 'PROTOCOLO', 988, 988, NULL, 1, NOW()),
+              ($1, 'INFORME_SEGUIMIENTO', 988, NULL, $2, 2, NOW())`,
+      [conv.id, informe.id],
+    );
+    pdfPaths.push(path.join(PDF_DIR, `convocatoria-${tag}-orden-del-dia.pdf`));
+
+    // Igual que M4-04: el adaptador puede tener otra instancia del servicio; se espía el prototipo.
+    // pdfmake es el mismo módulo (caché de require) en todas las instancias.
+    const callSpy = jest.spyOn(
+      PdfGeneratorService.prototype,
+      'generateCallPdf',
+    );
+    const servicio = app.get(PdfGeneratorService);
+    const pdfmake = (servicio as unknown as { pdfmake: { createPdf: any } })
+      .pdfmake;
+    const docSpy = jest.spyOn(pdfmake, 'createPdf');
+    try {
+      const adapter = app.get<{
+        generateAgendaPdf: (
+          id: string,
+        ) => Promise<{ url: string; buffer: Buffer }>;
+      }>('IMeetingPdfGeneratorPort');
+      const result = await adapter.generateAgendaPdf(conv.id);
+      expect(result.buffer.slice(0, 5).toString('ascii')).toBe('%PDF-');
+
+      const arg = callSpy.mock.calls[0][0];
+      expect(arg.protocols).toHaveLength(1);
+      expect(arg.informes).toEqual([
+        {
+          ceishCode: 'PROT-988',
+          title: 'Protocolo TEST-M4 PDF Generator',
+          investigatorName: 'Dr. M4 Investigador',
+          informeLabel: 'Informe periódico de avance n.º 2',
+        },
+      ]);
+
+      const t = textos(docSpy.mock.calls[0][0]);
+      const i = (s: string) => t.indexOf(s);
+      const secciones = [
+        'I. LECTURA Y APROBACIÓN DEL ACTA ANTERIOR',
+        'II. EVALUACIÓN ÉTICA Y DICTAMEN',
+        'III. CONOCIMIENTO, REVISIÓN Y PRONUNCIAMIENTO DE INFORMES DE SEGUIMIENTO',
+        'IV. ASUNTOS VARIOS',
+      ];
+      const posiciones = secciones.map(i);
+      expect(posiciones.every((p) => p >= 0)).toBe(true);
+      expect([...posiciones].sort((a, b) => a - b)).toEqual(posiciones);
+      // El informe aparece una sola vez, dentro de la Sección III.
+      const rotulo = i('Informe periódico de avance n.º 2');
+      expect(rotulo).toBeGreaterThan(posiciones[2]);
+      expect(rotulo).toBeLessThan(posiciones[3]);
+      // I y IV sin ítems: «Sin puntos en esta sección»; II y III tienen filas.
+      const entre = (a: number, b: number) => t.slice(a + 1, b);
+      expect(entre(posiciones[0], posiciones[1])).toEqual([
+        'Sin puntos en esta sección',
+      ]);
+      expect(entre(posiciones[1], posiciones[2])).not.toContain(
+        'Sin puntos en esta sección',
+      );
+      expect(entre(posiciones[2], posiciones[3])).not.toContain(
+        'Sin puntos en esta sección',
+      );
+      expect(t[posiciones[3] + 1]).toBe('Sin puntos en esta sección');
+    } finally {
+      callSpy.mockRestore();
+      docSpy.mockRestore();
+    }
+  }, 60000);
+
+  it('M4-06 (TSK-016-SG08e): solo informes → la Sección II dice «Sin puntos en esta sección»', async () => {
+    const servicio = app.get(PdfGeneratorService);
+    const pdfmake = (servicio as unknown as { pdfmake: { createPdf: any } })
+      .pdfmake;
+    const docSpy = jest.spyOn(pdfmake, 'createPdf');
+    try {
+      await servicio.generateCallPdf({
+        code: 'TEST-M4-06',
+        date: null,
+        time: 'Por definir',
+        placeName: 'Por definir',
+        sessionType: 'ORDINARIA',
+        protocols: [],
+        informes: [
+          {
+            ceishCode: 'S/C',
+            title: 'Solo informe',
+            investigatorName: 'No asignado',
+            informeLabel: 'Informe final',
+          },
+        ],
+      });
+      const t = textos(docSpy.mock.calls[0][0]);
+      const ii = t.indexOf('II. EVALUACIÓN ÉTICA Y DICTAMEN');
+      expect(t[ii + 1]).toBe('Sin puntos en esta sección');
+      expect(t).toContain('Informe final');
+    } finally {
+      docSpy.mockRestore();
+    }
   }, 60000);
 });
 

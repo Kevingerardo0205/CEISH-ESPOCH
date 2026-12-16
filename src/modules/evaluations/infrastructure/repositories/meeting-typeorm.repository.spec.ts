@@ -104,6 +104,131 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
 
       expect(result!.meetingDate).toBe(d);
     });
+
+    describe('TSK-016-SG08e: conteos y revisionesResumen', () => {
+      const MEETING_ID = 'aabbccdd-0000-0000-0000-0000000008e1';
+      const items = [
+        { orden: 1, itemTipo: 'PROTOCOLO', protocoloId: 1, versionId: 11 },
+        { orden: 2, itemTipo: 'PROTOCOLO', protocoloId: 2, versionId: 12 },
+        {
+          orden: 3,
+          itemTipo: 'INFORME_SEGUIMIENTO',
+          protocoloId: 3,
+          informeEntregadoId: 70,
+        },
+        {
+          orden: 4,
+          itemTipo: 'INFORME_SEGUIMIENTO',
+          protocoloId: 4,
+          informeEntregadoId: 71,
+        },
+      ];
+      const crearDs = () => {
+        const query = jest
+          .fn<Promise<unknown[]>, [string, unknown[]]>()
+          .mockImplementation((sql: string) =>
+            Promise.resolve(
+              sql.includes('asignaciones_informe')
+                ? [
+                    {
+                      informe_entregado_id: 70,
+                      total: 3,
+                      entregadas: 2,
+                      aprobado: 1,
+                      observado: 1,
+                      cierre: 0,
+                    },
+                  ]
+                : [],
+            ),
+          );
+        const ds = {
+          getRepository: jest.fn().mockReturnValue({
+            findOne: jest.fn().mockResolvedValue({
+              id: MEETING_ID,
+              numeroConvocatoria: '001-2095',
+              tipoSession: 'ORDINARIA',
+              fechaReunion: null,
+              fechaEntregaEvaluacion: null,
+              estado: 'PROGRAMADA',
+              lugar: null,
+              convocatoriaProtocolos: items,
+            }),
+          }),
+          query,
+        } as unknown as DataSource;
+        return { ds, query };
+      };
+
+      it('protocolCount cuenta solo PROTOCOLO e informesCount los INFORME_SEGUIMIENTO', async () => {
+        const { ds } = crearDs();
+        const result = await new MeetingTypeOrmRepository(ds).findById(
+          MEETING_ID,
+        );
+        expect(result!.protocolCount).toBe(2);
+        expect(result!.informesCount).toBe(2);
+      });
+
+      it('sin withReviewSummary: revisionesResumen null en todos y no consulta asignaciones_informe', async () => {
+        const { ds, query } = crearDs();
+        const result = await new MeetingTypeOrmRepository(ds).findById(
+          MEETING_ID,
+        );
+        expect(result!.protocols.map((p) => p.revisionesResumen)).toEqual([
+          null,
+          null,
+          null,
+          null,
+        ]);
+        expect(
+          query.mock.calls.some(([sql]) =>
+            sql.includes('asignaciones_informe'),
+          ),
+        ).toBe(false);
+      });
+
+      it('con withReviewSummary: resumen por informe de la convocatoria, ceros sin asignaciones, null en PROTOCOLO', async () => {
+        const { ds, query } = crearDs();
+        const result = await new MeetingTypeOrmRepository(ds).findById(
+          MEETING_ID,
+          { withReviewSummary: true },
+        );
+        expect(result!.protocols.map((p) => p.revisionesResumen)).toEqual([
+          null,
+          null,
+          {
+            total: 3,
+            entregadas: 2,
+            recomendaciones: {
+              APROBADO: 1,
+              OBSERVADO: 1,
+              CIERRE_DEFINITIVO: 0,
+            },
+          },
+          {
+            total: 0,
+            entregadas: 0,
+            recomendaciones: {
+              APROBADO: 0,
+              OBSERVADO: 0,
+              CIERRE_DEFINITIVO: 0,
+            },
+          },
+        ]);
+        const [sql, params] = query.mock.calls.find(([s]) =>
+          s.includes('asignaciones_informe'),
+        )!;
+        expect(sql).toContain('ai.convocatoria_id = $1');
+        expect(sql).toContain('FILTER (WHERE ai.estado_id = $2)');
+        expect(params).toEqual([
+          MEETING_ID,
+          7,
+          'APROBADO',
+          'OBSERVADO',
+          'CIERRE_DEFINITIVO',
+        ]);
+      });
+    });
   });
 
   describe('findAll', () => {
@@ -154,6 +279,32 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
       const result = await repo.findAll();
 
       expect(result.items[0].meetingDate).toBeNull();
+    });
+
+    it('TSK-016-SG08e: protocolCount solo PROTOCOLO e informesCount los INFORME_SEGUIMIENTO', async () => {
+      const ds = makeDataSourceMock(undefined, [
+        [
+          {
+            id: 'aabbccdd-0000-0000-0000-0000000008e2',
+            numeroConvocatoria: '002-2095',
+            tipoSession: 'ORDINARIA',
+            fechaReunion: null,
+            fechaEntregaEvaluacion: null,
+            estado: 'PROGRAMADA',
+            lugar: null,
+            convocatoriaProtocolos: [
+              { itemTipo: 'PROTOCOLO' },
+              { itemTipo: 'INFORME_SEGUIMIENTO' },
+              { itemTipo: 'INFORME_SEGUIMIENTO' },
+              { itemTipo: 'INFORME_SEGUIMIENTO' },
+            ],
+          },
+        ],
+        1,
+      ]);
+      const result = await new MeetingTypeOrmRepository(ds).findAll();
+      expect(result.items[0].protocolCount).toBe(1);
+      expect(result.items[0].informesCount).toBe(3);
     });
 
     it('orderBy se invoca con (c.fechaReunion, DESC, NULLS LAST)', async () => {
@@ -497,7 +648,21 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
         'PROGRAMADA',
         'EN_CURSO',
         'America/Guayaquil',
+        'PROTOCOLO',
+        'INFORME_SEGUIMIENTO',
       ]);
+    });
+
+    it('TSK-016-SG08e: protocolos solo de ítems PROTOCOLO ($4) e informes distintos de INFORME_SEGUIMIENTO ($5)', async () => {
+      const { ds, query } = makeQueryDs([]);
+      await new MeetingTypeOrmRepository(ds).findNextMeeting();
+      const sql = query.mock.calls[0][0] as string;
+      expect(sql).toMatch(
+        /COUNT\(DISTINCT cp\.protocolo_id\)[\s\S]*?cp\.item_tipo = \$4[\s\S]*?AS "protocolCount"/,
+      );
+      expect(sql).toMatch(
+        /COUNT\(DISTINCT cp\.informe_entregado_id\)[\s\S]*?cp\.eliminado_en IS NULL[\s\S]*?cp\.item_tipo = \$5[\s\S]*?AS "informesCount"/,
+      );
     });
 
     it('sin filas → null', async () => {
@@ -520,6 +685,7 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
           placeIsVirtual: true,
           placeLink: 'https://meet.example.test/ceish',
           protocolCount: '2',
+          informesCount: '3',
         },
       ]);
       const result = await new MeetingTypeOrmRepository(ds).findNextMeeting();
@@ -536,6 +702,7 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
           meetingLink: 'https://meet.example.test/ceish',
         },
         protocolCount: 2,
+        informesCount: 3,
       });
       expect(result!.meetingDate).toBeInstanceOf(Date);
     });
@@ -553,6 +720,7 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
           placeIsVirtual: null,
           placeLink: null,
           protocolCount: 0,
+          informesCount: 0,
         },
       ]);
       const result = await new MeetingTypeOrmRepository(ds).findNextMeeting();

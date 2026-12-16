@@ -906,6 +906,14 @@ export class PdfGeneratorService {
       title: string;
       investigatorName: string;
     }>;
+    /** TSK-016-SG08e (decisión 62): ítems INFORME_SEGUIMIENTO de la Sección III. */
+    informes?: Array<{
+      ceishCode: string;
+      title: string;
+      investigatorName: string;
+      /** Rótulo del informe, p. ej. «Informe periódico de avance n.º 2». */
+      informeLabel: string;
+    }>;
   }): Promise<Buffer> {
     const formattedDate = data.date
       ? data.date.toLocaleDateString('es-ES', {
@@ -916,41 +924,86 @@ export class PdfGeneratorService {
         })
       : 'Por definir';
 
-    const protocolTableBody = [
-      [
-        { text: 'Código CEISH', style: 'tableHeaderCentred' },
-        { text: 'Título del Protocolo', style: 'tableHeader' },
-        { text: 'Investigador Principal', style: 'tableHeader' },
-      ],
-    ];
+    // TSK-016-SG08e (decisión 62): orden del día en las cuatro secciones de RF-09.2; una sección
+    // sin ítems dice «Sin puntos en esta sección».
+    const sinPuntos = {
+      text: 'Sin puntos en esta sección',
+      style: 'bodyText',
+      italics: true,
+      margin: [0, 0, 0, 12],
+    };
+    const sectionTitle = (text: string) => ({
+      text,
+      fontSize: 10,
+      bold: true,
+      color: '#1e3a8a',
+      margin: [0, 10, 0, 6],
+    });
+    const itemTable = (
+      headers: string[],
+      widths: string[],
+      rows: string[][],
+    ) => ({
+      style: 'tableContainer',
+      table: {
+        headerRows: 1,
+        widths,
+        body: [
+          headers.map((h, i) => ({
+            text: h,
+            style: i === 0 ? 'tableHeaderCentred' : 'tableHeader',
+          })),
+          ...rows.map((r) =>
+            r.map((value, i) =>
+              i === 0
+                ? { text: value, style: 'tableValueCode', alignment: 'center' }
+                : { text: value, style: 'tableValueText' },
+            ),
+          ),
+        ],
+      },
+    });
 
-    if (data.protocols && data.protocols.length > 0) {
-      data.protocols.forEach((p) => {
-        protocolTableBody.push([
-          {
-            text: p.ceishCode || 'S/C',
-            style: 'tableValueCode',
-            alignment: 'center',
-          } as any,
-          { text: p.title || 'Sin Título', style: 'tableValueText' },
-          {
-            text: p.investigatorName || 'No asignado',
-            style: 'tableValueText',
-          },
-        ]);
-      });
-    } else {
-      protocolTableBody.push([
-        {
-          text: 'No se programaron protocolos para esta sesión.',
-          colSpan: 3,
-          style: 'tableValueCentred',
-          alignment: 'center',
-        } as any,
-        {} as any,
-        {} as any,
-      ]);
-    }
+    const protocols = data.protocols ?? [];
+    const informes = data.informes ?? [];
+    const agendaSections: any[] = [
+      sectionTitle('I. LECTURA Y APROBACIÓN DEL ACTA ANTERIOR'),
+      sinPuntos,
+      sectionTitle('II. EVALUACIÓN ÉTICA Y DICTAMEN'),
+      protocols.length > 0
+        ? itemTable(
+            ['Código CEISH', 'Título del Protocolo', 'Investigador Principal'],
+            ['25%', '50%', '25%'],
+            protocols.map((p) => [
+              p.ceishCode || 'S/C',
+              p.title || 'Sin Título',
+              p.investigatorName || 'No asignado',
+            ]),
+          )
+        : sinPuntos,
+      sectionTitle(
+        'III. CONOCIMIENTO, REVISIÓN Y PRONUNCIAMIENTO DE INFORMES DE SEGUIMIENTO',
+      ),
+      informes.length > 0
+        ? itemTable(
+            [
+              'Código CEISH',
+              'Título del Protocolo',
+              'Informe',
+              'Investigador Principal',
+            ],
+            ['18%', '37%', '25%', '20%'],
+            informes.map((i) => [
+              i.ceishCode || 'S/C',
+              i.title || 'Sin Título',
+              i.informeLabel,
+              i.investigatorName || 'No asignado',
+            ]),
+          )
+        : sinPuntos,
+      sectionTitle('IV. ASUNTOS VARIOS'),
+      sinPuntos,
+    ];
 
     const docDefinition = {
       pageSize: 'A4',
@@ -1105,24 +1158,6 @@ export class PdfGeneratorService {
           },
           margin: [0, 0, 0, 20],
         },
-        {
-          text: 'ORDEN DEL DÍA SUGERIDO:',
-          fontSize: 10,
-          bold: true,
-          color: '#1e3a8a',
-          margin: [0, 0, 0, 10],
-        },
-        {
-          ol: [
-            'Lectura y aprobación del orden del día.',
-            'Lectura y aprobación del acta de la sesión anterior.',
-            'Evaluación y dictamen de protocolos de investigación programados.',
-            'Análisis de comunicaciones recibidas y seguimiento.',
-            'Cierre de la sesión y firma del acta.',
-          ],
-          style: 'bodyText',
-          margin: [0, 0, 0, 20],
-        },
         data.agendaSummary
           ? {
               stack: [
@@ -1141,20 +1176,13 @@ export class PdfGeneratorService {
             }
           : ({} as any),
         {
-          text: 'PROTOCOLOS PROGRAMADOS PARA EVALUACIÓN:',
+          text: 'ORDEN DEL DÍA:',
           fontSize: 10,
           bold: true,
           color: '#1e3a8a',
-          margin: [0, 10, 0, 10],
+          margin: [0, 0, 0, 4],
         },
-        {
-          style: 'tableContainer',
-          table: {
-            headerRows: 1,
-            widths: ['25%', '50%', '25%'],
-            body: protocolTableBody,
-          },
-        },
+        ...agendaSections,
         {
           text: 'Atentamente,',
           style: 'bodyText',

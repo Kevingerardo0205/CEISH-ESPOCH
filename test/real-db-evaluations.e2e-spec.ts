@@ -1587,11 +1587,13 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
 
           // Claves exactas de data (order of sort)
           const dataKeys = Object.keys(data).sort();
+          // TSK-016-SG08e: informesCount aditivo (spec v1.7.39, decisión 64).
           expect(dataKeys).toEqual([
             'academicYear',
             'agendaPdfUrl',
             'evalSubmissionDeadline',
             'id',
+            'informesCount',
             'meetingDate',
             'meetingNumber',
             'place',
@@ -1605,6 +1607,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           expect(data.protocols).toHaveLength(1);
           const proto = data.protocols[0];
           const protoKeys = Object.keys(proto).sort();
+          // TSK-016-SG08e: revisionesResumen (decisión 63; null en PROTOCOLO).
           // DT-32: TSK-016-SG08b añadió itemTipo, informeEntregadoId, numeroSecuencia, tipoHito
           // y tipoPuntoAgenda a cada ítem (spec v1.7.36, decisión 44).
           expect(protoKeys).toEqual([
@@ -1616,6 +1619,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
             'numeroSecuencia',
             'order',
             'protocolId',
+            'revisionesResumen',
             'studyType',
             'tipoHito',
             'tipoPuntoAgenda',
@@ -1634,6 +1638,10 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           expect(proto.numeroSecuencia).toBeNull();
           expect(proto.tipoHito).toBeNull();
           expect(proto.tipoPuntoAgenda).toBeNull();
+          // TSK-016-SG08e: sin resumen en PROTOCOLO; un protocolo y ningún informe
+          expect(proto.revisionesResumen).toBeNull();
+          expect(data.protocolCount).toBe(1);
+          expect(data.informesCount).toBe(0);
 
           // protocolId debe coincidir con la BD (no hardcodeado)
           expect(proto.protocolId).toBe(expectedProtocolId);
@@ -1708,11 +1716,13 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
         // La BD de test tiene convocatorias existentes
         expect(res.body.data.length).toBeGreaterThan(0);
 
+        // TSK-016-SG08e: informesCount aditivo (spec v1.7.39, decisión 64).
         const EXPECTED_ITEM_KEYS = [
           'academicYear',
           'agendaPdfUrl',
           'evalSubmissionDeadline',
           'id',
+          'informesCount',
           'meetingDate',
           'meetingNumber',
           'place',

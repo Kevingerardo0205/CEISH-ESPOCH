@@ -46,8 +46,17 @@ export class MeetingSummaryDto {
   @ApiProperty({ example: '/api/evaluations/meetings/f47ac10b.../pdf' })
   agendaPdfUrl!: string;
 
-  @ApiProperty({ example: 3 })
+  @ApiProperty({
+    example: 3,
+    description: 'Ítems PROTOCOLO del orden del día (TSK-016-SG08e).',
+  })
   protocolCount!: number;
+
+  @ApiProperty({
+    example: 1,
+    description: 'Ítems INFORME_SEGUIMIENTO del orden del día (TSK-016-SG08e).',
+  })
+  informesCount!: number;
 }
 
 export class MeetingListMetaDto {

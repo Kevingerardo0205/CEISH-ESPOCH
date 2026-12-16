@@ -59,6 +59,23 @@ export interface AgendaProtocolModel {
   numeroSecuencia: number | null;
   /** TSK-016-SG08b: tipo de punto del orden del día derivado de tipoHito; null para PROTOCOLO. */
   tipoPuntoAgenda: string | null;
+  /**
+   * TSK-016-SG08e (decisión 63): resumen de las revisiones del informe en esta convocatoria;
+   * solo para ítems INFORME_SEGUIMIENTO y lectores con EVALUACION_INFORMES; si no, null.
+   */
+  revisionesResumen: RevisionesResumenModel | null;
+}
+
+/** TSK-016-SG08e: revisiones de un informe en una convocatoria (evaluacion.asignaciones_informe). */
+export interface RevisionesResumenModel {
+  total: number;
+  /** Asignaciones en 7 (COMPLETADO). */
+  entregadas: number;
+  recomendaciones: {
+    APROBADO: number;
+    OBSERVADO: number;
+    CIERRE_DEFINITIVO: number;
+  };
 }
 
 /**
@@ -74,7 +91,10 @@ export interface MeetingDetailModel {
   evalSubmissionDeadline: Date | null;
   status: string;
   place: MeetingPlaceModel | null;
+  /** TSK-016-SG08e (decisión 64): solo ítems PROTOCOLO. */
   protocolCount: number;
+  /** TSK-016-SG08e (decisión 64): ítems INFORME_SEGUIMIENTO. */
+  informesCount: number;
   protocols: AgendaProtocolModel[];
 }
 
@@ -91,7 +111,10 @@ export interface MeetingSummaryModel {
   evalSubmissionDeadline: Date | null;
   status: string;
   place: MeetingPlaceModel | null;
+  /** TSK-016-SG08e (decisión 64): solo ítems PROTOCOLO. */
   protocolCount: number;
+  /** TSK-016-SG08e (decisión 64): ítems INFORME_SEGUIMIENTO. */
+  informesCount: number;
 }
 
 /**
@@ -126,7 +149,8 @@ export interface PendingFollowUpReportModel {
 
 /**
  * Modelo de lectura para GET /meetings/next (RF-ALR.f.7, TSK-015-N07).
- * protocolCount = protocolos distintos del orden del día sin eliminado_en.
+ * protocolCount = protocolos distintos de los ítems PROTOCOLO sin eliminado_en; informesCount =
+ * informes distintos de los ítems INFORME_SEGUIMIENTO sin eliminado_en (TSK-016-SG08e, decisión 64).
  * El repositorio devuelve Date; el mapper genera el ISO.
  */
 export interface NextMeetingModel {
@@ -136,6 +160,7 @@ export interface NextMeetingModel {
   meetingDate: Date;
   place: MeetingPlaceModel | null;
   protocolCount: number;
+  informesCount: number;
 }
 
 /** Aliases para compatibilidad con la convención "Entity" del port. */

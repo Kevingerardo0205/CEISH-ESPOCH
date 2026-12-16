@@ -33,6 +33,7 @@ const baseSummary: MeetingSummaryModel = {
     meetingLink: null,
   },
   protocolCount: 2,
+  informesCount: 1,
 };
 
 describe('meeting.mapper', () => {
@@ -60,10 +61,11 @@ describe('meeting.mapper', () => {
       expect(dto.evalSubmissionDeadline).toBeNull();
     });
 
-    it('pasa place y protocolCount sin modificarlos', () => {
+    it('pasa place, protocolCount e informesCount sin modificarlos', () => {
       const dto = toSummary(baseSummary);
       expect(dto.place?.name).toBe('Sala de Sesiones CEISH');
       expect(dto.protocolCount).toBe(2);
+      expect(dto.informesCount).toBe(1);
     });
 
     it('pasa place null cuando no hay lugar', () => {
@@ -79,6 +81,7 @@ describe('meeting.mapper', () => {
         'agendaPdfUrl',
         'evalSubmissionDeadline',
         'id',
+        'informesCount',
         'meetingDate',
         'meetingNumber',
         'place',
@@ -121,6 +124,7 @@ describe('meeting.mapper', () => {
           tipoHito: null,
           numeroSecuencia: null,
           tipoPuntoAgenda: null,
+          revisionesResumen: null,
         },
         {
           order: 2,
@@ -137,6 +141,7 @@ describe('meeting.mapper', () => {
           tipoHito: null,
           numeroSecuencia: null,
           tipoPuntoAgenda: null,
+          revisionesResumen: null,
         },
       ],
     };
@@ -178,6 +183,7 @@ describe('meeting.mapper', () => {
         'agendaPdfUrl',
         'evalSubmissionDeadline',
         'id',
+        'informesCount',
         'meetingDate',
         'meetingNumber',
         'place',
@@ -201,6 +207,7 @@ describe('meeting.mapper', () => {
         'numeroSecuencia',
         'order',
         'protocolId',
+        'revisionesResumen',
         'studyType',
         'tipoHito',
         'tipoPuntoAgenda',
@@ -230,6 +237,7 @@ describe('meeting.mapper', () => {
             tipoHito: null,
             numeroSecuencia: null,
             tipoPuntoAgenda: null,
+            revisionesResumen: null,
           },
           {
             order: 1,
@@ -246,6 +254,7 @@ describe('meeting.mapper', () => {
             tipoHito: null,
             numeroSecuencia: null,
             tipoPuntoAgenda: null,
+            revisionesResumen: null,
           },
           {
             order: 2,
@@ -262,11 +271,25 @@ describe('meeting.mapper', () => {
             tipoHito: null,
             numeroSecuencia: null,
             tipoPuntoAgenda: null,
+            revisionesResumen: null,
           },
         ],
       };
       const dto = toDetail(unordered);
       expect(dto.protocols.map((p) => p.order)).toEqual([1, 2, 3]);
+    });
+
+    it('pasa revisionesResumen del ítem sin modificarlo (TSK-016-SG08e)', () => {
+      const resumen = {
+        total: 2,
+        entregadas: 1,
+        recomendaciones: { APROBADO: 1, OBSERVADO: 0, CIERRE_DEFINITIVO: 0 },
+      };
+      const dto = toDetail({
+        ...model,
+        protocols: [{ ...model.protocols[0], revisionesResumen: resumen }],
+      });
+      expect(dto.protocols[0].revisionesResumen).toEqual(resumen);
     });
 
     it('el JSON serializado no contiene la cadena "email"', () => {
@@ -362,6 +385,7 @@ describe('meeting.mapper', () => {
         meetingLink: null,
       },
       protocolCount: 2,
+      informesCount: 3,
     };
 
     it('devuelve exactamente los campos del contrato, con la fecha en ISO 8601', () => {
@@ -377,12 +401,14 @@ describe('meeting.mapper', () => {
           enlaceReunion: null,
         },
         protocolosATratar: 2,
-        informesATratar: null,
+        informesATratar: 3,
       });
     });
 
-    it('informesATratar es null (no disponible hasta RF-15), no 0', () => {
-      expect(toNextMeeting(baseNext).informesATratar).toBeNull();
+    it('informesATratar 0 se mantiene en 0 (TSK-016-SG08e: ya no es null)', () => {
+      expect(
+        toNextMeeting({ ...baseNext, informesCount: 0 }).informesATratar,
+      ).toBe(0);
     });
 
     it('lugar null cuando la convocatoria no tiene lugar', () => {

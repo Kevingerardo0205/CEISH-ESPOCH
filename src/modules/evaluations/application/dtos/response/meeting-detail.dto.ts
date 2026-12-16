@@ -1,6 +1,30 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { MeetingSummaryDto } from './meeting-summary.dto';
 
+/** TSK-016-SG08e (decisión 63): recomendaciones entregadas por los revisores del informe. */
+export class RecomendacionesResumenDto {
+  @ApiProperty({ example: 1 })
+  APROBADO!: number;
+
+  @ApiProperty({ example: 0 })
+  OBSERVADO!: number;
+
+  @ApiProperty({ example: 0 })
+  CIERRE_DEFINITIVO!: number;
+}
+
+/** TSK-016-SG08e (decisión 63): revisiones del informe en esta convocatoria. */
+export class RevisionesResumenDto {
+  @ApiProperty({ example: 2 })
+  total!: number;
+
+  @ApiProperty({ example: 1, description: 'Asignaciones en 7 (COMPLETADO).' })
+  entregadas!: number;
+
+  @ApiProperty({ type: RecomendacionesResumenDto })
+  recomendaciones!: RecomendacionesResumenDto;
+}
+
 export class AgendaProtocolDto {
   @ApiProperty({ example: 1 })
   order!: number;
@@ -44,6 +68,14 @@ export class AgendaProtocolDto {
 
   @ApiProperty({ example: 'INFORME_AVANCE', nullable: true })
   tipoPuntoAgenda!: string | null;
+
+  @ApiProperty({
+    type: RevisionesResumenDto,
+    nullable: true,
+    description:
+      'Solo ítems INFORME_SEGUIMIENTO y lectores con EVALUACION_INFORMES; en otro caso null.',
+  })
+  revisionesResumen!: RevisionesResumenDto | null;
 }
 
 export class MeetingDetailDto extends MeetingSummaryDto {

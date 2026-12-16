@@ -28,6 +28,15 @@ import {
   UpdatePlaceDto,
 } from '../../application/dtos/create-place.dto';
 
+/** Request mínimo con el usuario del JWT (GET :id lee sus permisos; TSK-016-SG08e). */
+function lector(
+  permissions: string[],
+): Parameters<MeetingsController['getMeeting']>[1] {
+  return {
+    user: { sub: 1, id: 1, email: 'x@test.local', roles: [], permissions },
+  } as unknown as Parameters<MeetingsController['getMeeting']>[1];
+}
+
 describe('MeetingsController (T017 / RF-09)', () => {
   let controller: MeetingsController;
   let createMeetingUseCaseMock: jest.Mocked<CreateMeetingUseCase>;
@@ -161,12 +170,13 @@ describe('MeetingsController (T017 / RF-09)', () => {
         status: 'PROGRAMADA',
         place: null,
         protocolCount: 0,
+        informesCount: 0,
         protocols: [],
       };
 
       meetingRepositoryMock.findById.mockResolvedValue(mockMeeting);
 
-      const result = await controller.getMeeting('meet-001');
+      const result = await controller.getMeeting('meet-001', lector([]));
 
       expect(result.statusCode).toBe(200);
       expect(result.data.id).toBe('meet-001');
@@ -176,10 +186,28 @@ describe('MeetingsController (T017 / RF-09)', () => {
     it('should throw NotFoundException if meeting not found', async () => {
       meetingRepositoryMock.findById.mockResolvedValue(null);
 
-      await expect(controller.getMeeting('non-existent')).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        controller.getMeeting('non-existent', lector([])),
+      ).rejects.toThrow(NotFoundException);
     });
+
+    // TSK-016-SG08e (decisión 63): el resumen de revisiones lo pide solo quien tiene EVALUACION_INFORMES.
+    it.each([
+      ['con EVALUACION_INFORMES', [Permission.EVALUACION_INFORMES], true],
+      ['sin EVALUACION_INFORMES', [Permission.RESOLUCION_CONVOCATORIAS], false],
+    ])(
+      '%s → findById con withReviewSummary según el permiso',
+      async (_caso, permisos, esperado) => {
+        meetingRepositoryMock.findById.mockResolvedValue(null);
+        await controller
+          .getMeeting('meet-001', lector(permisos))
+          .catch(() => undefined);
+        expect(meetingRepositoryMock.findById).toHaveBeenLastCalledWith(
+          'meet-001',
+          { withReviewSummary: esperado },
+        );
+      },
+    );
   });
 
   describe('downloadMeetingPdf', () => {
@@ -193,6 +221,7 @@ describe('MeetingsController (T017 / RF-09)', () => {
       status: 'PROGRAMADA',
       place: null,
       protocolCount: 0,
+      informesCount: 0,
       protocols: [],
     };
 
@@ -395,6 +424,7 @@ describe('MeetingsController (T017 / RF-09)', () => {
         meetingDate: new Date('2090-01-10T15:30:00.000Z'),
         place: null,
         protocolCount: 0,
+        informesCount: 2,
       };
       meetingRepositoryMock.findNextMeeting.mockResolvedValue(model);
       const result = await controller.getNextMeeting();
@@ -407,7 +437,7 @@ describe('MeetingsController (T017 / RF-09)', () => {
         fechaReunion: '2090-01-10T15:30:00.000Z',
         lugar: null,
         protocolosATratar: 0,
-        informesATratar: null,
+        informesATratar: 2,
       });
     });
 
