@@ -2119,7 +2119,7 @@ Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec
 | M7: `parseStorageKey` devuelve `INFORME_SEGUIMIENTO` para `reviews` | La clave de revisión cae en la regla del informe del investigador | E2E: 13 pruebas (flujo completo, lecturas, bandeja…); unitarias: «reconoce la revisión con protocolo, hito y asignación» y 8 más | E2E Tests: 13 failed, 4 passed, 17 total; unitarias Tests: 9 failed, 133 passed, 142 total |
 
 ### TSK-016-SG08e: Sección III, PDF de la convocatoria, lecturas y contadores
-- **Estado**: IMPLEMENTADA (16/12/2026, commit `1815b95`) — sin marcar [x]: faltan las cifras de la segunda pasada E2E (ver Resultados)
+- **Estado**: [x] HECHA (16/12/2026, commit `1815b95`) — `meetings` y `presidente-assignment` fallaron de forma intermitente una vez cada una al correr en serie y pasaron al repetirse solas (ver DT-34)
 - **ID tarea**: TSK-016-SG08e
 - **Requisito**: RF-09.2, RF-ALR.f.7 (spec v1.7.39, decisiones 61 a 66; decisión 53 absorbe la antigua SG08d)
 - **Prerequisito**: SG08b (informe agendado), SG08c (revisores) y SG08d (Anexo 19, v1.7.38)
@@ -2141,8 +2141,10 @@ Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec
 - **Resultados (16/12/2026, `ceish_test_db`, rama `feat/SG08e-seccion-iii-pdf`; commits `631189b` y `b7681d7` docs del spec, `7cbb310` arreglo del filtro del PDF, `4834b50` merge de `origin/dev` con DT-33, `1815b95` código y pruebas)**:
   - `npx tsc --noEmit` (usuaria): 2 errores, los de DT-31 (`test/reception-checklist-version.e2e-spec.ts`, idéntico a `origin/dev`); ninguno nuevo.
   - Unitarias (usuaria): 1554/1554.
-  - E2E, pasada 1 (usuaria, `--runInBand`): `meetings` falló 16/16 una vez (causa no identificada) y al repetirla sola pasó 16/16; las otras 10 pasaron: `meetings-pdf` 3/3, `meeting-pdf-real` 9/9, `meetings-con-informes` 23/23, `convocatoria-item-tipo` 15/15, `real-db-evaluations` 61/61, `follow-up-review-informe` 17/17, `presidente-assignment` 30/30, `evaluations-contract` 31/31, `risk-designation` 8/8, `peer-risk-concurrency` 3/3.
-  - E2E, pasada 2 (usuaria): reportada como `meetings` [x/16], `meetings-pdf` [x/3], `meeting-pdf-real` [x/9], `meetings-con-informes` [x/23], `convocatoria-item-tipo` [x/15], `real-db-evaluations` [x/61], `follow-up-review-informe` [x/17], `presidente-assignment` [x/30], `evaluations-contract` [x/31], `risk-designation` [x/8], `peer-risk-concurrency` [x/3]. Las cifras no se indicaron; queda por confirmar antes de marcar la tarea [x].
+  - E2E, pasada 1 (usuaria, `--runInBand`): `meetings` `16 failed` de 16; las otras 10 pasaron: `meetings-pdf` 3/3, `meeting-pdf-real` 9/9, `meetings-con-informes` 23/23, `convocatoria-item-tipo` 15/15, `real-db-evaluations` 61/61, `follow-up-review-informe` 17/17, `presidente-assignment` 30/30, `evaluations-contract` 31/31, `risk-designation` 8/8, `peer-risk-concurrency` 3/3.
+  - `meetings` sola, después de la pasada 1 (usuaria): 16/16.
+  - E2E, pasada 2 (usuaria, `--runInBand`): `meetings` 16/16, `meetings-pdf` 3/3, `meeting-pdf-real` 9/9, `meetings-con-informes` 23/23, `convocatoria-item-tipo` 15/15, `real-db-evaluations` 61/61, `follow-up-review-informe` 17/17, `presidente-assignment` `27 failed, 3 passed` de 30, `evaluations-contract` 31/31, `risk-designation` 8/8, `peer-risk-concurrency` 3/3.
+  - `presidente-assignment` sola, después de la pasada 2 (usuaria): 30/30.
   - `meetings-next` (usuaria, con `E2E_TEST_ACCOUNTS_PASSWORD`): 17/17.
   - Residuos en `ceish_test_db` (usuaria): 0 / 0 / 57.
   - Evidencia del defecto del PDF (decisión 61): con el filtro del adaptador vuelto temporalmente a `item.protocoloId !== null && item.protocoloId !== undefined`, `meeting-pdf-generator.adapter.spec` dio `Tests: 2 failed, 4 passed, 6 total`; fallan «con un informe agendado, la sección de protocolos del PDF NO debe listarlo» (`expect(callArg.protocols.map((p) => p.ceishCode)).toEqual(['CEISH-2026-010'])`, recibido además `'CEISH-2026-020'`, el informe) y «TSK-016-SG08e: los INFORME_SEGUIMIENTO van a informes (Sección III) con el rótulo del hito, en el orden del día». Restaurado editando; `git diff` vacío.
@@ -2165,7 +2167,7 @@ Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec
 
     Tras M11 y M12, `ceish_test_db` conserva `ANEXO_19` (1 fila) y la columna `evaluacion.asignaciones_informe.recomendacion` (1): el ROLLBACK de la prueba deshizo el `down()`. M10 no es detectable en E2E (el informe de la prueba está en una sola convocatoria); M6 también lo detecta `meetings.controller.spec` («con reunión → data con el contrato de la tarjeta»), medido en la sesión de implementación y no repetido el 16/12.
   - Archivos fuera de la lista de «Archivos afectados»: `test/real-db-evaluations.e2e-spec.ts` (claves `informesCount` y `revisionesResumen` en los contratos exactos de `GET /meetings` y `GET /meetings/:id`, con `revisionesResumen` null en PROTOCOLO, `protocolCount` 1 e `informesCount` 0) y `src/modules/evaluations/application/mappers/meeting.mapper.spec.ts` (fixtures y dos pruebas nuevas); ambos necesarios porque el contrato exacto cambia por las decisiones 63 y 64.
-  - Nota (`meetings`): en la pasada 1 de la usuaria falló 16/16 una vez sin causa identificada; repetida sola pasó 16/16.
+  - Nota (fallos intermitentes, DT-34): `meetings` (16 failed de 16 en la pasada 1) y `presidente-assignment` (27 failed de 30 en la pasada 2) fallaron una vez cada una al correr en serie con las otras suites sobre `ceish_test_db`, y pasaron al repetirse solas (16/16 y 30/30); en la otra pasada cada una pasó completa. Causa no identificada; registrada como DT-34. Corrige el dato de `1bfead2`, que daba por medida la repetición de `meetings` antes de que la usuaria la midiera.
   - Nota (`meeting-pdf-real` M5-01): falló una vez por tiempo en una corrida del agente durante la implementación; pasó 9/9 en las corridas de la usuaria.
   - Símbolos exportados nuevos: `RevisionesResumenModel`, `RecomendacionesResumenDto`, `RevisionesResumenDto`, `InformeHito`, `findInformeHitos` (extraído del método privado existente `findInformeDataForAgenda`, que ahora delega en él). Archivos nuevos: ninguno.
 
