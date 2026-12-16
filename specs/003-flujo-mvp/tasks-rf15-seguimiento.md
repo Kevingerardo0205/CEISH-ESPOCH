@@ -2119,7 +2119,7 @@ Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec
 | M7: `parseStorageKey` devuelve `INFORME_SEGUIMIENTO` para `reviews` | La clave de revisión cae en la regla del informe del investigador | E2E: 13 pruebas (flujo completo, lecturas, bandeja…); unitarias: «reconoce la revisión con protocolo, hito y asignación» y 8 más | E2E Tests: 13 failed, 4 passed, 17 total; unitarias Tests: 9 failed, 133 passed, 142 total |
 
 ### TSK-016-SG08e: Sección III, PDF de la convocatoria, lecturas y contadores
-- **Estado**: PENDIENTE
+- **Estado**: IMPLEMENTADA (16/12/2026, commit `1815b95`) — sin marcar [x]: faltan las cifras de la segunda pasada E2E (ver Resultados)
 - **ID tarea**: TSK-016-SG08e
 - **Requisito**: RF-09.2, RF-ALR.f.7 (spec v1.7.39, decisiones 61 a 66; decisión 53 absorbe la antigua SG08d)
 - **Prerequisito**: SG08b (informe agendado), SG08c (revisores) y SG08d (Anexo 19, v1.7.38)
@@ -2138,6 +2138,36 @@ Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec
   - Acción EDITAR: `test/meeting-pdf-real.e2e-spec.ts`, `test/meetings-pdf.e2e-spec.ts`, `test/meetings-next.e2e-spec.ts` (contrato exacto), `test/meetings-con-informes.e2e-spec.ts` (`GET /meetings/next` con protocolos e informes), `test/convocatoria-item-tipo.e2e-spec.ts` (`down()` de la migración 2000000000012, dos casos)
 - **Tests**: E2E de `meetings`, `meetings-pdf`, `meeting-pdf-real`, `meetings-con-informes`, `convocatoria-item-tipo`, `real-db-evaluations`, `follow-up-review-informe`; `meetings-next` requiere `E2E_TEST_ACCOUNTS_PASSWORD` y lo corre el usuario.
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; `npx jest` pasa; E2E indicados pasan dos veces; mutaciones de cada regla detectadas; `npx eslint` sin errores nuevos en archivos tocados.
+- **Resultados (16/12/2026, `ceish_test_db`, rama `feat/SG08e-seccion-iii-pdf`; commits `631189b` y `b7681d7` docs del spec, `7cbb310` arreglo del filtro del PDF, `4834b50` merge de `origin/dev` con DT-33, `1815b95` código y pruebas)**:
+  - `npx tsc --noEmit` (usuaria): 2 errores, los de DT-31 (`test/reception-checklist-version.e2e-spec.ts`, idéntico a `origin/dev`); ninguno nuevo.
+  - Unitarias (usuaria): 1554/1554.
+  - E2E, pasada 1 (usuaria, `--runInBand`): `meetings` falló 16/16 una vez (causa no identificada) y al repetirla sola pasó 16/16; las otras 10 pasaron: `meetings-pdf` 3/3, `meeting-pdf-real` 9/9, `meetings-con-informes` 23/23, `convocatoria-item-tipo` 15/15, `real-db-evaluations` 61/61, `follow-up-review-informe` 17/17, `presidente-assignment` 30/30, `evaluations-contract` 31/31, `risk-designation` 8/8, `peer-risk-concurrency` 3/3.
+  - E2E, pasada 2 (usuaria): reportada como `meetings` [x/16], `meetings-pdf` [x/3], `meeting-pdf-real` [x/9], `meetings-con-informes` [x/23], `convocatoria-item-tipo` [x/15], `real-db-evaluations` [x/61], `follow-up-review-informe` [x/17], `presidente-assignment` [x/30], `evaluations-contract` [x/31], `risk-designation` [x/8], `peer-risk-concurrency` [x/3]. Las cifras no se indicaron; queda por confirmar antes de marcar la tarea [x].
+  - `meetings-next` (usuaria, con `E2E_TEST_ACCOUNTS_PASSWORD`): 17/17.
+  - Residuos en `ceish_test_db` (usuaria): 0 / 0 / 57.
+  - Evidencia del defecto del PDF (decisión 61): con el filtro del adaptador vuelto temporalmente a `item.protocoloId !== null && item.protocoloId !== undefined`, `meeting-pdf-generator.adapter.spec` dio `Tests: 2 failed, 4 passed, 6 total`; fallan «con un informe agendado, la sección de protocolos del PDF NO debe listarlo» (`expect(callArg.protocols.map((p) => p.ceishCode)).toEqual(['CEISH-2026-010'])`, recibido además `'CEISH-2026-020'`, el informe) y «TSK-016-SG08e: los INFORME_SEGUIMIENTO van a informes (Sección III) con el rótulo del hito, en el orden del día». Restaurado editando; `git diff` vacío.
+  - Mutaciones: 12 de 12 detectadas, medidas el 16/12 (una suite o unitaria a la vez, E2E con `--runInBand`; cada una revertida editando y comprobada con `git diff -- src test` vacío):
+
+    | ID | Mutación | Suite | Prueba que falla | `Tests:` |
+    |---|---|---|---|---|
+    | M1 | Adaptador separa por `protocoloId != null` y no por `itemTipo` | E2E `meeting-pdf-real` (`-t M4-05`) | M4-05 (TSK-016-SG08e): PDF real en 4 secciones; el informe va en la III y no en la tabla de protocolos | 1 failed, 8 skipped, 9 total |
+    | M2 | Adaptador no pasa `informes` a `generateCallPdf` | unitaria `meeting-pdf-generator.adapter.spec` | TSK-016-SG08e: los INFORME_SEGUIMIENTO van a informes (Sección III) con el rótulo del hito, en el orden del día | 1 failed, 5 passed, 6 total |
+    | M3 | `generateCallPdf` ignora `informes` (lista vacía) | E2E `meeting-pdf-real` (`-t M4-0[56]`) | M4-05 (…); M4-06 (TSK-016-SG08e): solo informes → la Sección II dice «Sin puntos en esta sección» | 2 failed, 7 skipped, 9 total |
+    | M4 | Sección II vacía con el texto viejo «No se programaron protocolos para esta sesión.» | E2E `meeting-pdf-real` (`-t M4-0[56]`) | M4-06 (TSK-016-SG08e): solo informes → la Sección II dice «Sin puntos en esta sección» | 1 failed, 7 skipped, 1 passed, 9 total |
+    | M5 | `NEXT_MEETING_SQL` sin `AND cp.item_tipo = $4` en `protocolCount` | unitaria `meeting-typeorm.repository.spec` | TSK-016-SG08e: protocolos solo de ítems PROTOCOLO ($4) e informes distintos de INFORME_SEGUIMIENTO ($5) | 1 failed, 29 passed, 30 total |
+    | M6 | Mapper devuelve `informesATratar: null` | unitaria `meeting.mapper.spec` | devuelve exactamente los campos del contrato, con la fecha en ISO 8601; informesATratar 0 se mantiene en 0 (TSK-016-SG08e: ya no es null) | 2 failed, 29 passed, 31 total |
+    | M7 | `findById`: `protocolCount` = número total de ítems | unitaria `meeting-typeorm.repository.spec` | protocolCount cuenta solo PROTOCOLO e informesCount los INFORME_SEGUIMIENTO | 1 failed, 29 passed, 30 total |
+    | M8 | `findAll`: `protocolCount` = número total de ítems | unitaria `meeting-typeorm.repository.spec` | TSK-016-SG08e: protocolCount solo PROTOCOLO e informesCount los INFORME_SEGUIMIENTO | 1 failed, 29 passed, 30 total |
+    | M9 | Controlador pide siempre `withReviewSummary` | unitaria `meetings.controller.spec` | sin EVALUACION_INFORMES → findById con withReviewSummary según el permiso | 1 failed, 21 passed, 22 total |
+    | M10 | Resumen de revisiones sin filtrar por `convocatoria_id` | unitaria `meeting-typeorm.repository.spec` | con withReviewSummary: resumen por informe de la convocatoria, ceros sin asignaciones, null en PROTOCOLO | 1 failed, 29 passed, 30 total |
+    | M11 | `down()` de la 012 sin la guarda de datos de revisión | E2E `convocatoria-item-tipo` (`-t "down() de la migración 2000000000012"`) | aborta si una asignación tiene datos de revisión | 1 failed, 13 skipped, 1 passed, 15 total |
+    | M12 | `down()` de la 012 sin la guarda de referencias a `ANEXO_19` | E2E `convocatoria-item-tipo` (mismo filtro) | aborta si ANEXO_19 está referenciado (tipo_documento_estudio) | 1 failed, 13 skipped, 1 passed, 15 total |
+
+    Tras M11 y M12, `ceish_test_db` conserva `ANEXO_19` (1 fila) y la columna `evaluacion.asignaciones_informe.recomendacion` (1): el ROLLBACK de la prueba deshizo el `down()`. M10 no es detectable en E2E (el informe de la prueba está en una sola convocatoria); M6 también lo detecta `meetings.controller.spec` («con reunión → data con el contrato de la tarjeta»), medido en la sesión de implementación y no repetido el 16/12.
+  - Archivos fuera de la lista de «Archivos afectados»: `test/real-db-evaluations.e2e-spec.ts` (claves `informesCount` y `revisionesResumen` en los contratos exactos de `GET /meetings` y `GET /meetings/:id`, con `revisionesResumen` null en PROTOCOLO, `protocolCount` 1 e `informesCount` 0) y `src/modules/evaluations/application/mappers/meeting.mapper.spec.ts` (fixtures y dos pruebas nuevas); ambos necesarios porque el contrato exacto cambia por las decisiones 63 y 64.
+  - Nota (`meetings`): en la pasada 1 de la usuaria falló 16/16 una vez sin causa identificada; repetida sola pasó 16/16.
+  - Nota (`meeting-pdf-real` M5-01): falló una vez por tiempo en una corrida del agente durante la implementación; pasó 9/9 en las corridas de la usuaria.
+  - Símbolos exportados nuevos: `RevisionesResumenModel`, `RecomendacionesResumenDto`, `RevisionesResumenDto`, `InformeHito`, `findInformeHitos` (extraído del método privado existente `findInformeDataForAgenda`, que ahora delega en él). Archivos nuevos: ninguno.
 
 ---
 
