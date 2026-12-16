@@ -1372,6 +1372,22 @@
   - **Notas**: `protocoloDeRuta` se movió sin cambios a `src/shared/storage/domain/storage-key.ts` (exportada); la política la importa desde allí. Por lectura del código (sin prueba): un `reportPath` solo con espacios en un borrador se rechaza ahora con el 400 nuevo (`parseStorageKey` da `rule: null`); antes se guardaba.
   - **NO EJECUTADO**: los controles de datos en `ceish_test_db` (residuos y convocatorias huérfanas; no hay credenciales sin leer `.env`) y la suite E2E completa (la corre la usuaria).
 
+### Task TSK-015-DT09b - [ ] EN CURSO (regresión de TSK-015-DT09: borrador del dictamen rechazado; rama fix/evaluations-borrador-sin-clave desde dev d673de2)
+- **ID Único**: `TSK-015-DT09b`
+- **Requisito Relacionado**: `RF-17.6`, regla del informe del evaluador, viñeta «Borrador» (spec-003 v1.7.41, decisión 68).
+- **Regresión**: desde `3947932` (TSK-015-DT09) `assertReportPathOfProtocol` se llama en `submitEvaluation` también con `isDraft = true`. El frontend guarda el borrador del Anexo 9 con `reportPath: "draft"` (`evaluation-form.page.ts`), `parseStorageKey("draft")` no da `PROTOCOLO_EVALUACION` y `POST /evaluations/submit` responde `400` «La clave del informe no corresponde a este protocolo.» en cualquier protocolo. Antes de `3947932` el borrador se aceptaba y guardaba el texto literal `"draft"` en `ruta_informe_pdf` de `evaluacion.evaluaciones` y de `evaluacion.asignaciones_evaluacion`. No se detectó porque la prueba unitaria `borrador con clave de otro protocolo → 400 sin guardar nada` fijaba la validación en borradores y ninguna prueba enviaba un borrador con `"draft"` (la unitaria del borrador lo envía sin `reportPath`; la E2E de `resolutions-herencia-evaluadores-v2` tampoco lo envía).
+- **Decisiones de la usuaria (16/12/2026)**:
+  1. Con `isDraft = true` no se valida `reportPath`.
+  2. El borrador no escribe `ruta_informe_pdf` (ni en la evaluación ni en la asignación): queda la ruta que ya hubiera; nunca se guarda `"draft"`. Lo que lee esa columna (`createResolution`, `getObservationsForInvestigator`) solo usa asignaciones completadas, cuya ruta escribe el envío definitivo.
+  3. Con `isDraft` ausente o `false`, la validación no cambia (clave `PROTOCOLO_EVALUACION` del protocolo de la asignación; sin `reportPath`, el `400` propio).
+  4. El frontend no cambia.
+- **Archivos afectados** (ninguno nuevo):
+  - `src/modules/evaluations/application/services/evaluations.service.ts` — `MODIFICAR` (`submitEvaluation`: la guarda solo en el envío definitivo; el borrador no escribe `reportPath`).
+  - `src/modules/evaluations/application/services/evaluations-urgency.service.spec.ts` — `MODIFICAR` (la unitaria del borrador con clave ajena pasa a esperar que se acepte sin escribir la ruta).
+  - `test/real-db-evaluations.e2e-spec.ts` — `MODIFICAR` (describe nuevo con AppModule real sobre `ceish_test_db`).
+- **Tests**: E2E: borrador con `reportPath: "draft"` → 2xx, el borrador queda guardado y `ruta_informe_pdf` no es `"draft"`; envío definitivo con `"draft"` o con la clave de otro protocolo → 400 sin cambios; envío definitivo válido → 2xx. Mutaciones: volver a validar la clave en borradores; quitar la validación en el envío definitivo.
+- **Hecho cuando**: las pruebas pasan, las mutaciones se detectan, tsc no empeora (2 errores de DT-31), ESLint no empeora; real-db-evaluations, presidente-assignment, evaluations-contract, risk-designation y peer-risk-concurrency pasan dos veces (DT-32/DT-33); residuos 0 y convocatorias huérfanas sin cambio.
+
 ### Task TSK-015-DT14 - [x] COMPLETADO (DT-14, gravedad alta, conflicto de interés en la asignación inicial; rama fix/DT-14-conflicto-interes-asignacion; commit de código 892867c)
 - **ID Único**: `TSK-015-DT14`
 - **Requisito Relacionado**: `RF-14.16` (spec-003 v1.7.22). Amplía H5 (RF-14.14, hallazgo 17). Origen: `deuda-tecnica.md`, DT-14 (prueba `it.failing` de TSK-015-N30).
