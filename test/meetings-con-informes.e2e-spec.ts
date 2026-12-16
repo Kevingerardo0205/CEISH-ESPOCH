@@ -923,6 +923,8 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
           recomendacion: null,
           fechaEntregaRevision: null,
           rutaInformePdf: null,
+          // TSK-016-SG08f (v1.7.40): clave del PDF del investigador del informe asignado (no la observada).
+          rutaInformeInvestigador: claveActual,
           daysRemaining: expect.any(Number),
           isUrgent: false,
           isExpired: false,

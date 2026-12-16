@@ -1047,6 +1047,7 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
         recomendacion: string | null;
         fecha_entrega_revision: Date | null;
         ruta_informe_pdf: string | null;
+        ruta_archivo: string;
       }>
     >(
       `SELECT ai.id,
@@ -1061,7 +1062,8 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
               ai.estado_id,
               ai.recomendacion,
               ai.fecha_entrega_revision,
-              ai.ruta_informe_pdf
+              ai.ruta_informe_pdf,
+              ie.ruta_archivo
          FROM evaluacion.asignaciones_informe ai
          JOIN evaluacion.convocatorias c ON c.id = ai.convocatoria_id
          JOIN seguimiento.informes_entregados ie ON ie.id = ai.informe_entregado_id
@@ -1086,6 +1088,7 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
       recomendacion: r.recomendacion,
       fechaEntregaRevision: r.fecha_entrega_revision,
       rutaInformePdf: r.ruta_informe_pdf,
+      rutaInformeInvestigador: r.ruta_archivo,
     }));
   }
 }
