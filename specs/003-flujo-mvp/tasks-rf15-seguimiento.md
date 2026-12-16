@@ -2172,7 +2172,7 @@ Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec
   - Símbolos exportados nuevos: `RevisionesResumenModel`, `RecomendacionesResumenDto`, `RevisionesResumenDto`, `InformeHito`, `findInformeHitos` (extraído del método privado existente `findInformeDataForAgenda`, que ahora delega en él). Archivos nuevos: ninguno.
 
 ### TSK-016-SG08f: Clave del informe del investigador en la bandeja del evaluador
-- **Estado**: PENDIENTE
+- **Estado**: [x] HECHA (16/12/2026, commit `fc8838d`)
 - **ID tarea**: TSK-016-SG08f
 - **Requisito**: RF-15.2 «Bandeja» (spec v1.7.40, decisión 67)
 - **Prerequisito**: SG08c (bandeja y lectura del informe por el evaluador asignado), SG08d (filas entregadas)
@@ -2187,6 +2187,25 @@ Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec
 - **Tests**: unitaria con el campo nuevo; E2E follow-up-review-informe, meetings-con-informes, real-db-evaluations y storage-access.
 - **Mutaciones**: no seleccionar `ie.ruta_archivo` (campo `undefined`); devolver `ai.ruta_informe_pdf` en lugar de `ie.ruta_archivo`.
 - **Hecho cuando**: `npx tsc --noEmit` solo con los 2 errores de DT-31; `npx jest` pasa; las 4 E2E pasan dos veces; las 2 mutaciones detectadas.
+
+#### Resultados (2026-12-16)
+Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (spec v1.7.40 y esta tarea), `fc8838d` (código y pruebas).
+
+- **Cambio**: `ie.ruta_archivo` en el SELECT de `findFollowUpAssignmentsByEvaluatorId`, `ruta_archivo` en el tipo de la fila, `rutaInformeInvestigador: string` en `FollowUpAssignmentRow` y en el mapeo. Los demás campos no cambian. Sin archivos nuevos; sin símbolos exportados nuevos (solo una propiedad en una interfaz existente).
+- **Pruebas nuevas**: unitaria en `evaluation.typeorm.repository.spec.ts` («rutaInformeInvestigador = ie.ruta_archivo (clave INFORME_SEGUIMIENTO), distinta de rutaInformePdf (Anexo 19)»); dos E2E en `follow-up-review-informe` («SG08f: rutaInformeInvestigador = informes_entregados.ruta_archivo del informe asignado, en la pendiente y en la entregada»; «SG08f: con la clave de la bandeja, el evaluador asignado obtiene la URL (POST 201, GET 200); otro evaluador sin asignación → 404»); R7 de `meetings-con-informes` con `rutaInformeInvestigador: claveActual` en el contrato exacto.
+- **Nota (código de estado)**: `POST /api/storage/download-url` responde 201 (no tiene `@HttpCode(200)`; `storage-access` ya lo espera así), no 200. La prueba verifica POST 201 y además `GET /api/storage/download-url?key=` 200. No se tocó el controlador.
+- **tsc**: solo los 2 errores de DT-31 (`test/reception-checklist-version.e2e-spec.ts(328,33)` y `(328,37)`, TS18048), 2 pasadas.
+- **Unitarias**: `Test Suites: 94 passed, 94 total`; `Tests: 1555 passed, 1555 total`, 2 pasadas.
+- **E2E** (`--runInBand`, una suite a la vez, 2 pasadas con los mismos totales): follow-up-review-informe 19/19, meetings-con-informes 23/23, real-db-evaluations 61/61, storage-access 31/31.
+- **eslint** (5 archivos tocados): 0 errores, 0 advertencias, 2 pasadas.
+- **ceish_test_db**: 0 protocolos `ZZ_TEST_%`, 0 filas en `asignaciones_informe`, 0 convocatorias de 2093 y 2094; convocatorias huérfanas 57 (igual que antes).
+- **Nota (corrida descartada)**: en la primera corrida de M2, `meetings-con-informes` dio `Tests: 23 failed, 23 total`, todas con 403 al crear la convocatoria (`Expected: 201, Received: 403`), una causa ajena a la mutación. Se repitió la suite sola con M2 aplicada y falló solo R7 (fila de la tabla). Las 4 corridas de verificación posteriores pasaron 23/23.
+- **Mutaciones** (cada una revertida editando; `git diff --stat` después de cada reversión: `6 files changed, 125 insertions(+), 1 deletion(-)`, igual que antes; incluye `skills-lock.json`, que no es de esta tarea):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: sin `ie.ruta_archivo` en el SELECT | `rutaInformeInvestigador` queda `undefined` | unitaria «rutaInformeInvestigador = ie.ruta_archivo (clave INFORME_SEGUIMIENTO), distinta de rutaInformePdf (Anexo 19)»; E2E «SG08f: rutaInformeInvestigador = informes_entregados.ruta_archivo del informe asignado, en la pendiente y en la entregada» y «SG08f: con la clave de la bandeja, el evaluador asignado obtiene la URL (POST 201, GET 200); otro evaluador sin asignación → 404»; «R7: la bandeja nueva devuelve el informe; my-assignments no cambia» | unitaria `Tests: 1 failed, 16 passed, 17 total`; follow-up-review-informe `Tests: 2 failed, 17 passed, 19 total`; meetings-con-informes `Tests: 1 failed, 22 passed, 23 total` |
+| M2: `ai.ruta_informe_pdf AS ruta_archivo` en lugar de `ie.ruta_archivo` | Se devuelve la clave del Anexo 19 (null en las pendientes) | las mismas 4 pruebas que M1 | unitaria `Tests: 1 failed, 16 passed, 17 total`; follow-up-review-informe `Tests: 2 failed, 17 passed, 19 total`; meetings-con-informes (repetida sola) `Tests: 1 failed, 22 passed, 23 total` |
 
 ---
 
