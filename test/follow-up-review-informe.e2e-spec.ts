@@ -596,6 +596,63 @@ describe('SG08d — entrega del Anexo 19 por el evaluador (ceish_test_db)', () =
       });
     });
 
+    /** Clave del PDF del investigador tal como está en la base (`informes_entregados.ruta_archivo`). */
+    async function rutaArchivo(informeId: number): Promise<string> {
+      const [r] = await ds.query(
+        `SELECT ruta_archivo FROM seguimiento.informes_entregados WHERE id = $1`,
+        [informeId],
+      );
+      return r.ruta_archivo as string;
+    }
+
+    it('SG08f: rutaInformeInvestigador = informes_entregados.ruta_archivo del informe asignado, en la pendiente y en la entregada', async () => {
+      const res = await api()
+        .get('/api/evaluations/my-follow-up-assignments')
+        .set('Authorization', `Bearer ${tokens.EVA}`);
+
+      expect(res.status).toBe(200);
+      const [filaPendiente, filaEntregada] = res.body.data;
+      expect(filaPendiente.id).toBe(pendiente.asignacionId);
+      expect(filaPendiente.rutaInformeInvestigador).toBe(
+        await rutaArchivo(pendiente.informeId),
+      );
+      expect(filaEntregada.id).toBe(entregada.asignacionId);
+      expect(filaEntregada.rutaInformeInvestigador).toBe(
+        await rutaArchivo(entregada.informeId),
+      );
+      // No es la clave del Anexo 19 del evaluador.
+      expect(filaEntregada.rutaInformeInvestigador).not.toBe(
+        filaEntregada.rutaInformePdf,
+      );
+    });
+
+    it('SG08f: con la clave de la bandeja, el evaluador asignado obtiene la URL (POST 201, GET 200); otro evaluador sin asignación → 404', async () => {
+      const bandeja = await api()
+        .get('/api/evaluations/my-follow-up-assignments')
+        .set('Authorization', `Bearer ${tokens.EVA}`);
+      expect(bandeja.status).toBe(200);
+      const claves: string[] = bandeja.body.data.map(
+        (i: any) => i.rutaInformeInvestigador,
+      );
+      expect(claves).toHaveLength(2);
+      for (const key of claves) {
+        const viaPost = await post('/api/storage/download-url', tokens.EVA, {
+          key,
+        });
+        expect(viaPost.status).toBe(201);
+        expect(viaPost.body.data.downloadUrl).toBe('https://download.test/x');
+        const viaGet = await api()
+          .get(urlDescarga(key))
+          .set('Authorization', `Bearer ${tokens.EVA}`);
+        expect(viaGet.status).toBe(200);
+      }
+      // EVB no tiene asignación en el informe pendiente.
+      const ajeno = await post('/api/storage/download-url', tokens.EVB, {
+        key: claves[0],
+      });
+      expect(ajeno.status).toBe(404);
+    });
+
     it.each(['EVA', 'SEC', 'PRE'])(
       '%s (dueño, Secretaría, Presidencia) lee el PDF de la revisión → 200',
       async (key) => {

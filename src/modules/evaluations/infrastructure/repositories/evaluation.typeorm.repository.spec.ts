@@ -451,4 +451,55 @@ describe('EvaluationTypeOrmRepository (TSK-002-08)', () => {
       expect(args).toEqual([[6, 7, 26, 27], 'CANCELADA']);
     });
   });
+
+  describe('findFollowUpAssignmentsByEvaluatorId (TSK-016-SG08f)', () => {
+    it('rutaInformeInvestigador = ie.ruta_archivo (clave INFORME_SEGUIMIENTO), distinta de rutaInformePdf (Anexo 19)', async () => {
+      const base = {
+        informe_entregado_id: '31',
+        convocatoria_id: 'c-1',
+        numero_convocatoria: 'CEISH-2099-001',
+        codigo_ceish: 'ZZ-1',
+        titulo: 'Protocolo de prueba',
+        tipo_hito: 'INFORME_AVANCE',
+        numero_secuencia: '1',
+        fecha_limite: '2099-01-10',
+        ruta_archivo: 'protocols/5/follow-up/12/aaaa.pdf',
+      };
+      const query = jest.fn().mockResolvedValue([
+        {
+          ...base,
+          id: '1',
+          estado_id: 6,
+          recomendacion: null,
+          fecha_entrega_revision: null,
+          ruta_informe_pdf: null,
+        },
+        {
+          ...base,
+          id: '2',
+          estado_id: 7,
+          recomendacion: 'APROBADO',
+          fecha_entrega_revision: new Date('2099-01-05T15:00:00Z'),
+          ruta_informe_pdf: 'protocols/5/follow-up/12/reviews/2.pdf',
+        },
+      ]);
+      (dataSourceMock as any).query = query;
+
+      const rows = await repository.findFollowUpAssignmentsByEvaluatorId(40);
+
+      const [sql, args] = query.mock.calls[0];
+      expect(sql).toContain('ie.ruta_archivo');
+      expect(args).toEqual([40, 6, 7]);
+      expect(rows.map((r) => [r.entregado, r.rutaInformeInvestigador])).toEqual(
+        [
+          [false, 'protocols/5/follow-up/12/aaaa.pdf'],
+          [true, 'protocols/5/follow-up/12/aaaa.pdf'],
+        ],
+      );
+      expect(rows.map((r) => r.rutaInformePdf)).toEqual([
+        null,
+        'protocols/5/follow-up/12/reviews/2.pdf',
+      ]);
+    });
+  });
 });

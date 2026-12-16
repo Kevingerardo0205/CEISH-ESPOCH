@@ -244,6 +244,11 @@ export interface FollowUpAssignmentRow {
   fechaEntregaRevision: Date | null;
   /** Clave de storage del PDF de la revisión (regla REVISION_INFORME). */
   rutaInformePdf: string | null;
+  /**
+   * TSK-016-SG08f: clave de storage del PDF del informe del investigador
+   * (regla INFORME_SEGUIMIENTO, `informes_entregados.ruta_archivo`, NOT NULL).
+   */
+  rutaInformeInvestigador: string;
 }
 
 export interface ReplenishmentContext {
