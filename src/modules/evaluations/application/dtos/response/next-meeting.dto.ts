@@ -32,19 +32,17 @@ export class NextMeetingDto {
   @ApiProperty({
     example: 3,
     description:
-      'Protocolos distintos del orden del día (sin filas eliminadas); 0 si no hay.',
+      'Protocolos distintos de los ítems PROTOCOLO del orden del día (sin filas eliminadas); 0 si no hay.',
   })
   protocolosATratar!: number;
 
   @ApiProperty({
-    type: Number,
-    nullable: true,
-    example: null,
+    example: 1,
     description:
-      'Siempre null: los informes de seguimiento (Sección III) no se pueden agendar hasta RF-15 ' +
-      '(POST /evaluations/meetings responde SEGUIMIENTO_NO_DISPONIBLE). null = no disponible, no cero.',
+      'Informes distintos de los ítems INFORME_SEGUIMIENTO (Sección III, sin filas eliminadas); ' +
+      '0 si no hay (TSK-016-SG08e, decisión 64).',
   })
-  informesATratar!: null;
+  informesATratar!: number;
 }
 
 /** Envelope de GET /evaluations/meetings/next; data es null si no hay reunión próxima. */

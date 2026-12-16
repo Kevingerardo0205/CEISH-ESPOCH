@@ -34,6 +34,7 @@ function toAgendaItem(item: AgendaProtocolModel): AgendaProtocolDto {
     tipoHito: item.tipoHito ?? null,
     numeroSecuencia: item.numeroSecuencia ?? null,
     tipoPuntoAgenda: item.tipoPuntoAgenda ?? null,
+    revisionesResumen: item.revisionesResumen ?? null,
   };
 }
 
@@ -49,6 +50,7 @@ export function toSummary(model: MeetingSummaryModel): MeetingSummaryDto {
     place: model.place,
     agendaPdfUrl: meetingPdfUrl(model.id),
     protocolCount: model.protocolCount,
+    informesCount: model.informesCount,
   };
 }
 
@@ -82,10 +84,9 @@ export function toNextMeeting(model: NextMeetingModel): NextMeetingDto {
         }
       : null,
     protocolosATratar: model.protocolCount,
-    informesATratar: null,
+    informesATratar: model.informesCount,
   };
 }
-// informesATratar se calcula en el controlador / query si se desea: se mantiene null por ahora
 
 export function toDetail(model: MeetingDetailModel): MeetingDetailDto {
   return {

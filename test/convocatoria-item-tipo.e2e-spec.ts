@@ -9,6 +9,8 @@
  * - saveMeetingWithAtomicNumber graba item_tipo = 'PROTOCOLO'.
  * - down() aborta con filas INFORME_SEGUIMIENTO (en transacción con ROLLBACK).
  * - DT-32: down() de la 2000000000011 aborta con filas en asignaciones_informe (ídem).
+ * - TSK-016-SG08e: down() de la 2000000000012 aborta con datos de revisión o con ANEXO_19
+ *   referenciado (ídem).
  * Solo ceish_test_db.
  */
 
@@ -37,7 +39,7 @@ if (process.env.TEST_DB_PASSWORD)
 import { randomBytes } from 'crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryRunner } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { IEmailServicePort } from '../src/modules/notifications/domain/ports/email.service.port';
 import { AuditService } from '../src/modules/audit/application/services/audit.service';
@@ -45,6 +47,7 @@ import { IStorageService } from '../src/shared/storage/domain/ports/storage.serv
 import type { IMeetingRepositoryPort } from '../src/modules/evaluations/domain/ports/meeting-repository.port';
 import { ConvocatoriaItemTipoInformes2000000000010 } from '../src/migrations/2000000000010-ConvocatoriaItemTipoInformes';
 import { CreateAsignacionesInforme2000000000011 } from '../src/migrations/2000000000011-CreateAsignacionesInforme';
+import { RevisionInformeAnexo192000000000012 } from '../src/migrations/2000000000012-RevisionInformeAnexo19';
 
 const PREFIX = 'ZZ_TEST_SG08A_';
 const EMAIL_DOMAIN = '@e2e-sg08a.test';
@@ -464,6 +467,76 @@ describe('SG08a — convocatoria_protocolos admite informes de seguimiento (ceis
           `SELECT to_regclass('evaluacion.asignaciones_informe')::text AS tabla`,
         );
         expect(tabla).toBe('evaluacion.asignaciones_informe');
+      } finally {
+        await qr.rollbackTransaction();
+        await qr.release();
+      }
+    });
+  });
+
+  // TSK-016-SG08e (decisión 66): guardas de down() de la 2000000000012 (TSK-016-SG08d).
+  describe('down() de la migración 2000000000012 (transacción con ROLLBACK)', () => {
+    const migration = new RevisionInformeAnexo192000000000012();
+
+    /** Columnas de revisión que down() borraría si no abortara. */
+    async function columnasRevision(qr: QueryRunner): Promise<string[]> {
+      const filas: Array<{ column_name: string }> = await qr.query(
+        `SELECT column_name FROM information_schema.columns
+          WHERE table_schema = 'evaluacion' AND table_name = 'asignaciones_informe'
+            AND column_name IN ('ruta_informe_pdf', 'recomendacion',
+                                'observaciones_evaluador', 'fecha_entrega_revision')
+          ORDER BY column_name`,
+      );
+      return filas.map((f) => f.column_name);
+    }
+
+    const COLUMNAS = [
+      'fecha_entrega_revision',
+      'observaciones_evaluador',
+      'recomendacion',
+      'ruta_informe_pdf',
+    ];
+
+    it('aborta si una asignación tiene datos de revisión', async () => {
+      const qr = ds.createQueryRunner();
+      await qr.connect();
+      await qr.startTransaction();
+      try {
+        await qr.query(
+          `INSERT INTO evaluacion.asignaciones_informe
+             (informe_entregado_id, convocatoria_id, evaluador_id, fecha_limite, fecha_limite_ts,
+              recomendacion)
+           VALUES ($1, $2, $3, CURRENT_DATE + 10, NOW() + interval '10 days', 'APROBADO')`,
+          [informeId, convocatoriaId, usuarioId],
+        );
+        await expect(migration.down(qr)).rejects.toThrow(
+          /SG08d: 1 asignación\(es\) con datos de revisión/,
+        );
+        expect(await columnasRevision(qr)).toEqual(COLUMNAS);
+      } finally {
+        await qr.rollbackTransaction();
+        await qr.release();
+      }
+    });
+
+    it('aborta si ANEXO_19 está referenciado (tipo_documento_estudio)', async () => {
+      const qr = ds.createQueryRunner();
+      await qr.connect();
+      await qr.startTransaction();
+      try {
+        await qr.query(
+          `INSERT INTO catalogos.tipo_documento_estudio (tipo_documento_id, tipo_estudio_id)
+           SELECT id, $1 FROM catalogos.tipos_documento WHERE codigo_anexo = 'ANEXO_19'`,
+          [TIPO_IO],
+        );
+        await expect(migration.down(qr)).rejects.toThrow(
+          /SG08d: 1 fila\(s\) referencian el tipo de documento ANEXO_19/,
+        );
+        expect(await columnasRevision(qr)).toEqual(COLUMNAS);
+        const [{ n }] = await qr.query(
+          `SELECT count(*)::int AS n FROM catalogos.tipos_documento WHERE codigo_anexo = 'ANEXO_19'`,
+        );
+        expect(n).toBe(1);
       } finally {
         await qr.rollbackTransaction();
         await qr.release();

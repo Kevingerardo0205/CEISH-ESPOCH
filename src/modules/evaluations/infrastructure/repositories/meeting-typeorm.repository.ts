@@ -27,6 +27,7 @@ import {
   MeetingPlaceFullModel,
   AgendaProtocolModel,
   NextMeetingEntity,
+  RevisionesResumenModel,
 } from '../../domain/entities/meeting.entity';
 import {
   ConvocatoriaOrmEntity,
@@ -57,6 +58,7 @@ import { toSafeDate } from '../../../../shared/utils/to-safe-date.util';
 import {
   TipoHitoSeguimiento,
   EstadoHitoSeguimiento,
+  PronunciamientoInformeSeguimiento,
 } from '../../../follow-up/domain/agenda-entregable.enums';
 
 /** Asignaciones activas de una versión (RF-12.7 c.2), movidas a dominio en TSK-015-N27-3. */
@@ -100,12 +102,15 @@ interface NextMeetingRow {
   placeIsVirtual: boolean | null;
   placeLink: string | null;
   protocolCount: number | string;
+  informesCount: number | string;
 }
 
 /**
  * Próxima reunión (RF-ALR.f.7, TSK-015-N07). El inicio del día se calcula en la base:
  * medianoche de hoy en America/Guayaquil a partir de NOW(). Los protocolos se cuentan por
  * protocolo distinto y sin las filas con eliminado_en (columna que la entidad no mapea).
+ * TSK-016-SG08e (decisión 64): los protocolos solo entre los ítems PROTOCOLO ($4) y los informes
+ * por informe distinto entre los ítems INFORME_SEGUIMIENTO ($5).
  */
 const NEXT_MEETING_SQL = `
   SELECT
@@ -123,7 +128,15 @@ const NEXT_MEETING_SQL = `
       FROM evaluacion.convocatoria_protocolos cp
       WHERE cp.convocatoria_id = c.id
         AND cp.eliminado_en IS NULL
-    )::int AS "protocolCount"
+        AND cp.item_tipo = $4
+    )::int AS "protocolCount",
+    (
+      SELECT COUNT(DISTINCT cp.informe_entregado_id)
+      FROM evaluacion.convocatoria_protocolos cp
+      WHERE cp.convocatoria_id = c.id
+        AND cp.eliminado_en IS NULL
+        AND cp.item_tipo = $5
+    )::int AS "informesCount"
   FROM evaluacion.convocatorias c
   LEFT JOIN evaluacion.lugares l ON l.id = c.lugar_id
   WHERE c.estado IN ($1, $2)
@@ -139,6 +152,47 @@ const TIPO_HITO_A_AGENDA_ITEM: Record<TipoHitoSeguimiento, AgendaItemType> = {
   [TipoHitoSeguimiento.INFORME_AVANCE]: AgendaItemType.INFORME_AVANCE,
   [TipoHitoSeguimiento.INFORME_FINAL]: AgendaItemType.INFORME_FIN,
 };
+
+/** Tipo de hito y número de secuencia de un informe entregado. */
+export interface InformeHito {
+  tipoHito: string;
+  numeroSecuencia: number;
+}
+
+/**
+ * TSK-016-SG08b (extraída en SG08e para el PDF): tipo de hito y número de secuencia de los
+ * informes dados, en una sola consulta (sin relación TypeORM).
+ */
+export async function findInformeHitos(
+  dataSource: DataSource,
+  ids: number[],
+): Promise<Map<number, InformeHito>> {
+  if (!ids.length) return new Map();
+  const rows = await dataSource.query<
+    Array<{ id: number; tipo_hito: string; numero_secuencia: number }>
+  >(
+    `SELECT ie.id::int AS id, ae.tipo_hito, ae.numero_secuencia::int AS numero_secuencia
+       FROM seguimiento.informes_entregados ie
+       JOIN seguimiento.agenda_entregables ae ON ae.id = ie.agenda_entregable_id
+      WHERE ie.id = ANY($1)`,
+    [ids],
+  );
+  return new Map(
+    rows.map((r) => [
+      r.id,
+      { tipoHito: r.tipo_hito, numeroSecuencia: r.numero_secuencia },
+    ]),
+  );
+}
+
+/** TSK-016-SG08e (decisión 63): resumen de un informe sin asignaciones de revisión. */
+function revisionesResumenVacio(): RevisionesResumenModel {
+  return {
+    total: 0,
+    entregadas: 0,
+    recomendaciones: { APROBADO: 0, OBSERVADO: 0, CIERRE_DEFINITIVO: 0 },
+  };
+}
 
 @Injectable()
 export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
@@ -174,8 +228,10 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
    */
   private mapAgendaItem(
     cp: ConvocatoriaProtocoloOrmEntity,
-    informeData?: Map<number, { tipoHito: string; numeroSecuencia: number }>,
+    informeData?: Map<number, InformeHito>,
+    revisiones?: Map<number, RevisionesResumenModel>,
   ): AgendaProtocolModel {
+    const itemTipo = cp.itemTipo ?? ConvocatoriaItemTipo.PROTOCOLO;
     const data =
       cp.informeEntregadoId != null
         ? (informeData?.get(cp.informeEntregadoId) ?? null)
@@ -195,12 +251,30 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       studyType: cp.protocolo?.studyType?.name ?? null,
       investigatorName: cp.protocolo?.principalInvestigator?.fullName ?? null,
       normativeDeadline: toSafeDate(cp.fechaPlazoNormativo),
-      itemTipo: cp.itemTipo ?? ConvocatoriaItemTipo.PROTOCOLO,
+      itemTipo,
       informeEntregadoId: cp.informeEntregadoId ?? null,
       tipoHito,
       numeroSecuencia: data?.numeroSecuencia ?? null,
       tipoPuntoAgenda: tipoPuntoAgenda ?? null,
+      // TSK-016-SG08e (decisión 63): sin el mapa (lector sin EVALUACION_INFORMES) o PROTOCOLO → null;
+      // informe sin asignaciones → ceros.
+      revisionesResumen:
+        revisiones &&
+        itemTipo === ConvocatoriaItemTipo.INFORME_SEGUIMIENTO &&
+        cp.informeEntregadoId != null
+          ? (revisiones.get(cp.informeEntregadoId) ?? revisionesResumenVacio())
+          : null,
     };
+  }
+
+  /** TSK-016-SG08e (decisión 64): filas del orden del día de un tipo de ítem. */
+  private contarItems(
+    items: ConvocatoriaProtocoloOrmEntity[] | undefined,
+    tipo: ConvocatoriaItemTipo,
+  ): number {
+    return (items ?? []).filter(
+      (cp) => (cp.itemTipo ?? ConvocatoriaItemTipo.PROTOCOLO) === tipo,
+    ).length;
   }
 
   async saveMeetingWithAtomicNumber(
@@ -570,7 +644,10 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
     }));
   }
 
-  async findById(id: string): Promise<MeetingDetailEntity | null> {
+  async findById(
+    id: string,
+    options?: { withReviewSummary?: boolean },
+  ): Promise<MeetingDetailEntity | null> {
     const repo = this.dataSource.getRepository(ConvocatoriaOrmEntity);
     const orm = await repo.findOne({
       where: { id },
@@ -592,6 +669,9 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
     const informeData = await this.findInformeDataForAgenda(
       orm.convocatoriaProtocolos ?? [],
     );
+    const revisiones = options?.withReviewSummary
+      ? await this.findRevisionesResumen(orm.id)
+      : undefined;
     return {
       id: orm.id,
       meetingNumber: orm.numeroConvocatoria,
@@ -601,11 +681,68 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       evalSubmissionDeadline: toSafeDate(orm.fechaEntregaEvaluacion),
       status: orm.estado,
       place: orm.lugar ? this.mapPlace(orm.lugar) : null,
-      protocolCount: orm.convocatoriaProtocolos?.length ?? 0,
+      protocolCount: this.contarItems(
+        orm.convocatoriaProtocolos,
+        ConvocatoriaItemTipo.PROTOCOLO,
+      ),
+      informesCount: this.contarItems(
+        orm.convocatoriaProtocolos,
+        ConvocatoriaItemTipo.INFORME_SEGUIMIENTO,
+      ),
       protocols: (orm.convocatoriaProtocolos ?? []).map((cp) =>
-        this.mapAgendaItem(cp, informeData),
+        this.mapAgendaItem(cp, informeData, revisiones),
       ),
     };
+  }
+
+  /**
+   * TSK-016-SG08e (decisión 63): por informe de la convocatoria, asignaciones de revisión, las
+   * entregadas (7 COMPLETADO) y las recomendaciones entregadas, en una sola consulta.
+   */
+  private async findRevisionesResumen(
+    convocatoriaId: string,
+  ): Promise<Map<number, RevisionesResumenModel>> {
+    const rows = await this.dataSource.query<
+      Array<{
+        informe_entregado_id: number;
+        total: number;
+        entregadas: number;
+        aprobado: number;
+        observado: number;
+        cierre: number;
+      }>
+    >(
+      `SELECT ai.informe_entregado_id::int AS informe_entregado_id,
+              count(*)::int AS total,
+              count(*) FILTER (WHERE ai.estado_id = $2)::int AS entregadas,
+              count(*) FILTER (WHERE ai.recomendacion = $3)::int AS aprobado,
+              count(*) FILTER (WHERE ai.recomendacion = $4)::int AS observado,
+              count(*) FILTER (WHERE ai.recomendacion = $5)::int AS cierre
+         FROM evaluacion.asignaciones_informe ai
+        WHERE ai.convocatoria_id = $1
+        GROUP BY ai.informe_entregado_id`,
+      [
+        convocatoriaId,
+        AssignmentStatus.COMPLETED,
+        PronunciamientoInformeSeguimiento.APROBADO,
+        PronunciamientoInformeSeguimiento.OBSERVADO,
+        PronunciamientoInformeSeguimiento.CIERRE_DEFINITIVO,
+      ],
+    );
+    return new Map(
+      rows.map((r) => [
+        Number(r.informe_entregado_id),
+        {
+          total: Number(r.total),
+          entregadas: Number(r.entregadas),
+          recomendaciones: {
+            APROBADO: Number(r.aprobado),
+            OBSERVADO: Number(r.observado),
+            CIERRE_DEFINITIVO: Number(r.cierre),
+          },
+        },
+      ]),
+    );
   }
 
   /**
@@ -614,25 +751,12 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
    */
   private async findInformeDataForAgenda(
     items: ConvocatoriaProtocoloOrmEntity[],
-  ): Promise<Map<number, { tipoHito: string; numeroSecuencia: number }>> {
-    const ids = items
-      .map((cp) => cp.informeEntregadoId)
-      .filter((id): id is number => id != null);
-    if (!ids.length) return new Map();
-    const rows = await this.dataSource.query<
-      Array<{ id: number; tipo_hito: string; numero_secuencia: number }>
-    >(
-      `SELECT ie.id::int AS id, ae.tipo_hito, ae.numero_secuencia::int AS numero_secuencia
-         FROM seguimiento.informes_entregados ie
-         JOIN seguimiento.agenda_entregables ae ON ae.id = ie.agenda_entregable_id
-        WHERE ie.id = ANY($1)`,
-      [ids],
-    );
-    return new Map(
-      rows.map((r) => [
-        r.id,
-        { tipoHito: r.tipo_hito, numeroSecuencia: r.numero_secuencia },
-      ]),
+  ): Promise<Map<number, InformeHito>> {
+    return findInformeHitos(
+      this.dataSource,
+      items
+        .map((cp) => cp.informeEntregadoId)
+        .filter((id): id is number => id != null),
     );
   }
 
@@ -669,7 +793,14 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       evalSubmissionDeadline: toSafeDate(orm.fechaEntregaEvaluacion),
       status: orm.estado,
       place: orm.lugar ? this.mapPlace(orm.lugar) : null,
-      protocolCount: orm.convocatoriaProtocolos?.length ?? 0,
+      protocolCount: this.contarItems(
+        orm.convocatoriaProtocolos,
+        ConvocatoriaItemTipo.PROTOCOLO,
+      ),
+      informesCount: this.contarItems(
+        orm.convocatoriaProtocolos,
+        ConvocatoriaItemTipo.INFORME_SEGUIMIENTO,
+      ),
     }));
     return { items, total, page, limit };
   }
@@ -681,6 +812,8 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
         ConvocatoriaStatus.PROGRAMADA,
         ConvocatoriaStatus.EN_CURSO,
         ENTREGA_EVALUACION_ZONA_HORARIA,
+        ConvocatoriaItemTipo.PROTOCOLO,
+        ConvocatoriaItemTipo.INFORME_SEGUIMIENTO,
       ],
     );
     const row = rows[0];
@@ -700,6 +833,7 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
           }
         : null,
       protocolCount: Number(row.protocolCount),
+      informesCount: Number(row.informesCount),
     };
   }
 

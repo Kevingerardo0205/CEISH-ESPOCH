@@ -52,6 +52,8 @@ const meetingRepositoryMock: IMeetingRepositoryPort = {
         status: 'PROGRAMADA',
         place: null,
         protocolCount: 0,
+        // TSK-016-SG08e: campo aditivo del detalle.
+        informesCount: 0,
         protocols: [],
       });
     }

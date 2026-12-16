@@ -13,6 +13,7 @@ import {
   Inject,
   NotFoundException,
   GoneException,
+  Req,
   Res,
   StreamableFile,
   ParseUUIDPipe,
@@ -68,6 +69,7 @@ import { Permissions } from '../../../../shared/decorators/permissions.decorator
 import { Permission } from '../../../../shared/enums/permission.enum';
 import { Audit } from '../../../../shared/decorators/audit.decorator';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
+import type { JwtPayload } from '../../../auth/infrastructure/strategies/jwt.strategy';
 import type { IMeetingRepositoryPort } from '../../domain/ports/meeting-repository.port';
 import type { IMeetingPdfGeneratorPort } from '../../domain/ports/meeting-pdf-generator.port';
 
@@ -314,7 +316,7 @@ export class MeetingsController {
     summary: 'Próxima reunión del comité (SECRETARIA y PRESIDENTE)',
     description:
       'Convocatoria PROGRAMADA o EN_CURSO más cercana desde el inicio de hoy en America/Guayaquil. ' +
-      'data es null si no hay ninguna; informesATratar es null hasta RF-15.',
+      'data es null si no hay ninguna; informesATratar cuenta los informes de la Sección III.',
   })
   @ApiOkResponse({ type: NextMeetingResponseDto })
   async getNextMeeting(): Promise<{
@@ -398,8 +400,16 @@ export class MeetingsController {
     summary: 'Obtener detalle estructurado de una convocatoria por ID',
   })
   @ApiOkResponse({ type: MeetingDetailResponseDto })
-  async getMeeting(@Param('id', ParseUUIDPipe) id: string) {
-    const meeting = await this.meetingRepository.findById(id);
+  async getMeeting(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request & { user: JwtPayload },
+  ) {
+    // TSK-016-SG08e (decisión 63): revisionesResumen solo para quien tiene EVALUACION_INFORMES.
+    const meeting = await this.meetingRepository.findById(id, {
+      withReviewSummary: (req.user?.permissions ?? []).includes(
+        Permission.EVALUACION_INFORMES,
+      ),
+    });
     if (!meeting) {
       throw new NotFoundException(`Convocatoria con ID ${id} no encontrada.`);
     }

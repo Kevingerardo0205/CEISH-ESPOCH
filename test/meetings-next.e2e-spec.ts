@@ -2,6 +2,8 @@
 
 /**
  * TSK-015-N07 — spec-003 RF-ALR.f.7 (v1.5.3): GET /api/evaluations/meetings/next.
+ * TSK-016-SG08e (v1.7.39): informesATratar es un número; el caso con informes está en
+ * meetings-con-informes.e2e-spec.ts.
  *
  * Guards reales y login real:
  * - secretaria@test.com y presidente@test.com con la contraseña de E2E_TEST_ACCOUNTS_PASSWORD
@@ -511,7 +513,8 @@ describe('TSK-015-N07 — GET /api/evaluations/meetings/next (ceish_test_db)', (
       expect(res.body.data.protocolosATratar).toBe(2);
     });
 
-    it('sin protocolos → 0; informesATratar null; lugar null; contrato exacto', async () => {
+    // TSK-016-SG08e (decisión 65): informesATratar pasa de null a número real (0 sin informes).
+    it('sin protocolos ni informes → 0 y 0; lugar null; contrato exacto', async () => {
       const convId = await insertMeeting({
         num: 'VACIA',
         fechaSql: `'2090-01-01T14:00:00Z'`,
@@ -526,7 +529,7 @@ describe('TSK-015-N07 — GET /api/evaluations/meetings/next (ceish_test_db)', (
         fechaReunion: '2090-01-01T14:00:00.000Z',
         lugar: null,
         protocolosATratar: 0,
-        informesATratar: null,
+        informesATratar: 0,
       });
     });
 
@@ -547,7 +550,7 @@ describe('TSK-015-N07 — GET /api/evaluations/meetings/next (ceish_test_db)', (
         esVirtual: true,
         enlaceReunion: 'https://meet.example.test/zz-nxt',
       });
-      expect(res.body.data.informesATratar).toBeNull();
+      expect(res.body.data.informesATratar).toBe(0);
     });
   });
 });
