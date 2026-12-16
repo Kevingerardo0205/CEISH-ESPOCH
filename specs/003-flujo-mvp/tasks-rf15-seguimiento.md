@@ -2171,6 +2171,23 @@ Rama `feat/SG08d-revision-anexo19` desde `dev` b6167dc. Commits: `118f135` (spec
   - Nota (`meeting-pdf-real` M5-01): falló una vez por tiempo en una corrida del agente durante la implementación; pasó 9/9 en las corridas de la usuaria.
   - Símbolos exportados nuevos: `RevisionesResumenModel`, `RecomendacionesResumenDto`, `RevisionesResumenDto`, `InformeHito`, `findInformeHitos` (extraído del método privado existente `findInformeDataForAgenda`, que ahora delega en él). Archivos nuevos: ninguno.
 
+### TSK-016-SG08f: Clave del informe del investigador en la bandeja del evaluador
+- **Estado**: PENDIENTE
+- **ID tarea**: TSK-016-SG08f
+- **Requisito**: RF-15.2 «Bandeja» (spec v1.7.40, decisión 67)
+- **Prerequisito**: SG08c (bandeja y lectura del informe por el evaluador asignado), SG08d (filas entregadas)
+- **Rama**: `feat/SG08f-ruta-informe-bandeja` desde `dev`
+- **Descripción**: `GET /api/evaluations/my-follow-up-assignments` agrega `rutaInformeInvestigador` (clave `INFORME_SEGUIMIENTO` del informe asignado, `seguimiento.informes_entregados.ruta_archivo`, NOT NULL) en las filas pendientes y en las entregadas, para que el evaluador descargue el PDF del investigador con `POST /api/storage/download-url`. No es `rutaInformePdf` (Anexo 19 del evaluador). Cambio aditivo; la política de storage no cambia (SG08c ya permite la lectura al evaluador asignado). El frontend (F12) espera `rutaInformeInvestigador: string`.
+- **Archivos afectados**:
+  - Acción EDITAR: `src/modules/evaluations/domain/ports/evaluation.repository.port.ts` (`FollowUpAssignmentRow.rutaInformeInvestigador`)
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/repositories/evaluation.typeorm.repository.ts` (`findFollowUpAssignmentsByEvaluatorId`: `ie.ruta_archivo` en el SELECT y en el mapeo)
+  - Acción EDITAR: prueba unitaria del repositorio o del servicio con el campo nuevo
+  - Acción EDITAR: `test/follow-up-review-informe.e2e-spec.ts` (bandeja con la clave en fila pendiente y entregada; descarga 200 del asignado y 404 de otro evaluador)
+  - Acción EDITAR: `test/meetings-con-informes.e2e-spec.ts` (R7, contrato exacto de la bandeja)
+- **Tests**: unitaria con el campo nuevo; E2E follow-up-review-informe, meetings-con-informes, real-db-evaluations y storage-access.
+- **Mutaciones**: no seleccionar `ie.ruta_archivo` (campo `undefined`); devolver `ai.ruta_informe_pdf` en lugar de `ie.ruta_archivo`.
+- **Hecho cuando**: `npx tsc --noEmit` solo con los 2 errores de DT-31; `npx jest` pasa; las 4 E2E pasan dos veces; las 2 mutaciones detectadas.
+
 ---
 
 ### TSK-016-SG09: Pronunciamiento del pleno sobre informe de seguimiento
