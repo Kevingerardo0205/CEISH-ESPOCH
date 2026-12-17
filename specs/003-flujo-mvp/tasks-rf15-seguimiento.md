@@ -1834,6 +1834,23 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
+### TSK-016-SG03b: Backfill de la agenda de los protocolos ya aprobados
+- **Estado**: PENDIENTE (rama `chore/SG03b-backfill-agenda-seguimiento`)
+- **Prerequisito**: SG03. No confundir con TSK-016-SG01b (selector de periodicidad, frontend).
+- **Descripción**: comando de consola que crea la agenda de seguimiento de los protocolos en estado 17 que no la tienen, reutilizando `GenerateScheduleUseCase`. Por defecto solo simula (`preview()`, sin INSERT ni UPDATE); `--apply` escribe, una transacción por protocolo.
+- **Requisito**: RF-15.1 v1.7.43 (decisión 72)
+- **Uso** (no hay script en `package.json`): `npx ts-node -r tsconfig-paths/register src/cli/backfill-follow-up-schedule.cli.ts [--apply] [--base=aprobacion|hoy]`, con `MIGRATION_CONFIRM_DB` igual a `DB_NAME`. En PowerShell: `$env:MIGRATION_CONFIRM_DB='<base>'` antes del comando. En `ceish_db` lo ejecuta la usuaria.
+- **Archivos afectados**:
+  - Acción CREAR: `src/cli/backfill-follow-up-schedule.cli.ts` y `src/cli/backfill-follow-up-schedule.cli.spec.ts`
+  - Acción CREAR: `test/follow-up-backfill.e2e-spec.ts`
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/generate-schedule.use-case.ts` y su spec — `preview()` y `baseDate` opcional
+  - Acción EDITAR: `src/modules/follow-up/domain/compute-follow-up-schedule.ts` y su spec — fecha base opcional de los informes de inicio y avance
+- **Tests**: unitarias del cálculo y del caso de uso (`preview()` no escribe; sin `baseDate` usa `fecha_aprobacion`; con `baseDate` solo se mueven inicio y avances) y del comando (simulación por defecto; solo `--apply` escribe; `--base` inválido; sin `MIGRATION_CONFIRM_DB` o distinto de `DB_NAME`). E2E sobre `ceish_test_db` con protocolos `ZZ_TEST_BKF_`.
+- **Fuera de alcance**: el legacy `POST /resolutions`, que aprueba sin crear agenda (DT-37).
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces; mutaciones detectadas
+
+---
+
 ### TSK-016-SG04: `GET /api/follow-up/protocols/:id/schedule` — agenda del protocolo
 - **Estado**: COMPLETADA — commit `37af471` (2026-12-09)
 - **Prerequisito**: SG03
