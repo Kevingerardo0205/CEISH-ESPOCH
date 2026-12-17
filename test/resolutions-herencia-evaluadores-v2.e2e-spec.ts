@@ -1078,11 +1078,11 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         correosEnEspera = [...sendHtml.mock.calls];
         visiblesEnEspera = await misAsignaciones();
 
-        // 3) Repetir la recepción completa, que ya está en 10.
+        // 3) Repetir la recepción completa, que ya está en 10: 409 por las dos vías (TSK-015-DT01).
         sendHtml.mockClear();
         for (const otra of ['finalize', 'verify'] as const) {
           const res = await completarRecepcion(otra, protocoloId);
-          expect(res.status).toBe(ESTADO_HTTP[otra]);
+          expect(res.status).toBe(409);
         }
         filasRepetidas = await filas(v2Id);
         correosRepetidos = sendHtml.mock.calls.length;
@@ -1294,12 +1294,13 @@ describe('TSK-015-N28-6 — evaluadores heredados en la v2.0 (ceish_test_db)', (
         expect(await misAsignaciones()).toContain(fila(activadas, 'EVA').id);
       });
 
+      // TSK-015-DT01 (RF-14.18): la repetición responde 409 por las dos vías y no cambia nada.
       it('repetir la recepción completa por las dos vías no cambia asignaciones ni envía correos de evaluación', async () => {
         const antes = await fechas();
         sendHtml.mockClear();
         for (const otra of ['finalize', 'verify'] as const) {
           const res = await completarRecepcion(otra, protocoloId);
-          expect(res.status).toBe(ESTADO_HTTP[otra]);
+          expect(res.status).toBe(409);
         }
 
         expect(await filas(v2Id)).toEqual(activadas);

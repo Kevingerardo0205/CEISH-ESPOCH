@@ -1606,7 +1606,8 @@ describe('TSK-015-N28-6c-2 — reposición de evaluadores (ceish_test_db)', () =
         () => finalizar(protocoloId),
       ]);
 
-      expect(respuestas.map((r) => r.status)).toEqual([201, 201]);
+      // TSK-015-DT01 (RF-14.18): la segunda espera el bloqueo y ve la recepción cerrada (409).
+      expect(respuestas.map((r) => r.status).sort()).toEqual([201, 409]);
       expect(await estados(v2Id)).toEqual([['J1', 5]]);
       expect(avisosPresidencia(nombre)).toHaveLength(1);
     }, 120_000);

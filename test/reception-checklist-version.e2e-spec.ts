@@ -340,6 +340,12 @@ describe('TSK-015-N28-3 — lecturas del checklist por versión vigente (ceish_t
     });
 
     it('verificarRequisitos con el requisito RECHAZADO en la v2 responde 400 aunque la v1 esté APROBADO', async () => {
+      // TSK-015-DT01 (RF-14.18): el finalize anterior dejó la recepción de la v2 en INCOMPLETO
+      // (cerrada → 409). Se reabre como lo hace el reenvío del investigador (11 → 15).
+      await ds.query(
+        `UPDATE recepcion.recepciones SET estado_id = 15 WHERE version_id = $1`,
+        [v2Id],
+      );
       await expect(
         recepcion.verificarRequisitos(protocoloId, true),
       ).rejects.toThrow(BadRequestException);
