@@ -40,6 +40,27 @@ export function tipoDocumentoDeHito(
   return TIPO_DOCUMENTO_POR_HITO[tipoHito];
 }
 
+/**
+ * Rótulo del informe (Sección III del orden del día y correos); los nombres son los de
+ * catalogos.tipos_documento (migración 2000000000009, elegidos por la usuaria). Solo el avance lleva
+ * número. TSK-016-SG09: movido aquí desde el generador del PDF de la convocatoria.
+ */
+export function etiquetaInformeSeguimiento(
+  tipoHito: string | undefined,
+  numeroSecuencia: number | undefined,
+): string {
+  switch (tipoHito as TipoHitoSeguimiento | undefined) {
+    case TipoHitoSeguimiento.INFORME_INICIO:
+      return 'Informe de inicio de actividades';
+    case TipoHitoSeguimiento.INFORME_AVANCE:
+      return `Informe periódico de avance n.º ${numeroSecuencia}`;
+    case TipoHitoSeguimiento.INFORME_FINAL:
+      return 'Informe final';
+    default:
+      return 'Informe de seguimiento';
+  }
+}
+
 export const MENSAJE_HITO_VENCIDO =
   'El hito está vencido y no admite nuevas entregas.';
 export const MENSAJE_HITO_EN_REVISION =

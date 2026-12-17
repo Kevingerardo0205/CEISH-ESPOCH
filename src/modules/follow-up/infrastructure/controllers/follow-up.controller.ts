@@ -5,16 +5,25 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  ParseUUIDPipe,
+  Patch,
   Post,
   Request,
   UseGuards,
 } from '@nestjs/common';
+import { Audit } from '../../../../shared/decorators/audit.decorator';
+import { Permissions } from '../../../../shared/decorators/permissions.decorator';
+import { Roles } from '../../../../shared/decorators/roles.decorator';
+import { Permission } from '../../../../shared/enums/permission.enum';
 import { JwtAuthGuard } from '../../../../shared/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../../shared/guards/permissions.guard';
 import { RolesGuard } from '../../../../shared/guards/roles.guard';
+import { RoleCode } from '../../../auth/domain/enums/role.enum';
 import { GetScheduleUseCase } from '../../application/use-cases/get-schedule.use-case';
+import { RecordDeliverableVerdictUseCase } from '../../application/use-cases/record-deliverable-verdict.use-case';
 import { RequestDeliverableUploadUseCase } from '../../application/use-cases/request-deliverable-upload.use-case';
 import { SubmitDeliverableUseCase } from '../../application/use-cases/submit-deliverable.use-case';
+import { RecordDeliverableVerdictDto } from '../../application/dtos/record-deliverable-verdict.dto';
 import {
   RequestDeliverableUploadDto,
   SubmitDeliverableDto,
@@ -22,6 +31,7 @@ import {
 
 interface FollowUpRequestWithUser {
   user: { id: number; permissions?: string[] };
+  auditDetails?: Record<string, unknown>;
 }
 
 const PROTOCOL_ID_PIPE = new ParseIntPipe({
@@ -34,7 +44,8 @@ const DELIVERABLE_ID_PIPE = new ParseIntPipe({
 /**
  * TSK-016-SG04 — spec-003 RF-15.6 v1.7.31; TSK-016-SG07 — RF-15.2 v1.7.34.
  * Sin @Permissions: el acceso (investigador principal; para leer la agenda también
- * RESOLUCION_HISTORIAL) lo verifican los casos de uso.
+ * RESOLUCION_HISTORIAL) lo verifican los casos de uso. Excepción: el pronunciamiento del pleno
+ * (TSK-016-SG09 — RF-15.3 v1.7.44), solo para la Secretaría.
  */
 @Controller('follow-up')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
@@ -43,6 +54,7 @@ export class FollowUpController {
     private readonly getScheduleUseCase: GetScheduleUseCase,
     private readonly requestDeliverableUploadUseCase: RequestDeliverableUploadUseCase,
     private readonly submitDeliverableUseCase: SubmitDeliverableUseCase,
+    private readonly recordDeliverableVerdictUseCase: RecordDeliverableVerdictUseCase,
   ) {}
 
   @Get('protocols/:id/schedule')
@@ -81,5 +93,28 @@ export class FollowUpController {
       dto,
       req.user.id,
     );
+  }
+
+  @Patch(
+    'meetings/:convocatoriaId/informes/:convocatoriaProtocoloId/pronunciamiento',
+  )
+  @Roles(RoleCode.SECRETARIA)
+  @Permissions(Permission.PLENO_RESULTADO_REGISTRAR)
+  @Audit('FOLLOW_UP_VERDICT_RECORDED')
+  async recordDeliverableVerdict(
+    @Param('convocatoriaId', ParseUUIDPipe) convocatoriaId: string,
+    @Param('convocatoriaProtocoloId', ParseUUIDPipe)
+    convocatoriaProtocoloId: string,
+    @Body() dto: RecordDeliverableVerdictDto,
+    @Request() req: FollowUpRequestWithUser,
+  ) {
+    const result = await this.recordDeliverableVerdictUseCase.execute(
+      convocatoriaId,
+      convocatoriaProtocoloId,
+      dto,
+    );
+    // La auditoría guarda esto en lugar del cuerpo: es el único registro de las observaciones.
+    req.auditDetails = { ...result, observaciones: dto.observaciones ?? null };
+    return result;
   }
 }

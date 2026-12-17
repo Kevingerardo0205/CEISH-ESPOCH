@@ -359,6 +359,7 @@ sequenceDiagram
 | `GET` | `/api/follow-up/protocols/:id/schedule` | `JwtAuthGuard` | N/A | `200 OK` (Agenda de entregables) | RF-15.1 |
 | `PUT` | `/api/follow-up/protocols/:id/schedule` | `JwtAuthGuard`, `RolesGuard('PRESIDENTE')` | `ConfigureScheduleDto` | `200 OK` (Agenda actualizada) | RF-15.1 |
 | `POST` | `/api/follow-up/protocols/:id/deliverables/:delId/submit` | `JwtAuthGuard`, `RolesGuard('INVESTIGADOR')` | Multipart (PDF Anexo 18/8) | `200 OK` (Entregado / habilitado Pleno) | RF-15.1, RF-15.2 |
+| `PATCH` | `/api/follow-up/meetings/:convocatoriaId/informes/:convocatoriaProtocoloId/pronunciamiento` | `JwtAuthGuard`, `RolesGuard('SECRETARIA')`, `PermissionsGuard(PLENO_RESULTADO_REGISTRAR)` | `RecordDeliverableVerdictDto` | `200 OK` (pronunciamiento registrado; v1.7.44, TSK-016-SG09) | RF-15.3 |
 | `GET` | `/api/follow-up/pending-meetings-review` | `JwtAuthGuard`, `RolesGuard('SECRETARIA')` | N/A | `200 OK` (Lista para Convocatoria) | RF-15.2 |
 
 ---

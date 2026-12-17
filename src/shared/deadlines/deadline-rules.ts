@@ -62,6 +62,12 @@ export const PERIODOS_SEGUIMIENTO_DIAS = [90, 180, 365] as const;
 /** RF-15.2 / RF-16.1 (spec-003): Días de gracia antes de pasar a VENCIDO / SUSPENDIDO. */
 export const PLAZO_GRACIA_SEGUIMIENTO_DIAS = 30 as const;
 
+/**
+ * RF-15.3 v1.7.44 (spec-003, TSK-016-SG09): días hábiles para subir el informe de seguimiento corregido
+ * tras un pronunciamiento OBSERVADO. Respaldo de `plazo_observaciones_seguimiento_dias`.
+ */
+export const PLAZO_OBSERVACIONES_SEGUIMIENTO_DIAS = 30 as const;
+
 /** RF-15.1 (spec-003): Días desde aprobación hasta el primer informe de inicio. */
 export const PLAZO_INFORME_INICIO_DIAS = 30 as const;
 
