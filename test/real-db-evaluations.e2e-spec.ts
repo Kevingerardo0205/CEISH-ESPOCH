@@ -1610,8 +1610,10 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           // TSK-016-SG08e: revisionesResumen (decisión 63; null en PROTOCOLO).
           // DT-32: TSK-016-SG08b añadió itemTipo, informeEntregadoId, numeroSecuencia, tipoHito
           // y tipoPuntoAgenda a cada ítem (spec v1.7.36, decisión 44).
+          // TSK-016-SG09b: convocatoriaProtocoloId (spec v1.7.45, decisión 84).
           expect(protoKeys).toEqual([
             'ceishCode',
+            'convocatoriaProtocoloId',
             'informeEntregadoId',
             'investigatorName',
             'itemTipo',
@@ -1631,6 +1633,13 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           // versionId === 991 (el que se agendó)
           expect(proto.versionId).toBe(991);
           expect(proto.order).toBe(1);
+
+          // TSK-016-SG09b: id real de la fila en convocatoria_protocolos
+          const itemRows: Array<{ id: string }> = await dataSource.query(
+            `SELECT id FROM evaluacion.convocatoria_protocolos WHERE convocatoria_id = $1`,
+            [createdMeetingId],
+          );
+          expect(itemRows).toEqual([{ id: proto.convocatoriaProtocoloId }]);
 
           // DT-32: ítem PROTOCOLO → item_tipo de la BD y los campos de informe en null (SG08b)
           expect(proto.itemTipo).toBe('PROTOCOLO');

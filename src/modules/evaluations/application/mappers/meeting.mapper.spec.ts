@@ -110,6 +110,7 @@ describe('meeting.mapper', () => {
       ...baseSummary,
       protocols: [
         {
+          convocatoriaProtocoloId: 'item-1',
           order: 1,
           protocolId: 42,
           versionId: 137,
@@ -127,6 +128,7 @@ describe('meeting.mapper', () => {
           revisionesResumen: null,
         },
         {
+          convocatoriaProtocoloId: 'item-2',
           order: 2,
           protocolId: null,
           versionId: null,
@@ -200,6 +202,7 @@ describe('meeting.mapper', () => {
       const actual = Object.keys(dto.protocols[0]).sort();
       const expected = [
         'ceishCode',
+        'convocatoriaProtocoloId',
         'informeEntregadoId',
         'investigatorName',
         'itemTipo',
@@ -223,6 +226,7 @@ describe('meeting.mapper', () => {
         ...baseSummary,
         protocols: [
           {
+            convocatoriaProtocoloId: 'item-3',
             order: 3,
             protocolId: 30,
             versionId: 30,
@@ -240,6 +244,7 @@ describe('meeting.mapper', () => {
             revisionesResumen: null,
           },
           {
+            convocatoriaProtocoloId: 'item-1',
             order: 1,
             protocolId: 10,
             versionId: 10,
@@ -257,6 +262,7 @@ describe('meeting.mapper', () => {
             revisionesResumen: null,
           },
           {
+            convocatoriaProtocoloId: 'item-2',
             order: 2,
             protocolId: 20,
             versionId: 20,
@@ -277,6 +283,12 @@ describe('meeting.mapper', () => {
       };
       const dto = toDetail(unordered);
       expect(dto.protocols.map((p) => p.order)).toEqual([1, 2, 3]);
+      // TSK-016-SG09b: cada id sigue a su ítem al ordenar.
+      expect(dto.protocols.map((p) => p.convocatoriaProtocoloId)).toEqual([
+        'item-1',
+        'item-2',
+        'item-3',
+      ]);
     });
 
     it('pasa revisionesResumen del ítem sin modificarlo (TSK-016-SG08e)', () => {

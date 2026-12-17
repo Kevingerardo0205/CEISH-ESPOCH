@@ -113,7 +113,7 @@ export class FollowUpController {
       convocatoriaProtocoloId,
       dto,
     );
-    // La auditoría guarda esto en lugar del cuerpo: es el único registro de las observaciones.
+    // La auditoría guarda esto en lugar del cuerpo: la respuesta no incluye las observaciones.
     req.auditDetails = { ...result, observaciones: dto.observaciones ?? null };
     return result;
   }

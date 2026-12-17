@@ -3,6 +3,8 @@
 /**
  * TSK-016-SG09 (spec-003 RF-15.3 v1.7.44): pronunciamiento del pleno sobre un informe de seguimiento.
  * PATCH /follow-up/meetings/:convocatoriaId/informes/:convocatoriaProtocoloId/pronunciamiento.
+ * TSK-016-SG09b (v1.7.45): observaciones del pleno guardadas y en la agenda, convocatoriaProtocoloId
+ * en GET /evaluations/meetings/:id y migración 2000000000014.
  *
  * App Nest completa (AppModule) contra ceish_test_db: casos de uso, guards, parámetros del sistema y
  * login reales. Solo se sustituyen efectos externos: correo, auditoría, PDF y almacenamiento (doble
@@ -39,7 +41,7 @@ import * as bcrypt from 'bcrypt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryRunner } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { GlobalValidationPipe } from '../src/shared/pipes/validation.pipe';
 import { ResponseInterceptor } from '../src/shared/interceptors/response.interceptor';
@@ -52,6 +54,7 @@ import {
   SystemParamsService,
 } from '../src/modules/sistema/application/services/system-params.service';
 import { SeedPlazoObservacionesSeguimientoParam2000000000013 } from '../src/migrations/2000000000013-SeedPlazoObservacionesSeguimientoParam';
+import { AddObservacionesPlenoToInformesEntregados2000000000014 } from '../src/migrations/2000000000014-AddObservacionesPlenoToInformesEntregados';
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
 
 const PREFIX = 'ZZ_TEST_SG09_';
@@ -229,7 +232,7 @@ describe('SG09 — pronunciamiento del pleno sobre un informe (ceish_test_db)', 
 
   async function informeDe(id: number): Promise<any> {
     const [fila] = await ds.query(
-      `SELECT pronunciamiento,
+      `SELECT pronunciamiento, observaciones_pleno,
               fecha_pronunciamiento BETWEEN NOW()::timestamp - INTERVAL '2 minutes'
                                         AND NOW()::timestamp AS fecha_de_la_base
          FROM seguimiento.informes_entregados WHERE id = $1`,
@@ -418,6 +421,7 @@ describe('SG09 — pronunciamiento del pleno sobre un informe (ceish_test_db)', 
     });
     expect(await informeDe(f.informeId)).toEqual({
       pronunciamiento: 'APROBADO',
+      observaciones_pleno: null,
       fecha_de_la_base: true,
     });
     const despues = await hitosDe(f.protocoloId);
@@ -696,6 +700,174 @@ describe('SG09 — pronunciamiento del pleno sobre un informe (ceish_test_db)', 
       );
     },
   );
+
+  /** Informe del hito tal como lo ve el investigador en su agenda. */
+  async function informeEnAgenda(f: Fixture): Promise<any> {
+    const res = await agenda(f);
+    expect(res.status).toBe(200);
+    return res.body.data.hitos.find((h: any) => h.id === f.hitoId).informe;
+  }
+
+  it.each(['APROBADO', 'OBSERVADO', 'CIERRE_DEFINITIVO'])(
+    'SG09b: %s con observaciones → quedan guardadas sin espacios sobrantes y salen en la agenda',
+    async (pronunciamiento) => {
+      const f = await crear();
+      const texto = 'Falta el cronograma.\nAdjuntar el <b>Anexo 17</b>.';
+
+      const res = await pronunciar(f, {
+        pronunciamiento,
+        observaciones: `  ${texto}\n `,
+      });
+
+      expect(res.status).toBe(200);
+      expect(await informeDe(f.informeId)).toEqual({
+        pronunciamiento,
+        observaciones_pleno: texto,
+        fecha_de_la_base: true,
+      });
+      expect(await informeEnAgenda(f)).toMatchObject({
+        id: f.informeId,
+        pronunciamiento,
+        observacionesPleno: texto,
+      });
+    },
+  );
+
+  it.each([
+    ['sin el campo', {}],
+    ['vacías', { observaciones: '' }],
+    ['solo espacios', { observaciones: ' \n ' }],
+  ])(
+    'SG09b: observaciones %s → null en la base y en la agenda',
+    async (_caso, body) => {
+      const f = await crear();
+      expect((await informeEnAgenda(f)).observacionesPleno).toBeNull();
+
+      const res = await pronunciar(f, {
+        pronunciamiento: 'OBSERVADO',
+        ...body,
+      });
+
+      expect(res.status).toBe(200);
+      expect((await informeDe(f.informeId)).observaciones_pleno).toBeNull();
+      const informe = await informeEnAgenda(f);
+      expect(informe.pronunciamiento).toBe('OBSERVADO');
+      expect(informe.observacionesPleno).toBeNull();
+    },
+  );
+
+  it('SG09b: un segundo pronunciamiento (409) no cambia las observaciones; el informe corregido sale sin ellas y el observado las conserva', async () => {
+    const f = await crear();
+    const body = { pronunciamiento: 'OBSERVADO', observaciones: 'Primera.' };
+    expect((await pronunciar(f, body)).status).toBe(200);
+
+    const segundo = await pronunciar(f, { ...body, observaciones: 'Segunda.' });
+    expect(segundo.status).toBe(409);
+    expect((await informeEnAgenda(f)).observacionesPleno).toBe('Primera.');
+
+    const nuevo = await subirInforme(f);
+    expect(nuevo.status).toBe(201);
+    expect(await informeEnAgenda(f)).toMatchObject({
+      id: nuevo.body.data.id,
+      observacionesPleno: null,
+    });
+    expect((await informeDe(f.informeId)).observaciones_pleno).toBe('Primera.');
+  });
+
+  it('SG09b: GET /evaluations/meetings/:id trae el convocatoriaProtocoloId real de cada ítem y el del informe sirve para el PATCH', async () => {
+    const f = await crear();
+    const [version] = await ds.query(
+      `SELECT id, protocolo_id FROM public.versiones_protocolo ORDER BY id LIMIT 1`,
+    );
+    const [itemProtocolo] = await ds.query(
+      `INSERT INTO evaluacion.convocatoria_protocolos
+         (convocatoria_id, protocolo_id, version_id, orden, fecha_plazo_normativo, item_tipo)
+       VALUES ($1, $2, $3, 2, NOW(), 'PROTOCOLO') RETURNING id`,
+      [f.convocatoriaId, version.protocolo_id, version.id],
+    );
+
+    const detalle = await api()
+      .get(`/api/evaluations/meetings/${f.convocatoriaId}`)
+      .set('Authorization', `Bearer ${tokens.SEC}`);
+
+    expect(detalle.status).toBe(200);
+    // MeetingsController ya devuelve { data, statusCode, message }: el interceptor lo envuelve.
+    const items: any[] = detalle.body.data.data.protocols;
+    expect(items.map((i) => [i.itemTipo, i.convocatoriaProtocoloId])).toEqual([
+      ['INFORME_SEGUIMIENTO', f.itemId],
+      ['PROTOCOLO', itemProtocolo.id],
+    ]);
+
+    const res = await pronunciar(
+      { ...f, itemId: items[0].convocatoriaProtocoloId },
+      { pronunciamiento: 'APROBADO' },
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.data.informeEntregadoId).toBe(f.informeId);
+  });
+
+  describe('SG09b: migración 2000000000014 (transacción con ROLLBACK)', () => {
+    const migracion =
+      new AddObservacionesPlenoToInformesEntregados2000000000014();
+    const columna = (qr: QueryRunner) =>
+      qr.query(
+        `SELECT data_type, is_nullable FROM information_schema.columns
+          WHERE table_schema = 'seguimiento' AND table_name = 'informes_entregados'
+            AND column_name = 'observaciones_pleno'`,
+      );
+
+    async function enTransaccion(
+      accion: (qr: QueryRunner) => Promise<void>,
+    ): Promise<void> {
+      const qr = ds.createQueryRunner();
+      await qr.connect();
+      await qr.startTransaction();
+      try {
+        // Las observaciones de las pruebas anteriores se vacían solo en esta transacción.
+        await qr.query(
+          `UPDATE seguimiento.informes_entregados SET observaciones_pleno = NULL`,
+        );
+        await accion(qr);
+      } finally {
+        await qr.rollbackTransaction();
+        await qr.release();
+      }
+    }
+
+    it('down() aborta si un informe tiene observaciones y la columna sigue con su valor', async () => {
+      const f = await crear();
+      await enTransaccion(async (qr) => {
+        await qr.query(
+          `UPDATE seguimiento.informes_entregados SET observaciones_pleno = 'Con datos.'
+            WHERE id = $1`,
+          [f.informeId],
+        );
+        await expect(migracion.down(qr)).rejects.toThrow(
+          /SG09b: 1 informe\(s\) con observaciones del pleno/,
+        );
+        expect(await columna(qr)).toEqual([
+          { data_type: 'text', is_nullable: 'YES' },
+        ]);
+      });
+    });
+
+    it('sin observaciones, down() quita la columna y up() la crea en NULL', async () => {
+      const f = await crear();
+      await enTransaccion(async (qr) => {
+        await migracion.down(qr);
+        expect(await columna(qr)).toEqual([]);
+        await migracion.up(qr);
+        expect(await columna(qr)).toEqual([
+          { data_type: 'text', is_nullable: 'YES' },
+        ]);
+        const [fila] = await qr.query(
+          `SELECT observaciones_pleno FROM seguimiento.informes_entregados WHERE id = $1`,
+          [f.informeId],
+        );
+        expect(fila).toEqual({ observaciones_pleno: null });
+      });
+    });
+  });
 
   it('migración 2000000000013: down() borra el parámetro y up() lo siembra en 30; un valor existente se conserva (ROLLBACK)', async () => {
     const migracion = new SeedPlazoObservacionesSeguimientoParam2000000000013();

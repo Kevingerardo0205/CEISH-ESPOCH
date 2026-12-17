@@ -173,6 +173,7 @@ describe('GetScheduleUseCase', () => {
       informe_fecha_entrega: entrega,
       informe_pronunciamiento: 'OBSERVADO',
       informe_fecha_pronunciamiento: pronunciado,
+      informe_observaciones_pleno: id === 1 ? 'Falta el cronograma.' : null,
     });
     const ds = makeDs(baseProtocol, [
       conInforme('INFORME_INICIO', 1),
@@ -189,7 +190,9 @@ describe('GetScheduleUseCase', () => {
       fechaEntrega: entrega,
       pronunciamiento: 'OBSERVADO',
       fechaPronunciamiento: pronunciado,
+      observacionesPleno: 'Falta el cronograma.',
     });
+    expect(result.hitos[1].informe?.observacionesPleno).toBeNull();
     expect(result.hitos[1].informe?.tipoDocumento).toBe('ANEXO_17');
     expect(result.hitos[2].informe?.tipoDocumento).toBe('ANEXO_18');
   });

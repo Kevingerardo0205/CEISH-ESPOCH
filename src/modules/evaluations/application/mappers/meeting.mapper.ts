@@ -20,6 +20,7 @@ import { NextMeetingDto } from '../dtos/response/next-meeting.dto';
 
 function toAgendaItem(item: AgendaProtocolModel): AgendaProtocolDto {
   return {
+    convocatoriaProtocoloId: item.convocatoriaProtocoloId,
     order: item.order,
     protocolId: item.protocolId,
     versionId: item.versionId,

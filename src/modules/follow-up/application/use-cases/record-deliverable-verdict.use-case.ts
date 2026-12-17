@@ -75,8 +75,9 @@ interface HitoActualizado {
 /**
  * TSK-016-SG09 — spec-003 RF-15.3 (v1.7.44, decisiones 73 a 81). La Secretaría registra el
  * pronunciamiento del pleno sobre un informe de seguimiento. En una transacción bloquea el informe,
- * revalida que no tenga pronunciamiento, lo guarda con NOW() de la base y pasa SOLO su hito al mismo
- * estado. OBSERVADO fija la nueva fecha límite en días hábiles desde hoy en America/Guayaquil.
+ * revalida que no tenga pronunciamiento, lo guarda con NOW() de la base y las observaciones del pleno
+ * (v1.7.45, TSK-016-SG09b; NULL si no hay), y pasa SOLO su hito al mismo estado. OBSERVADO fija la
+ * nueva fecha límite en días hábiles desde hoy en America/Guayaquil.
  * El correo al investigador principal sale después del commit (best effort).
  */
 @Injectable()
@@ -100,6 +101,8 @@ export class RecordDeliverableVerdictUseCase {
       convocatoriaProtocoloId,
     );
 
+    const observaciones = dto.observaciones?.trim() || null;
+
     const qr = this.dataSource.createQueryRunner();
     await qr.connect();
     await qr.startTransaction();
@@ -117,10 +120,11 @@ export class RecordDeliverableVerdictUseCase {
 
       const [[guardado]] = (await qr.query(
         `UPDATE seguimiento.informes_entregados
-            SET pronunciamiento = $2, fecha_pronunciamiento = NOW(), updated_at = NOW()
+            SET pronunciamiento = $2, fecha_pronunciamiento = NOW(),
+                observaciones_pleno = $3, updated_at = NOW()
           WHERE id = $1
           RETURNING fecha_pronunciamiento, NOW() AS ahora`,
-        [informeId, dto.pronunciamiento],
+        [informeId, dto.pronunciamiento, observaciones],
       )) as [Array<{ fecha_pronunciamiento: Date; ahora: Date }>, number];
       hito = await this.actualizarHito(
         qr,
@@ -147,11 +151,7 @@ export class RecordDeliverableVerdictUseCase {
       await qr.release();
     }
 
-    await this.notificarInvestigador(
-      respuesta,
-      hito,
-      dto.observaciones?.trim() || null,
-    );
+    await this.notificarInvestigador(respuesta, hito, observaciones);
     return respuesta;
   }
 

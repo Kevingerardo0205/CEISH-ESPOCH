@@ -26,6 +26,14 @@ export class RevisionesResumenDto {
 }
 
 export class AgendaProtocolDto {
+  /** TSK-016-SG09b */
+  @ApiProperty({
+    format: 'uuid',
+    description:
+      'Id del ítem en la convocatoria; lo pide el PATCH del pronunciamiento (RF-15.3).',
+  })
+  convocatoriaProtocoloId!: string;
+
   @ApiProperty({ example: 1 })
   order!: number;
 

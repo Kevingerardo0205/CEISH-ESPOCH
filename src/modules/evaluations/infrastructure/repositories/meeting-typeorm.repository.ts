@@ -242,6 +242,7 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
         ? (TIPO_HITO_A_AGENDA_ITEM[tipoHito as TipoHitoSeguimiento] ?? null)
         : null;
     return {
+      convocatoriaProtocoloId: cp.id,
       order: cp.orden,
       protocolId: cp.protocoloId ?? null,
       versionId: cp.versionId ?? null,
