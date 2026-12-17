@@ -3870,4 +3870,146 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
       );
     });
   });
+
+  describe('17. TSK-015-DT09b — borrador del Anexo 9 con reportPath "draft" (RF-17.6 v1.7.41)', () => {
+    const PROTO_DT09B = 985;
+    const VER_DT09B = 985;
+    const ASG_DT09B = 9851;
+    const INFORME_AJENO =
+      'La clave del informe no corresponde a este protocolo.';
+    const CLAVE_PROPIA = `protocols/${PROTO_DT09B}/docEvaluacion/informe-dt09b.pdf`;
+
+    const limpiar = async (): Promise<void> => {
+      await dataSource.query(`
+        DELETE FROM evaluacion.evaluacion_respuestas_detalles WHERE evaluacion_id IN (SELECT id FROM evaluacion.evaluaciones WHERE asignacion_id = ${ASG_DT09B});
+        DELETE FROM evaluacion.evaluacion_criterio WHERE evaluacion_id IN (SELECT id FROM evaluacion.evaluaciones WHERE asignacion_id = ${ASG_DT09B});
+        DELETE FROM evaluacion.evaluaciones WHERE asignacion_id = ${ASG_DT09B};
+        DELETE FROM evaluacion.asignaciones_evaluacion WHERE id = ${ASG_DT09B} OR version_id = ${VER_DT09B};
+        UPDATE public.protocolos SET version_actual_id = NULL WHERE id = ${PROTO_DT09B};
+        DELETE FROM public.versiones_protocolo WHERE id = ${VER_DT09B};
+        DELETE FROM public.protocolos WHERE id = ${PROTO_DT09B};
+      `);
+    };
+
+    // Lo que envía el frontend al guardar el borrador del Anexo 9 (evaluation-form.page.ts).
+    const cuerpo = (extra: Record<string, unknown>) => ({
+      assignmentId: ASG_DT09B,
+      result: 1,
+      observations: 'ds',
+      annex9: {
+        etica: {
+          resultado: 'APROBADO',
+          items: [{ itemCodigo: 'ET-1', estado: 'C', observaciones: 'OK' }],
+        },
+        metodologia: {
+          resultado: 'APROBADO',
+          items: [{ itemCodigo: 'MET-1', estado: 'C', observaciones: 'OK' }],
+        },
+        juridica: {
+          resultado: 'APROBADO',
+          items: [{ itemCodigo: 'JUR-1', estado: 'C', observaciones: 'OK' }],
+        },
+      },
+      ...extra,
+    });
+
+    const estado = async (): Promise<{
+      asignacion: { estado_id: number; ruta_informe_pdf: string | null };
+      evaluaciones: Array<{ ruta_informe_pdf: string | null }>;
+    }> => {
+      const [asignacion] = await dataSource.query(
+        `SELECT estado_id, ruta_informe_pdf FROM evaluacion.asignaciones_evaluacion WHERE id = $1`,
+        [ASG_DT09B],
+      );
+      const evaluaciones = await dataSource.query(
+        `SELECT ruta_informe_pdf FROM evaluacion.evaluaciones WHERE asignacion_id = $1`,
+        [ASG_DT09B],
+      );
+      return { asignacion, evaluaciones };
+    };
+
+    beforeAll(async () => {
+      await limpiar();
+      await dataSource.query(`
+        INSERT INTO public.protocolos (id, titulo, investigador_principal_id, nivel_riesgo_id, estado_id, tipo_revision)
+        VALUES (${PROTO_DT09B}, 'Protocolo DT09b E2E', 906, ${expeditaRiskId}, 10, 'EXPEDITA');
+        INSERT INTO public.versiones_protocolo (id, protocolo_id, numero_version, estado_id)
+        VALUES (${VER_DT09B}, ${PROTO_DT09B}, 1, 10);
+        UPDATE public.protocolos SET version_actual_id = ${VER_DT09B} WHERE id = ${PROTO_DT09B};
+        INSERT INTO evaluacion.asignaciones_evaluacion (
+          id, version_id, evaluador_id, perfil_id, estado_id, es_asignado_anexo_10, fecha_asignacion, fecha_limite
+        ) VALUES
+          (${ASG_DT09B}, ${VER_DT09B}, 901, ${saludProfileId}, ${AssignmentStatus.ASSIGNED}, false, NOW(), '2099-12-31');
+      `);
+    });
+
+    afterAll(async () => {
+      await limpiar();
+      const [residuos] = await dataSource.query(
+        `SELECT
+           (SELECT COUNT(*) FROM evaluacion.asignaciones_evaluacion WHERE id = ${ASG_DT09B} OR version_id = ${VER_DT09B})
+         + (SELECT COUNT(*) FROM evaluacion.evaluaciones WHERE asignacion_id = ${ASG_DT09B})
+         + (SELECT COUNT(*) FROM public.protocolos WHERE id = ${PROTO_DT09B}) AS count`,
+      );
+      expect(Number(residuos.count)).toBe(0);
+    });
+
+    it('17a. Borrador con reportPath "draft" → 201; el borrador queda guardado y no escribe ruta_informe_pdf', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/api/evaluations/submit')
+        .set('x-user-id', '901')
+        .send(cuerpo({ isDraft: true, reportPath: 'draft' }));
+      expect(res.status).toBe(201);
+
+      const { asignacion, evaluaciones } = await estado();
+      expect(evaluaciones).toEqual([{ ruta_informe_pdf: null }]);
+      expect(asignacion).toEqual({
+        estado_id: AssignmentStatus.ASSIGNED,
+        ruta_informe_pdf: null,
+      });
+
+      const resChecklist = await request(app.getHttpServer())
+        .get(`/api/evaluations/${ASG_DT09B}/checklist-details`)
+        .set('x-user-id', '901');
+      expect(resChecklist.status).toBe(200);
+      expect(resChecklist.body.hasDraft).toBe(true);
+    });
+
+    it.each([
+      ['el marcador "draft"', 'draft'],
+      [
+        'la clave de otro protocolo',
+        `protocols/${PROTO_DT09B + 1}/docEvaluacion/x.pdf`,
+      ],
+    ])(
+      '17b. Envío definitivo con %s → 400 sin cambiar el borrador',
+      async (_caso, reportPath) => {
+        const res = await request(app.getHttpServer())
+          .post('/api/evaluations/submit')
+          .set('x-user-id', '901')
+          .send(cuerpo({ isDraft: false, reportPath }));
+        expect(res.status).toBe(400);
+        expect(res.body.message).toBe(INFORME_AJENO);
+
+        const { asignacion, evaluaciones } = await estado();
+        expect(evaluaciones).toEqual([{ ruta_informe_pdf: null }]);
+        expect(asignacion.estado_id).toBe(AssignmentStatus.ASSIGNED);
+      },
+    );
+
+    it('17c. Envío definitivo con la clave docEvaluacion del protocolo → 201 y guarda la ruta', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/api/evaluations/submit')
+        .set('x-user-id', '901')
+        .send(cuerpo({ isDraft: false, reportPath: CLAVE_PROPIA }));
+      expect(res.status).toBe(201);
+
+      const { asignacion, evaluaciones } = await estado();
+      expect(evaluaciones).toEqual([{ ruta_informe_pdf: CLAVE_PROPIA }]);
+      expect(asignacion).toEqual({
+        estado_id: AssignmentStatus.COMPLETED,
+        ruta_informe_pdf: CLAVE_PROPIA,
+      });
+    });
+  });
 });
