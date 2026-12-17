@@ -549,10 +549,13 @@ export class EvaluationsService {
       );
     }
     // TSK-015-DT09: antes de cualquier escritura (evaluación, criterios y asignación).
-    this.assertReportPathOfProtocol(
-      dto.reportPath,
-      assignment.version?.protocolId,
-    );
+    // TSK-015-DT09b (v1.7.41): solo en el envío definitivo; el borrador trae el marcador "draft".
+    if (!dto.isDraft) {
+      this.assertReportPathOfProtocol(
+        dto.reportPath,
+        assignment.version?.protocolId,
+      );
+    }
 
     // Buscar si ya existe una evaluación previa para esta asignación (por ejemplo, un borrador guardado)
     const existingEvaluation =
@@ -569,7 +572,8 @@ export class EvaluationsService {
       legalAspects,
       result: dto.result,
       observations: dto.observations,
-      reportPath: dto.reportPath,
+      // TSK-015-DT09b: el borrador no escribe ruta_informe_pdf; queda la que ya hubiera.
+      reportPath: dto.isDraft ? existingEvaluation?.reportPath : dto.reportPath,
       evaluatedByUserId: evaluatorId,
       evaluationDate: new Date(),
     });
@@ -775,7 +779,7 @@ export class EvaluationsService {
         ...assignment,
         recommendation: dto.result,
         evaluationReport: dto.observations,
-        reportPath: dto.reportPath,
+        // TSK-015-DT09b: sin reportPath; el spread conserva la ruta que ya tenía la asignación.
         statusId: AssignmentStatus.ASSIGNED,
       });
       return evaluation;

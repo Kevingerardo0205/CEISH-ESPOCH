@@ -615,24 +615,67 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
         },
       );
 
-      it('borrador con clave de otro protocolo → 400 sin guardar nada', async () => {
-        await expect(
-          service.submitEvaluation(
-            dictamen({
-              isDraft: true,
-              reportPath: 'protocols/11/docEvaluacion/x.pdf',
-            }),
+      // TSK-015-DT09b (v1.7.41): el borrador no valida la clave ni escribe ruta_informe_pdf.
+      it.each([
+        ['el marcador "draft" del frontend', 'draft'],
+        ['clave de otro protocolo', 'protocols/11/docEvaluacion/x.pdf'],
+      ])(
+        'TSK-015-DT09b: borrador con %s → se acepta sin escribir la ruta',
+        async (_caso, reportPath) => {
+          const res = await service.submitEvaluation(
+            dictamen({ isDraft: true, reportPath }),
             901,
-          ),
-        ).rejects.toThrow(new BadRequestException(INFORME_AJENO));
-        sinEscrituras();
+          );
+
+          expect(res).toEqual(expect.objectContaining({ id: 77 }));
+          expect(mockEvalRepo.saveEvaluation.mock.calls[0][0].reportPath).toBe(
+            undefined,
+          );
+          const asignacion = mockEvalRepo.saveAssignment.mock.calls[0][0];
+          expect(asignacion).toEqual(
+            expect.objectContaining({
+              id: 1001,
+              statusId: AssignmentStatus.ASSIGNED,
+            }),
+          );
+          expect(asignacion.reportPath).toBe(undefined);
+        },
+      );
+
+      it('TSK-015-DT09b: borrador sobre una evaluación con ruta → conserva la ruta anterior', async () => {
+        const anterior = 'protocols/10/docEvaluacion/anterior.pdf';
+        mockEvalRepo.findAssignmentById.mockResolvedValue({
+          ...sampleAssignment,
+          reportPath: anterior,
+        });
+        mockEvalRepo.findEvaluationByAssignmentId.mockResolvedValue({
+          id: 77,
+          assignmentId: 1001,
+          reportPath: anterior,
+        });
+
+        await service.submitEvaluation(
+          dictamen({ isDraft: true, reportPath: 'draft' }),
+          901,
+        );
+
+        expect(mockEvalRepo.saveEvaluation.mock.calls[0][0].reportPath).toBe(
+          anterior,
+        );
+        expect(mockEvalRepo.saveAssignment.mock.calls[0][0].reportPath).toBe(
+          anterior,
+        );
       });
 
       it('su propia clave docEvaluacion → se acepta y se guarda en la evaluación y la asignación', async () => {
         const reportPath = 'protocols/10/docEvaluacion/informe.pdf';
+        // TSK-015-DT09b: envío definitivo (el borrador ya no escribe la ruta).
+        mockEvalRepo.findActiveAssignmentsByVersionId = jest
+          .fn()
+          .mockResolvedValue([]);
 
         const res = await service.submitEvaluation(
-          dictamen({ isDraft: true, reportPath }),
+          dictamen({ reportPath }),
           901,
         );
 
