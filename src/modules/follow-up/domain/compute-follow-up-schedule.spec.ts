@@ -177,4 +177,27 @@ describe('TSK-016-SG03 — computeFollowUpSchedule', () => {
       computeFollowUpSchedule(input({ approvalDate: '15/01/2027' })),
     ).toThrow('Fecha de aprobación inválida');
   });
+
+  it('SG03b-D-01 con fecha base propia solo se mueven inicio y avances; vencimiento y final salen de la aprobación', () => {
+    const r = computeFollowUpSchedule(
+      input({
+        approvalDate: '2027-01-15',
+        reportBaseDate: '2027-04-01',
+        resolutionPeriodDays: 180,
+      }),
+    );
+    expect(r.approvalExpiryDate).toBe('2028-01-15');
+    expect(
+      r.milestones.map((m) => [
+        m.tipoHito,
+        m.numeroSecuencia,
+        m.fechaVencimiento,
+      ]),
+    ).toEqual([
+      [INFORME_INICIO, 1, '2027-05-01'],
+      // 2027-04-01 + 360 días = 2028-03-26, posterior al vencimiento real: no cuenta.
+      [INFORME_AVANCE, 1, '2027-09-28'],
+      [INFORME_FINAL, 1, '2028-03-15'],
+    ]);
+  });
 });
