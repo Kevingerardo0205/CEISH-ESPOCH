@@ -2411,7 +2411,7 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 - **Notas**:
   - La unitaria de claves del mapper no detecta M3: `Object.keys` incluye una clave con valor `undefined`; la detectan las E2E, que miran el JSON.
   - Los pronunciamientos registrados antes de la migración quedan con `observaciones_pleno` en NULL; sus observaciones siguen solo en el correo y en la auditoría.
-  - Se decidió (`test/follow-up-pronunciamiento-informe.e2e-spec.ts`) cubrir la agenda desde el pronunciamiento real y no con filas por SQL en follow-up-schedule.
+  - Cubrir la agenda desde el pronunciamiento real (`test/follow-up-pronunciamiento-informe.e2e-spec.ts`) y no con filas por SQL en follow-up-schedule fue una elección del agente al implementar, no una decisión de la usuaria.
 
 ---
 
