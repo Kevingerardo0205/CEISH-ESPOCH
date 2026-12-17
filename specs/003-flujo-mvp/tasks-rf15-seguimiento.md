@@ -2377,7 +2377,7 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 ---
 
 ### TSK-016-SG09b: Observaciones del pleno guardadas e id del ítem de la convocatoria
-- **Estado**: [ ] EN CURSO (rama `feat/SG09b-observaciones-e-item-id` desde `dev` d8c315a)
+- **Estado**: [x] HECHA (17/12/2026, commit `6aac605`; rama `feat/SG09b-observaciones-e-item-id` desde `dev` d8c315a)
 - **Prerequisito**: SG09
 - **Descripción**: Cierra lo que dejó pendiente SG09 (spec v1.7.45, decisiones 82 a 84): (D1) las observaciones del pleno se guardan en `seguimiento.informes_entregados.observaciones_pleno`, en la misma transacción del pronunciamiento; (D2) la agenda las devuelve en `informe.observacionesPleno`; (D3) `GET /api/evaluations/meetings/:id` devuelve `convocatoriaProtocoloId` en cada ítem. Cambios aditivos.
 - **Requisito**: RF-15.3, RF-15.6, RF-09.2
@@ -2392,6 +2392,26 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 - **Fuera de alcance**: pantalla del frontend; copiar a la columna las observaciones anteriores que solo están en la auditoría; historial de informes en la agenda.
 - **Tests**: E2E con AppModule real sobre ceish_test_db: con observaciones → guardadas y en la agenda; sin campo, vacía o solo espacios → `null`; `GET /meetings/:id` trae el id real de cada ítem (protocolo e informe) y con él funciona el `PATCH`; migración up/down/up y guarda de `down()` con datos.
 - **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces; migración up, down y up en ceish_test_db
+- **Resultados (17/12/2026)**, commit `6aac605`; dos corridas iguales, una suite a la vez, memoria libre mínima 4,31 GB:
+  - `npx tsc --noEmit`: los 2 errores que ya existían en `dev` (`test/reception-checklist-version.e2e-spec.ts:328`), ninguno nuevo. Unitarias: 96 suites, 1600 pruebas (línea base en `dev`: 96 y 1600; las pruebas nuevas son aserciones dentro de pruebas existentes).
+  - E2E: follow-up-pronunciamiento-informe 30/30 (línea base 20/20), follow-up-schedule 14/14, meetings-con-informes 23/23, meetings 16/16, real-db-evaluations 65/65, presidente-assignment 30/30, evaluations-contract 31/31, risk-designation 8/8, peer-risk-concurrency 3/3.
+  - meetings-next: NO EJECUTADO en la práctica: las 17 pruebas abortan con «ABORT: falta E2E_TEST_ACCOUNTS_PASSWORD» en las dos corridas y en la línea base de `dev`; la variable no está definida en esta sesión.
+  - Migración `2000000000014` en `ceish_test_db`: run, revert y run correctos (la columna aparece, desaparece y vuelve). En `ceish_db`: NO EJECUTADO (la aplica la usuaria).
+  - `ceish_test_db`: residuos 0 (protocolos `ZZ_TEST_%`, usuarios `@e2e-*`, convocatorias 2093 a 2095, informes); convocatorias huérfanas 57 antes y 57 después (65 en total); el parámetro sigue en 30.
+  - `npx eslint` sobre los 14 archivos tocados: sin errores.
+- **Mutaciones** (cada una revertida editando; `git diff --stat` después de cada reversión: `14 files changed, 251 insertions(+), 14 deletions(-)`, igual que antes, con `skills-lock.json`, que no es de esta tarea, y sin contar la migración nueva, que aún no estaba en git):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: no guardar las observaciones | el `UPDATE` vuelve al de SG09 (sin `observaciones_pleno`) | las 3 «SG09b: … con observaciones → quedan guardadas …»; «SG09b: un segundo pronunciamiento (409) …» | E2E `Tests: 4 failed, 26 passed, 30 total`; unitaria `7 passed` (su doble no ve la columna) |
+| M2: no devolverlas en la agenda | la consulta de la agenda no lee `observaciones_pleno` | las mismas 4 de M1 | E2E `Tests: 4 failed, 26 passed, 30 total`; follow-up-schedule `14 passed` y unitaria `15 passed` (no la detectan: su fila simulada trae el campo) |
+| M3: quitar `convocatoriaProtocoloId` | el mapper lo deja `undefined` (desaparece del JSON, igual que antes) | «SG09b: GET /evaluations/meetings/:id trae el convocatoriaProtocoloId real …»; E8 de meetings-con-informes; TEST-M1-01; unitaria «protocols desordenados en el modelo salen por order ASC» | E2E `1 failed, 29 passed, 30 total`; `1 failed, 22 passed, 23 total`; `1 failed, 64 passed, 65 total`; unitaria `1 failed, 30 passed, 31 total` |
+| M4: quitar la guarda de `down()` | `down()` borra la columna con datos | «down() aborta si un informe tiene observaciones y la columna sigue con su valor» | E2E `Tests: 1 failed, 29 passed, 30 total` |
+
+- **Notas**:
+  - La unitaria de claves del mapper no detecta M3: `Object.keys` incluye una clave con valor `undefined`; la detectan las E2E, que miran el JSON.
+  - Los pronunciamientos registrados antes de la migración quedan con `observaciones_pleno` en NULL; sus observaciones siguen solo en el correo y en la auditoría.
+  - Se decidió (`test/follow-up-pronunciamiento-informe.e2e-spec.ts`) cubrir la agenda desde el pronunciamiento real y no con filas por SQL en follow-up-schedule.
 
 ---
 
