@@ -4,13 +4,10 @@ import { IMeetingPdfGeneratorPort } from '../../domain/ports/meeting-pdf-generat
 import { PdfGeneratorService } from '../../../../shared/utils/pdf-generator.service';
 import { meetingPdfUrl } from '../../../../shared/utils/meeting-pdf-url.helper';
 import { ConvocatoriaItemTipo } from '../../../../shared/enums/agenda-section.enum';
-import { TipoHitoSeguimiento } from '../../../follow-up/domain/agenda-entregable.enums';
+import { etiquetaInformeSeguimiento } from '../../../follow-up/domain/agenda-entregable.enums';
 import { ConvocatoriaOrmEntity } from '../database/entities/convocatoria.orm-entity';
 import { ConvocatoriaProtocoloOrmEntity } from '../database/entities/convocatoria-protocolo.orm-entity';
-import {
-  findInformeHitos,
-  InformeHito,
-} from '../repositories/meeting-typeorm.repository';
+import { findInformeHitos } from '../repositories/meeting-typeorm.repository';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -73,7 +70,10 @@ export class MeetingPdfGeneratorAdapter implements IMeetingPdfGeneratorPort {
       investigatorName:
         item.protocolo?.principalInvestigator?.fullName ??
         'Investigador Principal',
-      informeLabel: informeLabel(hitos.get(item.informeEntregadoId as number)),
+      informeLabel: etiquetaInformeSeguimiento(
+        hitos.get(item.informeEntregadoId as number)?.tipoHito,
+        hitos.get(item.informeEntregadoId as number)?.numeroSecuencia,
+      ),
     }));
 
     const meetingTime = meeting.fechaReunion
@@ -112,22 +112,5 @@ export class MeetingPdfGeneratorAdapter implements IMeetingPdfGeneratorPort {
     await convocatoriaRepo.save(meeting);
 
     return { url: relativeUrl, buffer: pdfBuffer };
-  }
-}
-
-/**
- * Rótulo del informe en la Sección III; los nombres son los de catalogos.tipos_documento
- * (migración 2000000000009, elegidos por la usuaria). Solo el avance lleva número.
- */
-function informeLabel(hito: InformeHito | undefined): string {
-  switch (hito?.tipoHito) {
-    case TipoHitoSeguimiento.INFORME_INICIO:
-      return 'Informe de inicio de actividades';
-    case TipoHitoSeguimiento.INFORME_AVANCE:
-      return `Informe periódico de avance n.º ${hito.numeroSecuencia}`;
-    case TipoHitoSeguimiento.INFORME_FINAL:
-      return 'Informe final';
-    default:
-      return 'Informe de seguimiento';
   }
 }
