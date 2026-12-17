@@ -55,6 +55,10 @@ export class InformeEntregadoOrmEntity {
   @Column({ name: 'fecha_pronunciamiento', type: 'timestamp', nullable: true })
   fechaPronunciamiento!: Date | null;
 
+  /** TSK-016-SG09b (migración 2000000000014). */
+  @Column({ name: 'observaciones_pleno', type: 'text', nullable: true })
+  observacionesPleno!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamp' })
   createdAt!: Date;
 

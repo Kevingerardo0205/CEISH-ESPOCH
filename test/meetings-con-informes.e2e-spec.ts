@@ -427,6 +427,19 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
       tipoHito: 'INFORME_AVANCE',
       tipoPuntoAgenda: 'INFORME_AVANCE',
     });
+    // TSK-016-SG09b (decisión 84): id real de cada fila, protocolo e informe.
+    const filas = await ds.query(
+      `SELECT id, item_tipo FROM evaluacion.convocatoria_protocolos
+        WHERE convocatoria_id = $1 ORDER BY orden`,
+      [post.body.data.data.id],
+    );
+    expect(
+      get.body.data.data.protocols.map((p: any) => ({
+        id: p.convocatoriaProtocoloId,
+        item_tipo: p.itemTipo,
+      })),
+    ).toEqual(filas);
+    expect(filas).toHaveLength(2);
   });
 
   it('E3: sin protocolos ni informes → 400 ORDEN_DEL_DIA_VACIO', async () => {

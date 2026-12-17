@@ -40,6 +40,8 @@ export interface MeetingPlaceFullModel {
  * para los ítems INFORME_SEGUIMIENTO; los ítems PROTOCOLO los devuelven en null.
  */
 export interface AgendaProtocolModel {
+  /** TSK-016-SG09b: id de evaluacion.convocatoria_protocolos (RF-09.2 v1.7.45). */
+  convocatoriaProtocoloId: string;
   order: number;
   protocolId: number | null;
   versionId: number | null;

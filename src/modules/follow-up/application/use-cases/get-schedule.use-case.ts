@@ -44,6 +44,8 @@ export interface ScheduleInformeDto {
   fechaEntrega: Date;
   pronunciamiento: string | null;
   fechaPronunciamiento: Date | null;
+  /** TSK-016-SG09b — RF-15.6 v1.7.45. */
+  observacionesPleno: string | null;
 }
 
 export interface ScheduleResponseDto {
@@ -77,6 +79,7 @@ interface MilestoneRow {
   informe_fecha_entrega: Date | null;
   informe_pronunciamiento: string | null;
   informe_fecha_pronunciamiento: Date | null;
+  informe_observaciones_pleno: string | null;
 }
 
 /**
@@ -125,10 +128,12 @@ export class GetScheduleUseCase {
               inf.id AS informe_id,
               inf.fecha_entrega AS informe_fecha_entrega,
               inf.pronunciamiento AS informe_pronunciamiento,
-              inf.fecha_pronunciamiento AS informe_fecha_pronunciamiento
+              inf.fecha_pronunciamiento AS informe_fecha_pronunciamiento,
+              inf.observaciones_pleno AS informe_observaciones_pleno
          FROM seguimiento.agenda_entregables ae
          LEFT JOIN LATERAL (
-              SELECT ie.id, ie.fecha_entrega, ie.pronunciamiento, ie.fecha_pronunciamiento
+              SELECT ie.id, ie.fecha_entrega, ie.pronunciamiento, ie.fecha_pronunciamiento,
+                     ie.observaciones_pleno
                 FROM seguimiento.informes_entregados ie
                WHERE ie.agenda_entregable_id = ae.id
                ORDER BY ie.fecha_entrega DESC, ie.id DESC
@@ -166,6 +171,7 @@ export class GetScheduleUseCase {
                 fechaEntrega: m.informe_fecha_entrega as Date,
                 pronunciamiento: m.informe_pronunciamiento ?? null,
                 fechaPronunciamiento: m.informe_fecha_pronunciamiento ?? null,
+                observacionesPleno: m.informe_observaciones_pleno ?? null,
               },
       })),
     };
