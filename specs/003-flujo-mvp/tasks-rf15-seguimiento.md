@@ -1541,6 +1541,33 @@
 | M2: `EN_EVALUACION` fijo en bloque C | DT-23 pleno | `DT23-U-03` | `Tests: 1 failed, 2 passed` |
 | M3: `filas.length > 0` sin comprobar `CALCULADO` | dictámenes incompletos no bloquean | `DT23-U-02`, `DT23-U-04` | `Tests: 2 failed, 3 passed` |
 
+### Task TSK-015-DT01 - [ ] EN CURSO (DT-01, finalizar una recepción cerrada; en el frontend, TSK-F02-14; rama fix/recepcion-finalizar-idempotente desde dev d673de2)
+- **ID Único**: `TSK-015-DT01`
+- **Requisito Relacionado**: `RF-14.18` (spec-003 v1.7.42, decisiones 69 y 70). Origen: `deuda-tecnica.md`, DT-01 (prueba `it.failing` de N28-8 en `ciclo-v2-completo`); reportado desde el frontend en T02-12.
+- **Descripción**: `finalizarRevision` (`POST /reception/protocol/:id/finalize`) no comprueba si la recepción de la versión vigente ya está cerrada. Un segundo envío vuelve a guardar la recepción, genera otra constancia (Anexo 7) y repite los correos (`sendReceptionComplete`, `notifyPresidentNewProtocol` o `sendReceptionIncomplete`). `verificarRequisitos` (`PATCH …/verify`) tampoco lo comprueba y también reescribe una recepción cerrada (D4).
+- **Decisiones de la usuaria (17/12/2026)**:
+  1. (D1) Recepción de la versión vigente en 10, 11 o 12 → 409 con mensaje claro, sin escribir nada, sin constancia ni correos. Segura ante dos peticiones simultáneas.
+  2. (D2) Una versión 2 con la recepción abierta se finaliza normalmente.
+  3. (D4) `verify` modifica una recepción cerrada: se le aplica la misma regla.
+- **Diseño**: bloqueo de fila. `SELECT estado_id FROM recepcion.recepciones WHERE id = $1 FOR UPDATE` al inicio de una transacción que hace todas las escrituras del cierre (código CEISH con `UPDATE` de la columna, recepción y, en v>1, activación); comprobación previa sin bloqueo con la recepción cargada (para que el 409 llegue antes que los 400 de documentos). El bloqueo es el mismo que ya usaba `guardarRecepcionCompleta` en v>1. Los correos, la constancia, los avisos de activación y la versión 1 («CRÍTICO 4») siguen después del commit.
+- **Archivos afectados** (uno nuevo):
+  - `src/modules/reception/application/services/reception.service.ts` — `MODIFICAR` (`finalizarRevision`, `verificarRequisitos`, `guardarRecepcionCompleta`; constante y helper privados del cierre).
+  - `src/modules/reception/application/services/reception.service.spec.ts` — `MODIFICAR` (el orden de pasos de N28-6b pasa a la transacción única; casos nuevos del 409).
+  - `test/reception-finalize.e2e-spec.ts` — `CREAR` (AppModule real sobre `ceish_test_db`; mocks solo de correo, storage, auditoría y PDF; datos `ZZ_TEST_DT01_`). Sin equivalente: las E2E de recepción existentes no prueban el cierre repetido ni la concurrencia de la v1.
+  - `test/ciclo-v2-completo.e2e-spec.ts` — `MODIFICAR` («dos finalize simultáneos» espera 201 y 409; DT-01 pasa de `it.failing` a `it` con 409).
+  - `test/resolutions-herencia-evaluadores-v2.e2e-spec.ts` — `MODIFICAR` (repetir la recepción completa por las dos vías espera 409; las comprobaciones de «sin cambios» se conservan).
+- **Tests**: E2E: finalize sobre recepción abierta → 2xx, una constancia y un correo; segundo finalize → 409, sin correo ni constancia nuevos y sin cambios en la base; dos finalize simultáneos → uno 2xx y otro 409, un solo correo; v2 con recepción abierta → se finaliza; verify sobre recepción cerrada → 409 sin cambios; recepción INCOMPLETO → 409. Mutaciones: quitar la comprobación de cierre; quitar el bloqueo (la prueba concurrente falla).
+- **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan, tsc no empeora (2 errores de DT-31), ESLint no empeora; las E2E de recepción existentes y, por tocar la activación de evaluadores (DT-32/DT-33), real-db-evaluations, presidente-assignment, evaluations-contract, risk-designation y peer-risk-concurrency pasan dos veces; residuos 0 y convocatorias huérfanas sin cambio.
+
+### Task TSK-015-DT35 - [ ] EN CURSO (DT-35, detalle de validación sin la recepción; en el frontend, TSK-F02-13; misma rama que TSK-015-DT01)
+- **ID Único**: `TSK-015-DT35`
+- **Requisito Relacionado**: `RF-14.18`, viñeta «Detalle de validación» (spec-003 v1.7.42, decisión 71). Origen: frontend, T02-12.
+- **Descripción**: `getValidationDetail` (`reception.service.ts:189-198`) pasa `relations` a `protocolRepository.findById`, que con `...options` reemplaza la lista por defecto (que sí trae `activeVersion.reception`). Sin la recepción, el getter `receptionStatus` del protocolo cae siempre en su valor por defecto y `globalStatus.status`/`isComplete` nunca muestran COMPLETO.
+- **Decisión de la usuaria (17/12/2026)** (D3): cargar `activeVersion.reception` y devolver el estado real, sin cambiar la forma de la respuesta.
+- **Archivos afectados** (ninguno nuevo): `src/modules/reception/application/services/reception.service.ts` — `MODIFICAR` (`getValidationDetail`); `test/reception-finalize.e2e-spec.ts` (de TSK-015-DT01); `src/modules/reception/application/services/reception.service.spec.ts` — `MODIFICAR`.
+- **Tests**: E2E: `validation-detail` tras finalizar → `globalStatus.status = 'COMPLETO'` e `isComplete = true`. Mutación: quitar la relación.
+- **Hecho cuando**: igual que TSK-015-DT01.
+
 ### Task TSK-015-N30 - [x] COMPLETADO (solo pruebas; rama test/N30-ciclo-v1; sin cambios en `src/`)
 - **ID Único**: `TSK-015-N30`
 - **Descripción**: E2E del ciclo completo de la v1 con el método de N28-8. Parte A: todo por HTTP desde el registro real. Parte B: `N30 adversarial`. No se corrige código: los bugs quedan como `it.failing` y los casos sin regla como `it.todo`, todos registrados en [`deuda-tecnica.md`](deuda-tecnica.md).
