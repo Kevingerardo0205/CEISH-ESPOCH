@@ -1834,6 +1834,47 @@ Tareas que tocan `resolutions.service.ts`: N09 (no lo modifica, pero N13 sí), N
 
 ---
 
+### TSK-016-SG03b: Backfill de la agenda de los protocolos ya aprobados
+- **Estado**: HECHA (rama `chore/SG03b-backfill-agenda-seguimiento`; resultados del 17/12/2026 abajo). Pendiente de la usuaria: ejecutar el comando con `--apply`.
+- **Prerequisito**: SG03. No confundir con TSK-016-SG01b (selector de periodicidad, frontend).
+- **Descripción**: comando de consola que crea la agenda de seguimiento de los protocolos en estado 17 que no la tienen, reutilizando `GenerateScheduleUseCase`. Por defecto solo simula (`preview()`, sin INSERT ni UPDATE); `--apply` escribe, una transacción por protocolo.
+- **Requisito**: RF-15.1 v1.7.43 (decisión 72)
+- **Uso** (no hay script en `package.json`): `npx ts-node -r tsconfig-paths/register src/cli/backfill-follow-up-schedule.cli.ts [--apply] [--base=aprobacion|hoy]`, con `MIGRATION_CONFIRM_DB` igual a `DB_NAME`. En PowerShell: `$env:MIGRATION_CONFIRM_DB='<base>'` antes del comando. En `ceish_db` lo ejecuta la usuaria.
+- **Archivos afectados**:
+  - Acción CREAR: `src/cli/backfill-follow-up-schedule.cli.ts` y `src/cli/backfill-follow-up-schedule.cli.spec.ts`
+  - Acción CREAR: `test/follow-up-backfill.e2e-spec.ts`
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/generate-schedule.use-case.ts` y su spec — `preview()` y `baseDate` opcional
+  - Acción EDITAR: `src/modules/follow-up/domain/compute-follow-up-schedule.ts` y su spec — fecha base opcional de los informes de inicio y avance
+- **Tests**: unitarias del cálculo y del caso de uso (`preview()` no escribe; sin `baseDate` usa `fecha_aprobacion`; con `baseDate` solo se mueven inicio y avances) y del comando (simulación por defecto; solo `--apply` escribe; `--base` inválido; sin `MIGRATION_CONFIRM_DB` o distinto de `DB_NAME`). E2E sobre `ceish_test_db` con protocolos `ZZ_TEST_BKF_`.
+- **Fuera de alcance**: el legacy `POST /resolutions`, que aprueba sin crear agenda (DT-37).
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces; mutaciones detectadas
+- [x] **Resultados (17/12/2026)**. Commits: `de9d02e` (docs), `e8583d7` (código y pruebas).
+  - Línea base en `fdfc0e8`: `tsc` con los 2 errores de DT-31; 94 suites y 1572 pruebas unitarias.
+  - Verificación, dos rondas con resultados iguales: `npx tsc --noEmit`, solo los 2 errores de DT-31; `npx jest`: `Test Suites: 95 passed, 95 total`, `Tests: 1593 passed, 1593 total` (+1 suite, +21 pruebas); E2E `follow-up-backfill` `Tests: 6 passed, 6 total`; `cartas-firmadas` `Tests: 32 passed, 32 total`; `follow-up-schedule` `Tests: 14 passed, 14 total`. ESLint y Prettier sin problemas en los archivos tocados.
+  - Comando real en `ceish_test_db`, solo simulación: 2 protocolos por crear, 0 omitidos, 0 errores, código de salida 0. Sin `MIGRATION_CONFIRM_DB`, con otro valor o con `--base=ayer`: código 1 sin conectarse.
+  - Residuos en `ceish_test_db`: 0 protocolos `ZZ_TEST_BKF_` y 0 usuarios de prueba; convocatorias huérfanas: 57.
+  - Mutaciones (cada una revertida editando; hash del archivo igual al original):
+
+| Mutación | Prueba que falla (una de ellas) | Unitarias | E2E |
+|---|---|---|---|
+| M1: la simulación llama a `execute()` | «sin opciones (simulación): lista los hitos y no escribe ninguna fila» | `3 failed, 37 passed` | `2 failed, 4 passed` |
+| M2: sin `SKIPPED_EXISTING` | «un segundo --apply no crea nada» | `2 failed, 38 passed` | `3 failed, 3 passed` |
+| M3: se ignora `--base=hoy` | «--base=hoy cuenta los informes desde CURRENT_DATE sin cambiar fecha_aprobacion, el vencimiento ni el informe final» | `1 failed, 39 passed` | `1 failed, 5 passed` |
+| M4: `hoy` mueve el vencimiento | «SG03b-D-01 con fecha base propia solo se mueven inicio y avances; vencimiento y final salen de la aprobación» | `2 failed, 38 passed` | `1 failed, 5 passed` |
+| M5: `hoy` sobrescribe `fecha_aprobacion` | «SG03b-C-03: execute con baseDate mueve inicio y avances, no el vencimiento ni el final, y no toca protocolos» | `1 failed, 39 passed` | `1 failed, 5 passed` |
+| M6: sin la protección de la base | «sin definir → aborta sin conectarse» y «distinta de DB_NAME → aborta sin conectarse» | `2 failed, 38 passed` | no la detecta (`6 passed`) |
+| M7: `--apply` por defecto | «sin opciones: simulación con base en la aprobación» | `4 failed, 36 passed` | `2 failed, 4 passed` |
+| M8a: sin el filtro de estado 17 | «EX, no aprobados y los que ya tenían agenda quedan intactos» | no la detecta (`40 passed`: el filtro está en el SQL) | `4 failed, 2 passed` |
+| M8b: sin el filtro de EX | «SG03-C-03: EX no inserta nada ni toca resoluciones» | `2 failed, 38 passed` | `4 failed, 2 passed` |
+
+  - Notas:
+    - La E2E acota el repositorio real a los protocolos `ZZ_TEST_BKF_`: la base tiene otros aprobados sin agenda que la suite no debe tocar.
+    - `ceish_test_db` está en UTC: entre las 19:00 y las 24:00 de Ecuador, `CURRENT_DATE` ya es el día siguiente. Afecta a `--base=hoy` y a la marca de vencido.
+    - El mensaje de aborto de `typeorm-cli.config.ts` sugiere `typeorm migration:run`; es el texto compartido con las migraciones y no se cambió.
+    - NO EJECUTADO: el comando con `--apply` fuera de la E2E; cualquier ejecución en `ceish_db`; la suite E2E completa (la corre la usuaria).
+
+---
+
 ### TSK-016-SG04: `GET /api/follow-up/protocols/:id/schedule` — agenda del protocolo
 - **Estado**: COMPLETADA — commit `37af471` (2026-12-09)
 - **Prerequisito**: SG03

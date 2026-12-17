@@ -148,4 +148,83 @@ describe('TSK-016-SG03 — GenerateScheduleUseCase', () => {
       }),
     ).rejects.toThrow('no se puede generar la agenda de seguimiento');
   });
+
+  describe('TSK-016-SG03b — preview() y baseDate', () => {
+    it('SG03b-C-01: preview devuelve los hitos desde fecha_aprobacion y no escribe nada', async () => {
+      const { qr, query } = queryRunner({});
+      const r = await useCase.preview(qr, { protocolId: 5, versionId: 9 });
+      expect(r).toEqual({
+        status: 'PREVIEW',
+        approvalExpiryDate: '2028-01-15',
+        milestones: [
+          {
+            tipoHito: 'INFORME_INICIO',
+            numeroSecuencia: 1,
+            fechaVencimiento: '2027-02-14',
+          },
+          {
+            tipoHito: 'INFORME_AVANCE',
+            numeroSecuencia: 1,
+            fechaVencimiento: '2027-07-14',
+          },
+          {
+            tipoHito: 'INFORME_AVANCE',
+            numeroSecuencia: 2,
+            fechaVencimiento: '2028-01-10',
+          },
+          {
+            tipoHito: 'INFORME_FINAL',
+            numeroSecuencia: 1,
+            fechaVencimiento: '2028-03-15',
+          },
+        ],
+      });
+      expect(escrituras(query)).toEqual([]);
+    });
+
+    it('SG03b-C-02: preview omite EX y los que ya tienen agenda', async () => {
+      const input = { protocolId: 5, versionId: 9 };
+      const ex = queryRunner({ tipo: 'EX' });
+      expect(await useCase.preview(ex.qr, input)).toEqual({
+        status: 'SKIPPED_EXEMPT',
+      });
+      const conAgenda = queryRunner({ agendaExistente: true });
+      expect(await useCase.preview(conAgenda.qr, input)).toEqual({
+        status: 'SKIPPED_EXISTING',
+      });
+    });
+
+    it('SG03b-C-03: execute con baseDate mueve inicio y avances, no el vencimiento ni el final, y no toca protocolos', async () => {
+      const { qr, query } = queryRunner({});
+      const r = await useCase.execute(qr, {
+        protocolId: 5,
+        versionId: 9,
+        baseDate: '2027-04-01',
+      });
+      expect(r).toEqual({
+        status: 'CREATED',
+        approvalExpiryDate: '2028-01-15',
+        milestones: 3,
+      });
+      const llamadas = query.mock.calls as unknown as [string, unknown[]][];
+      const update = llamadas.find(([sql]) => sql.includes('UPDATE'));
+      expect(update?.[1]).toEqual([44, '2028-01-15']);
+      const insert = llamadas.find(([sql]) => sql.includes('INSERT INTO'));
+      expect(insert?.[1]).toEqual([
+        5,
+        'INFORME_INICIO',
+        1,
+        '2027-05-01',
+        'INFORME_AVANCE',
+        1,
+        '2027-09-28',
+        'INFORME_FINAL',
+        1,
+        '2028-03-15',
+      ]);
+      const sqls = escrituras(query);
+      expect(sqls).toHaveLength(2);
+      expect(sqls.join()).not.toContain('public.protocolos');
+    });
+  });
 });

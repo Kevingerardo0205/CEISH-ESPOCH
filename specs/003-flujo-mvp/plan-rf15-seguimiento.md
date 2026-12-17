@@ -149,6 +149,10 @@ PASO 4: UPDATE resolucion.resoluciones SET fecha_vencimiento_aprobacion = vencim
 PASO 5: INSERT INTO seguimiento.agenda_entregables (protocolo_id, tipo_hito, numero_secuencia, fecha_vencimiento)
         una fila por hito (estado por defecto PENDIENTE).
 
+Backfill (TSK-016-SG03b, spec-003 v1.7.43): preview() ejecuta los pasos 1 a 3 sin escribir; execute() ejecuta
+        los 5. Con baseDate (solo --base=hoy), INICIO y AVANCE usan baseDate en lugar de base en el PASO 3;
+        vencimiento y FINAL siguen usando fecha_aprobacion.
+
 Ejemplo de control: base 15/01/2027 → vencimiento 15/01/2028; inicio 14/02/2027;
 avances con 90: 15/04/2027, 14/07/2027, 12/10/2027, 10/01/2028; con 180: 14/07/2027, 10/01/2028;
 con 365: ninguno; final 15/03/2028.

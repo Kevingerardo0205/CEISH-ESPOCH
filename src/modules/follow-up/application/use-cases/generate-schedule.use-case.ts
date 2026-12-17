@@ -4,18 +4,33 @@ import { StudyTypeCode } from '../../../protocols/domain/enums/study-type.enum';
 import {
   computeFollowUpSchedule,
   FollowUpMilestone,
+  FollowUpSchedule,
 } from '../../domain/compute-follow-up-schedule';
 
 export interface GenerateScheduleInput {
   protocolId: number;
   /** Versión aprobada: identifica la fila de `resolucion.resoluciones` (una por versión). */
   versionId: number;
+  /**
+   * TSK-016-SG03b: fecha base (`YYYY-MM-DD`) de los informes de inicio y avance. Sin ella se usa
+   * `protocolos.fecha_aprobacion`. No mueve el vencimiento ni el informe final.
+   */
+  baseDate?: string;
 }
+
+type SkippedSchedule =
+  { status: 'SKIPPED_EXISTING' } | { status: 'SKIPPED_EXEMPT' };
 
 export type GenerateScheduleResult =
   | { status: 'CREATED'; approvalExpiryDate: string; milestones: number }
-  | { status: 'SKIPPED_EXISTING' }
-  | { status: 'SKIPPED_EXEMPT' };
+  | SkippedSchedule;
+
+export type PreviewScheduleResult =
+  ({ status: 'PREVIEW' } & FollowUpSchedule) | SkippedSchedule;
+
+type SchedulePlan =
+  | { status: 'PLANNED'; resolutionId: number; schedule: FollowUpSchedule }
+  | SkippedSchedule;
 
 interface ScheduleSource {
   fecha_aprobacion: string | null;
@@ -37,6 +52,7 @@ interface ScheduleSource {
  * - EX no recibe agenda.
  * - Guarda `resoluciones.fecha_vencimiento_aprobacion` e inserta los hitos calculados por
  *   `computeFollowUpSchedule`.
+ * - `preview()` (TSK-016-SG03b) devuelve lo que `execute()` escribiría, sin ningún INSERT ni UPDATE.
  */
 @Injectable()
 export class GenerateScheduleUseCase {
@@ -44,6 +60,39 @@ export class GenerateScheduleUseCase {
     qr: QueryRunner,
     input: GenerateScheduleInput,
   ): Promise<GenerateScheduleResult> {
+    const plan = await this.plan(qr, input);
+    if (plan.status !== 'PLANNED') return plan;
+    const { resolutionId, schedule } = plan;
+
+    await qr.query(
+      `UPDATE resolucion.resoluciones
+          SET fecha_vencimiento_aprobacion = $2::date
+        WHERE id = $1`,
+      [resolutionId, schedule.approvalExpiryDate],
+    );
+    await this.insertMilestones(qr, input.protocolId, schedule.milestones);
+
+    return {
+      status: 'CREATED',
+      approvalExpiryDate: schedule.approvalExpiryDate,
+      milestones: schedule.milestones.length,
+    };
+  }
+
+  async preview(
+    qr: QueryRunner,
+    input: GenerateScheduleInput,
+  ): Promise<PreviewScheduleResult> {
+    const plan = await this.plan(qr, input);
+    if (plan.status !== 'PLANNED') return plan;
+    return { status: 'PREVIEW', ...plan.schedule };
+  }
+
+  /** Comprobaciones y cálculo comunes a `execute()` y `preview()`. Solo lee. */
+  private async plan(
+    qr: QueryRunner,
+    input: GenerateScheduleInput,
+  ): Promise<SchedulePlan> {
     const existing = (await qr.query(
       `SELECT 1 FROM seguimiento.agenda_entregables WHERE protocolo_id = $1 LIMIT 1`,
       [input.protocolId],
@@ -77,6 +126,7 @@ export class GenerateScheduleUseCase {
 
     const schedule = computeFollowUpSchedule({
       approvalDate: source.fecha_aprobacion,
+      reportBaseDate: input.baseDate,
       // NOT NULL en resolucion.resoluciones; solo es nullable aquí por el LEFT JOIN.
       validityYears: source.vigencia_aprobacion_anios as number,
       resolutionPeriodDays: source.periodo_seguimiento_dias,
@@ -85,18 +135,10 @@ export class GenerateScheduleUseCase {
       requiresFinalReport: source.requiere_informe_final === true,
     });
 
-    await qr.query(
-      `UPDATE resolucion.resoluciones
-          SET fecha_vencimiento_aprobacion = $2::date
-        WHERE id = $1`,
-      [source.resolucion_id, schedule.approvalExpiryDate],
-    );
-    await this.insertMilestones(qr, input.protocolId, schedule.milestones);
-
     return {
-      status: 'CREATED',
-      approvalExpiryDate: schedule.approvalExpiryDate,
-      milestones: schedule.milestones.length,
+      status: 'PLANNED',
+      resolutionId: source.resolucion_id,
+      schedule,
     };
   }
 

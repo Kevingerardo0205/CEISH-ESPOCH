@@ -16,6 +16,8 @@ import { TipoHitoSeguimiento } from './agenda-entregable.enums';
  *   Periodicidad: la de la resolución o, si es null, la del tipo de estudio. La anual (365 días o
  *   más) no genera avances aunque el período incluya un 29 de febrero; 0 o null tampoco.
  * - INFORME_FINAL = vencimiento + PLAZO_INFORME_FINAL_DIAS, solo si `requiresFinalReport`.
+ * - Con `reportBaseDate` (TSK-016-SG03b), INFORME_INICIO e INFORME_AVANCE se cuentan desde esa fecha;
+ *   el vencimiento y el INFORME_FINAL siguen saliendo de la aprobación.
  */
 
 /** Periodicidad desde la cual no hay avances: el año de vigencia lo cubre el informe final. */
@@ -24,6 +26,8 @@ const PERIODICIDAD_ANUAL_DIAS = 365;
 export interface FollowUpScheduleInput {
   /** `protocolos.fecha_aprobacion` en formato `YYYY-MM-DD`. */
   approvalDate: string;
+  /** Fecha base de los informes de inicio y avance (`YYYY-MM-DD`); por defecto, `approvalDate`. */
+  reportBaseDate?: string;
   /** `resoluciones.vigencia_aprobacion_anios`. */
   validityYears: number;
   /** `resoluciones.periodo_seguimiento_dias` (puede ser null). */
@@ -89,6 +93,9 @@ export function computeFollowUpSchedule(
   input: FollowUpScheduleInput,
 ): FollowUpSchedule {
   const approval = parseCalendarDate(input.approvalDate);
+  const reportBase = parseCalendarDate(
+    input.reportBaseDate ?? input.approvalDate,
+  );
   const expiry = addCalendarYears(approval, input.validityYears);
   const approvalExpiryDate = addCalendarDays(expiry, 0);
   const milestones: FollowUpMilestone[] = [];
@@ -97,7 +104,7 @@ export function computeFollowUpSchedule(
     milestones.push({
       tipoHito: TipoHitoSeguimiento.INFORME_INICIO,
       numeroSecuencia: 1,
-      fechaVencimiento: addCalendarDays(approval, PLAZO_INFORME_INICIO_DIAS),
+      fechaVencimiento: addCalendarDays(reportBase, PLAZO_INFORME_INICIO_DIAS),
     });
   }
 
@@ -105,7 +112,7 @@ export function computeFollowUpSchedule(
   if (period !== null && period > 0 && period < PERIODICIDAD_ANUAL_DIAS) {
     // Las fechas `YYYY-MM-DD` se comparan como texto: el orden lexicográfico es el cronológico.
     for (let k = 1; ; k++) {
-      const due = addCalendarDays(approval, period * k);
+      const due = addCalendarDays(reportBase, period * k);
       if (due >= approvalExpiryDate) break;
       milestones.push({
         tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
