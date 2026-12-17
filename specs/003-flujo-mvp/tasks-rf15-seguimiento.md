@@ -2376,6 +2376,25 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 
 ---
 
+### TSK-016-SG09b: Observaciones del pleno guardadas e id del ítem de la convocatoria
+- **Estado**: [ ] EN CURSO (rama `feat/SG09b-observaciones-e-item-id` desde `dev` d8c315a)
+- **Prerequisito**: SG09
+- **Descripción**: Cierra lo que dejó pendiente SG09 (spec v1.7.45, decisiones 82 a 84): (D1) las observaciones del pleno se guardan en `seguimiento.informes_entregados.observaciones_pleno`, en la misma transacción del pronunciamiento; (D2) la agenda las devuelve en `informe.observacionesPleno`; (D3) `GET /api/evaluations/meetings/:id` devuelve `convocatoriaProtocoloId` en cada ítem. Cambios aditivos.
+- **Requisito**: RF-15.3, RF-15.6, RF-09.2
+- **Archivos afectados**:
+  - Acción CREAR: `src/migrations/2000000000014-AddObservacionesPlenoToInformesEntregados.ts` (columna TEXT NULL; `down()` aborta con datos)
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/database/entities/informe-entregado.orm-entity.ts` (columna)
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/record-deliverable-verdict.use-case.ts` (la guarda)
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts` (solo el comentario de la auditoría, que ya no es el único registro)
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/get-schedule.use-case.ts` (`observacionesPleno`)
+  - Acción EDITAR: `src/modules/evaluations/domain/entities/meeting.entity.ts`, `src/modules/evaluations/application/dtos/response/meeting-detail.dto.ts`, `src/modules/evaluations/application/mappers/meeting.mapper.ts`, `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` (`convocatoriaProtocoloId`)
+  - Acción EDITAR (pruebas): `get-schedule.use-case.spec.ts`, `meeting.mapper.spec.ts`, `test/follow-up-pronunciamiento-informe.e2e-spec.ts`, `test/meetings-con-informes.e2e-spec.ts`, `test/real-db-evaluations.e2e-spec.ts` (TEST-M1-01)
+- **Fuera de alcance**: pantalla del frontend; copiar a la columna las observaciones anteriores que solo están en la auditoría; historial de informes en la agenda.
+- **Tests**: E2E con AppModule real sobre ceish_test_db: con observaciones → guardadas y en la agenda; sin campo, vacía o solo espacios → `null`; `GET /meetings/:id` trae el id real de cada ítem (protocolo e informe) y con él funciona el `PATCH`; migración up/down/up y guarda de `down()` con datos.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces; migración up, down y up en ceish_test_db
+
+---
+
 ### TSK-016-SG10: Alertas de hitos de seguimiento (TSK-015-N01, RF-ALR)
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG03

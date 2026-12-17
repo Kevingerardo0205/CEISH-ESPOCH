@@ -353,13 +353,13 @@ sequenceDiagram
 |---|---|---|---|---|---|
 | `POST` | `/api/evaluations/meetings/calculate-eval-date` | `JwtAuthGuard` | `CalculateEvalDateDto` | `200 OK` (+2 días hábiles tras la reunión a las 12:00 ECT) | RF-09.1 |
 | `POST` | `/api/evaluations/meetings` | `JwtAuthGuard`, `RolesGuard('SECRETARIA', 'ADMIN')` | `CreateMeetingDto` | `201 Created` (`001-2026`, PDF URL, warnings) | RF-09.1, RF-09.2 |
-| `GET` | `/api/evaluations/meetings/:id` | `JwtAuthGuard` | N/A | `200 OK` (Convocatoria con 4 secciones) | RF-09.2 |
+| `GET` | `/api/evaluations/meetings/:id` | `JwtAuthGuard` | N/A | `200 OK` (Convocatoria con 4 secciones; cada ítem trae `convocatoriaProtocoloId`, v1.7.45, TSK-016-SG09b) | RF-09.2 |
 | `POST` | `/api/reception/protocols/:id/finalize` | `JwtAuthGuard`, `RolesGuard('SECRETARIA')` | `FinalizeReviewDto` | `200 OK` (Correo consolidado `plazo_subsanacion_documental_dias`) | RF-13.1 |
 | `POST` | `/api/resolutions` | `JwtAuthGuard`, `RolesGuard('PRESIDENTE')` | `CreateResolutionDto` | `201 Created` (v2.0 generada, 30d) | RF-14.1 |
 | `GET` | `/api/follow-up/protocols/:id/schedule` | `JwtAuthGuard` | N/A | `200 OK` (Agenda de entregables) | RF-15.1 |
 | `PUT` | `/api/follow-up/protocols/:id/schedule` | `JwtAuthGuard`, `RolesGuard('PRESIDENTE')` | `ConfigureScheduleDto` | `200 OK` (Agenda actualizada) | RF-15.1 |
 | `POST` | `/api/follow-up/protocols/:id/deliverables/:delId/submit` | `JwtAuthGuard`, `RolesGuard('INVESTIGADOR')` | Multipart (PDF Anexo 18/8) | `200 OK` (Entregado / habilitado Pleno) | RF-15.1, RF-15.2 |
-| `PATCH` | `/api/follow-up/meetings/:convocatoriaId/informes/:convocatoriaProtocoloId/pronunciamiento` | `JwtAuthGuard`, `RolesGuard('SECRETARIA')`, `PermissionsGuard(PLENO_RESULTADO_REGISTRAR)` | `RecordDeliverableVerdictDto` | `200 OK` (pronunciamiento registrado; v1.7.44, TSK-016-SG09) | RF-15.3 |
+| `PATCH` | `/api/follow-up/meetings/:convocatoriaId/informes/:convocatoriaProtocoloId/pronunciamiento` | `JwtAuthGuard`, `RolesGuard('SECRETARIA')`, `PermissionsGuard(PLENO_RESULTADO_REGISTRAR)` | `RecordDeliverableVerdictDto` | `200 OK` (pronunciamiento registrado; v1.7.44, TSK-016-SG09; guarda `observaciones_pleno` desde v1.7.45, TSK-016-SG09b) | RF-15.3 |
 | `GET` | `/api/follow-up/pending-meetings-review` | `JwtAuthGuard`, `RolesGuard('SECRETARIA')` | N/A | `200 OK` (Lista para Convocatoria) | RF-15.2 |
 
 ---

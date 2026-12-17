@@ -321,6 +321,7 @@ FIN ALGORITMO
 | `fecha_entrega` | TIMESTAMP | NOT NULL, DEFAULT NOW() | Momento de la subida |
 | `pronunciamiento` | VARCHAR(30) | NULL, CHECK (`APROBADO`, `OBSERVADO`, `CIERRE_DEFINITIVO`) | NULL hasta el pronunciamiento del pleno; sin `CONVALIDADO` |
 | `fecha_pronunciamiento` | TIMESTAMP | NULL | — |
+| `observaciones_pleno` | TEXT | NULL | Observaciones del pleno sobre este informe (v1.7.45, TSK-016-SG09b, migración `2000000000014`) |
 | `created_at` | TIMESTAMP | NOT NULL, DEFAULT NOW() | — |
 | `updated_at` | TIMESTAMP | NOT NULL, DEFAULT NOW() | — |
 
