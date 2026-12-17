@@ -2333,7 +2333,7 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 ---
 
 ### TSK-016-SG09: Pronunciamiento del pleno sobre informe de seguimiento
-- **Estado**: EN CURSO
+- **Estado**: [x] HECHA (17/12/2026, commit `61f7e25`)
 - **Prerequisito**: SG08b (informe agendado en una convocatoria), SG08c (revisores) y SG08d (Anexo 19 de los revisores, v1.7.38); antes decía SG08 (dividida en v1.7.35)
 - **Descripción**: La Secretaría registra el pronunciamiento del pleno sobre un informe de seguimiento: `APROBADO`, `OBSERVADO` o `CIERRE_DEFINITIVO` (spec v1.7.44, decisiones 73 a 81). `APROBADO` y `CIERRE_DEFINITIVO` cierran ese hito, y solo ese. `OBSERVADO` deja el hito en `OBSERVADO` con una nueva `fecha_vencimiento`: la fecha del pronunciamiento (America/Guayaquil) más `plazo_observaciones_seguimiento_dias` días hábiles (inicial 30). Correo al investigador principal en los tres casos, después del commit.
 - **Requisito**: RF-15.3
@@ -2353,6 +2353,26 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 - **Fuera de alcance**: desenlace no válido y revocatoria (RF-15.4, pendiente 24); cierre de todo el seguimiento (pendiente 25); columna para las observaciones (pendiente 26); pantalla en el frontend.
 - **Tests**: E2E con AppModule real sobre ceish_test_db: los tres pronunciamientos y sus efectos en el hito; resubida tras `OBSERVADO`; cambio del parámetro; segundo pronunciamiento y dos simultáneos; ventana; 404, 400 y 403; correo; agenda; `down()` y `up()` de la migración. Unitarias: fecha límite con el día de America/Guayaquil y fallo del correo.
 - **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan; migración up, down y up en ceish_test_db
+- **Resultados (17/12/2026)**, dos corridas iguales, una suite a la vez:
+  - `npx tsc --noEmit`: los 2 errores que ya existían en `dev` (`test/reception-checklist-version.e2e-spec.ts:328`), ninguno nuevo. Unitarias: 96 suites, 1600 pruebas (línea base en `dev`: 95 y 1593).
+  - E2E: follow-up-pronunciamiento-informe 20/20, follow-up-schedule 14/14, follow-up-submit-deliverable 13/13, follow-up-informes-entregados 10/10, follow-up-review-informe 19/19, meetings-con-informes 23/23, real-db-evaluations 65/65, presidente-assignment 30/30, evaluations-contract 31/31, risk-designation 8/8, peer-risk-concurrency 3/3.
+  - Migración `2000000000013` en `ceish_test_db`: run, revert y run correctos. En `ceish_db`: NO EJECUTADO (la aplica la usuaria).
+  - `ceish_test_db`: residuos 0; convocatorias huérfanas 57 antes y 57 después (65 en total); el parámetro queda en 30.
+- **Notas**:
+  - Ningún endpoint devuelve el `convocatoriaProtocoloId` que pide la ruta: `GET /evaluations/meetings/:id` no lo incluye en sus ítems. La pantalla lo necesitará (cambio aditivo, por decidir).
+  - `SystemParamsService` lee los parámetros al arrancar: un cambio hecho en la base se aplica al reiniciar el backend. No hay endpoint ni pantalla de Configuración del sistema.
+- **Mutaciones** (cada una revertida editando; `git diff --stat` después de cada reversión: `12 files changed, 1308 insertions(+), 27 deletions(-)`, igual que antes; incluye `skills-lock.json`, que no es de esta tarea). Pruebas E2E que fallan, en `test/follow-up-pronunciamiento-informe.e2e-spec.ts`:
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: días calendario | `ahora` + N × 24 h en lugar de `BusinessDayCalculator` | «OBSERVADO → fecha límite = N días hábiles; …»; «el plazo sale del parámetro: con 7 en la base, …»; unitarias de fecha límite | E2E `Tests: 2 failed, 18 passed, 20 total`; unitaria `Tests: 2 failed, 5 passed, 7 total` |
+| M2: 30 fijo | se ignora el parámetro | «el plazo sale del parámetro: con 7 en la base, …»; unitarias de fecha límite | E2E `Tests: 1 failed, 19 passed, 20 total`; unitaria `Tests: 3 failed, 4 passed, 7 total` |
+| M3: sin `FOR UPDATE` | las dos llamadas simultáneas pasan | «dos pronunciamientos simultáneos → uno 200 y el otro 409; un solo correo» | E2E `Tests: 1 failed, 19 passed, 20 total` (las 7 unitarias también fallan, pero solo porque su doble reconoce la consulta por ese texto) |
+| M4: sin ventana | se acepta antes de la reunión y con la convocatoria cancelada | «reunión no realizada → 409 sin cambios»; «convocatoria CANCELADA → 409 sin cambios» | E2E `Tests: 2 failed, 18 passed, 20 total` |
+| M5: `CIERRE_DEFINITIVO` cierra todos los hitos | el `UPDATE` alcanza a todo el protocolo | «CIERRE_DEFINITIVO → cierra solo ese hito; …» | E2E `Tests: 1 failed, 19 passed, 20 total` |
+| M6: sin correo | no se llama a `notificarInvestigador` | las 3 «correo de …»; «segundo pronunciamiento → 409 y queda el primero»; «dos pronunciamientos simultáneos → …» | E2E `Tests: 5 failed, 15 passed, 20 total`; unitaria `Tests: 2 failed, 5 passed, 7 total` |
+| M7: sin filtro de convocatoria | se acepta un ítem de otra convocatoria | «convocatoria inexistente, ítem de otra convocatoria, …→ 404» | E2E `Tests: 1 failed, 19 passed, 20 total` |
+| M8: sin `@Roles` ni `@Permissions` | cualquier usuario se pronuncia | «EVA/INV/PRE (sin PLENO_RESULTADO_REGISTRAR) → 403» | E2E `Tests: 3 failed, 17 passed, 20 total` |
 
 ---
 
