@@ -1354,37 +1354,33 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
         120_000,
       );
 
-      it.failing(
-        'DT-01: finalizar dos veces no reescribe la fecha de recepción de la v2.0 ni reenvía la constancia',
-        async () => {
-          const c = await cicloHasta('rep-finalizar', 'activa');
-          const leer = async () =>
-            (
-              await consulta<{ fecha: Date }>(
-                `SELECT fecha_recepcion AS fecha FROM recepcion.recepciones WHERE version_id = $1`,
-                [c.v2Id],
-              )
-            )[0].fecha;
-          const antes = await leer();
-          const filas = await asignaciones(c.v2Id);
-          limpiarCorreos();
-          const res = await finalizar(c.protocoloId);
-          expect(res.status).toBe(201);
-          expect(await asignaciones(c.v2Id)).toEqual(filas);
-          expect({
-            fechaRecepcion: await leer(),
-            constanciasReenviadas:
-              correo.sendReceptionComplete.mock.calls.length,
-            avisosPresidencia:
-              correo.notifyPresidentNewProtocol.mock.calls.length,
-          }).toEqual({
-            fechaRecepcion: antes,
-            constanciasReenviadas: 0,
-            avisosPresidencia: 0,
-          });
-        },
-        120_000,
-      );
+      // TSK-015-DT01 (RF-14.18): corregida; el segundo finalize responde 409 sin escribir.
+      it('DT-01: finalizar dos veces no reescribe la fecha de recepción de la v2.0 ni reenvía la constancia', async () => {
+        const c = await cicloHasta('rep-finalizar', 'activa');
+        const leer = async () =>
+          (
+            await consulta<{ fecha: Date }>(
+              `SELECT fecha_recepcion AS fecha FROM recepcion.recepciones WHERE version_id = $1`,
+              [c.v2Id],
+            )
+          )[0].fecha;
+        const antes = await leer();
+        const filas = await asignaciones(c.v2Id);
+        limpiarCorreos();
+        const res = await finalizar(c.protocoloId);
+        expect(res.status).toBe(409);
+        expect(await asignaciones(c.v2Id)).toEqual(filas);
+        expect({
+          fechaRecepcion: await leer(),
+          constanciasReenviadas: correo.sendReceptionComplete.mock.calls.length,
+          avisosPresidencia:
+            correo.notifyPresidentNewProtocol.mock.calls.length,
+        }).toEqual({
+          fechaRecepcion: antes,
+          constanciasReenviadas: 0,
+          avisosPresidencia: 0,
+        });
+      }, 120_000);
 
       it('activar dos veces por el puerto de activación no cambia filas ni envía correos', async () => {
         const c = await cicloHasta('rep-activar', 'activa');
@@ -1419,6 +1415,7 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
     });
 
     describe('concurrencia', () => {
+      // TSK-015-DT01 (RF-14.18): uno responde 201 y el otro 409 (antes, los dos 201).
       it('dos finalize simultáneos: recepción en 10, cada heredado activado una vez y un correo de asignación por evaluador', async () => {
         const c = await cicloHasta('conc-finalize', 'validado');
         limpiarCorreos();
@@ -1426,7 +1423,7 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
           finalizar(c.protocoloId),
           finalizar(c.protocoloId),
         ]);
-        expect(respuestas.map((r) => r.status)).toEqual([201, 201]);
+        expect(respuestas.map((r) => r.status).sort()).toEqual([201, 409]);
         expect(await estadoRecepcion(c.v2Id)).toBe(10);
         expect(await estadosPorClave(c.v2Id)).toEqual([
           ['EVA', 6],

@@ -6,7 +6,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { Permission } from '../../../../shared/enums/permission.enum';
 import { IReceptionRepository } from '../../domain/ports/reception.repository.port';
 import { IProtocolRepository } from '../../../protocols/domain/ports/protocol.repository.port';
@@ -79,6 +79,24 @@ const MENSAJE_FILA_ESPEJO =
 const MENSAJE_APROBADO_VERSION_SUBSANACION =
   'El requisito ya fue aprobado en esta versión del protocolo y no admite una nueva subida.';
 
+/** TSK-015-DT01 (RF-14.18 v1.7.42): estados en que la recepción de la versión vigente está cerrada. */
+const RECEPCION_CERRADA: Readonly<Record<number, string>> = {
+  [ProtocolStatus.COMPLETO]: 'COMPLETO',
+  [ProtocolStatus.INCOMPLETO]: 'INCOMPLETO',
+  [ProtocolStatus.ARCHIVADO_VENCIMIENTO]: 'ARCHIVADO',
+};
+
+/** TSK-015-DT01 (RF-14.18): finalizar o verificar una recepción cerrada responde 409. */
+function assertRecepcionAbierta(estadoId: number | null | undefined): void {
+  const cerrada =
+    estadoId == null ? undefined : RECEPCION_CERRADA[Number(estadoId)];
+  if (cerrada) {
+    throw new ConflictException(
+      `La recepción de la versión vigente ya está cerrada (${cerrada}); no se puede volver a finalizar ni verificar.`,
+    );
+  }
+}
+
 /** TSK-015-N28-5: la versión vigente es una subsanación (v>1). */
 function esVersionSubsanacion(protocolo: {
   currentVersion: number;
@@ -110,7 +128,10 @@ import { DocumentValidationStatus } from '../../domain/enums/document-validation
 
 import { PdfGeneratorService } from '../../../../shared/utils/pdf-generator.service';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
-import { IInheritedEvaluatorsActivationPort } from '../../domain/ports/inherited-evaluators-activation.port';
+import {
+  IInheritedEvaluatorsActivationPort,
+  PendingActivationNotice,
+} from '../../domain/ports/inherited-evaluators-activation.port';
 
 @Injectable()
 export class ReceptionService {
@@ -134,48 +155,75 @@ export class ReceptionService {
   ) {}
 
   /**
-   * Único punto que guarda una recepción en COMPLETO (10). TSK-015-N28-6b (RF-14.12): en una
-   * versión mayor que 1, el guardado y la activación de los evaluadores heredados comparten una
-   * transacción que va antes del guardado del protocolo; si falla, la recepción no queda en 10.
-   * Los avisos van después del commit. En la v1 se conserva el orden anterior: protocolo y luego
-   * recepción. `guardarProtocolo` llega solo cuando hay un código CEISH nuevo que guardar.
-   * TSK-015-N28-6c-2: antes de guardar se lee, con bloqueo, el estado que tenía la recepción; con
-   * el grupo de evaluadores incompleto la recepción queda en 10 sin activar.
+   * TSK-015-DT01 (RF-14.18 v1.7.42): único camino que cierra la recepción de la versión vigente
+   * (10 u 11). Bloquea la fila, vuelve a comprobar que siga abierta (409 si no) y ejecuta
+   * `escribir` en la misma transacción: de dos cierres simultáneos, el segundo espera el bloqueo y
+   * recibe el 409. Sin filtrar por estado: el mismo bloqueo serializa con la reposición de
+   * evaluadores (TSK-015-N28-6c-2).
+   */
+  private async cerrarRecepcion<T>(
+    receptionId: number,
+    escribir: (
+      manager: EntityManager,
+      estadoPrevio: number | null,
+    ) => Promise<T>,
+  ): Promise<T> {
+    return this.dataSource.transaction(async (manager) => {
+      const [previo] = await manager.query<Array<{ estado_id: number | null }>>(
+        `SELECT estado_id FROM recepcion.recepciones WHERE id = $1 FOR UPDATE`,
+        [receptionId],
+      );
+      const estadoPrevio =
+        previo?.estado_id == null ? null : Number(previo.estado_id);
+      assertRecepcionAbierta(estadoPrevio);
+      return escribir(manager, estadoPrevio);
+    });
+  }
+
+  /**
+   * Único punto que guarda una recepción en COMPLETO (10). TSK-015-DT01 (RF-14.18): el código
+   * CEISH nuevo (si falta), la recepción y, en una versión mayor que 1, la activación de los
+   * evaluadores heredados (TSK-015-N28-6b, RF-14.12) comparten la transacción de
+   * `cerrarRecepcion`; si algo falla, la recepción no queda en 10. El código se calcula antes de
+   * abrirla: usa otra conexión del pool y no debe pedirse con la transacción abierta. Con el grupo
+   * de evaluadores incompleto la recepción queda en 10 sin activar (TSK-015-N28-6c-2). Los avisos
+   * de la activación van después del commit.
    */
   private async guardarRecepcionCompleta(
     reception: ReceptionOrmEntity,
     protocol: { id: number; ceishCode?: string | null },
-    guardarProtocolo?: () => Promise<unknown>,
-  ): Promise<ReceptionOrmEntity> {
-    if ((reception.version.versionNumber ?? 1) <= 1) {
-      await guardarProtocolo?.();
-      return this.receptionRepository.save(reception);
+    tipoEstudioId: number,
+    fecha: Date,
+  ): Promise<void> {
+    const requiereCodigo = !protocol.ceishCode;
+    if (requiereCodigo) {
+      protocol.ceishCode = await this.receptionRepository.generateCeishCode(
+        tipoEstudioId,
+        fecha.getFullYear(),
+      );
     }
-    const { saved, notice } = await this.dataSource.transaction(
-      async (manager) => {
-        // Sin filtrar por estado: el mismo bloqueo serializa con la reposición de evaluadores.
-        const [previous] = await manager.query<
-          Array<{ estado_id: number | null }>
-        >(
-          `SELECT estado_id FROM recepcion.recepciones WHERE id = $1 FOR UPDATE`,
-          [reception.id],
-        );
-        const becameComplete =
-          Number(previous?.estado_id) !== Number(ProtocolStatus.COMPLETO);
-        return {
-          saved: await manager.save(ReceptionOrmEntity, reception),
-          notice: await this.inheritedEvaluators.activate(manager, {
-            protocolId: protocol.id,
-            versionId: reception.versionId,
-            protocolCode: protocol.ceishCode,
-            becameComplete,
-          }),
-        };
+    const notice = await this.cerrarRecepcion(
+      reception.id,
+      async (
+        manager,
+        estadoPrevio,
+      ): Promise<PendingActivationNotice | null> => {
+        if (requiereCodigo) {
+          await manager.update(ProtocolOrmEntity, protocol.id, {
+            ceishCode: protocol.ceishCode ?? undefined,
+          });
+        }
+        await manager.save(ReceptionOrmEntity, reception);
+        if ((reception.version.versionNumber ?? 1) <= 1) return null;
+        return this.inheritedEvaluators.activate(manager, {
+          protocolId: protocol.id,
+          versionId: reception.versionId,
+          protocolCode: protocol.ceishCode,
+          becameComplete: estadoPrevio !== Number(ProtocolStatus.COMPLETO),
+        });
       },
     );
-    await notice.send();
-    await guardarProtocolo?.();
-    return saved;
+    await notice?.send();
   }
 
   /**
@@ -194,6 +242,8 @@ export class ReceptionService {
         'investigators',
         // TSK-015-N28-5: necesario para saber si la versión vigente es una subsanación (v>1).
         'activeVersion',
+        // TSK-015-DT35 (RF-14.18): sin ella, globalStatus no ve el estado real de la recepción.
+        'activeVersion.reception',
       ],
     });
     if (!protocol) throw new NotFoundException('Protocolo no encontrado');
@@ -339,6 +389,8 @@ export class ReceptionService {
     const reception =
       await this.receptionRepository.findByProtocolId(protocolId);
     if (!reception) throw new NotFoundException('Recepción no encontrada');
+    // TSK-015-DT01 (RF-14.18): antes que las demás guardas; se repite con bloqueo al cerrar.
+    assertRecepcionAbierta(reception.statusId);
 
     const protocol = await this.protocolRepository.findById(protocolId, {
       relations: ['principalInvestigator', 'studyType', 'checklist'],
@@ -426,19 +478,11 @@ export class ReceptionService {
     if (missingRequirements.length === 0) {
       reception.statusId = 10;
       reception.receptionDate = now;
-      const requiereCodigo = !protocol.ceishCode;
-      if (requiereCodigo) {
-        protocol.ceishCode = await this.receptionRepository.generateCeishCode(
-          protocol.studyTypeId || protocol.studyType?.id || 1,
-          now.getFullYear(),
-        );
-      }
       await this.guardarRecepcionCompleta(
         reception,
         protocol,
-        requiereCodigo
-          ? () => this.protocolRepository.save(protocol)
-          : undefined,
+        protocol.studyTypeId || protocol.studyType?.id || 1,
+        now,
       );
 
       // CRÍTICO 4: Crear automáticamente la Versión 1 en versiones_protocolo
@@ -503,7 +547,9 @@ export class ReceptionService {
       reception.missingItemsList = missingList;
       reception.hasMissingItems = true;
 
-      await this.receptionRepository.save(reception);
+      await this.cerrarRecepcion(reception.id, (manager) =>
+        manager.save(ReceptionOrmEntity, reception),
+      );
 
       await this.emailService
         .sendReceptionIncomplete(
@@ -837,9 +883,10 @@ export class ReceptionService {
       throw new NotFoundException(
         `Reception for protocol ${protocolId} not found`,
       );
+    // TSK-015-DT01 (RF-14.18, D4): verify tampoco reescribe una recepción cerrada.
+    assertRecepcionAbierta(reception.statusId);
 
     const now = new Date();
-    let saved: ReceptionOrmEntity;
 
     if (isComplete) {
       const protocol = await this.protocolRepository.findById(protocolId, {
@@ -895,20 +942,11 @@ export class ReceptionService {
       reception.hasMissingItems = false;
       reception.statusId = 10;
       reception.receptionDate = now;
-      const protocolForCode =
-        await this.protocolRepository.findById(protocolId);
-      const sinCodigo =
-        protocolForCode && !protocolForCode.ceishCode ? protocolForCode : null;
-      if (sinCodigo) {
-        sinCodigo.ceishCode = await this.receptionRepository.generateCeishCode(
-          sinCodigo.studyTypeId || 1,
-          now.getFullYear(),
-        );
-      }
-      saved = await this.guardarRecepcionCompleta(
+      await this.guardarRecepcionCompleta(
         reception,
-        { id: protocolId, ceishCode: protocolForCode?.ceishCode },
-        sinCodigo ? () => this.protocolRepository.save(sinCodigo) : undefined,
+        protocol,
+        protocol.studyTypeId || 1,
+        now,
       );
 
       // CRÍTICO 4: Crear automáticamente la Versión 1 en versiones_protocolo
@@ -930,10 +968,12 @@ export class ReceptionService {
       reception.completionDeadlineDate =
         this.deadlineService.calculateSubmissionDeadline(now);
       reception.missingItemsNotificationDate = now;
-      saved = await this.receptionRepository.save(reception);
+      await this.cerrarRecepcion(reception.id, (manager) =>
+        manager.save(ReceptionOrmEntity, reception),
+      );
     }
 
-    return ReceptionMapper.toResponse(saved);
+    return ReceptionMapper.toResponse(reception);
   }
 
   async updateRequirementStatus(

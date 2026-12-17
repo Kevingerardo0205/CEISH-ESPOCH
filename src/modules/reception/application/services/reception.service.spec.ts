@@ -74,6 +74,11 @@ function crearServicio(
       pasos.push('guardar recepción en la transacción');
       return Promise.resolve(guardada);
     }),
+    // TSK-015-DT01: el código CEISH nuevo se escribe en la misma transacción.
+    update: jest.fn(() => {
+      pasos.push('guardar código CEISH en la transacción');
+      return Promise.resolve();
+    }),
   };
   const dataSource = {
     transaction: jest.fn(
@@ -104,7 +109,11 @@ function crearServicio(
       return Promise.resolve(reception);
     }),
     saveDocument: jest.fn().mockResolvedValue({ id: 99 }),
-    generateCeishCode: jest.fn().mockResolvedValue('CEISH-1'),
+    // TSK-015-DT01: usa otra conexión; debe ir antes de abrir la transacción del cierre.
+    generateCeishCode: jest.fn(() => {
+      pasos.push('generar código CEISH');
+      return Promise.resolve('CEISH-1');
+    }),
     // TSK-015-N28-5: validateDocument busca el documento y registra la validación.
     findDocumentById: jest.fn().mockResolvedValue(null),
     saveValidation: jest.fn().mockResolvedValue({ id: 1 }),
@@ -837,13 +846,19 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
       await completar(t.service);
 
       expect(t.pasos).toEqual([
+        'generar código CEISH',
         'leer el estado previo con bloqueo',
+        'guardar código CEISH en la transacción',
         'guardar recepción en la transacción',
         'activar',
         'commit',
         'avisos',
-        'guardar protocolo',
       ]);
+      expect(t.manager.update).toHaveBeenCalledWith(
+        expect.anything(),
+        PROTOCOLO_ID,
+        { ceishCode: 'CEISH-1' },
+      );
       expect(t.manager.save).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ statusId: 10 }),
@@ -857,13 +872,14 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
         becameComplete: true,
       });
       expect(t.receptionRepository.save).not.toHaveBeenCalled();
+      expect(t.protocolRepository.save).not.toHaveBeenCalled();
     });
 
+    // TSK-015-DT01: 10, 11 y 12 leídos con bloqueo responden 409 (casos al final del describe).
     it.each<[number | null, boolean]>([
       [9, true],
-      [11, true],
+      [15, true],
       [null, true],
-      [10, false],
     ])(
       'con la recepción antes en %s entrega becameComplete %s a la activación',
       async (previo, becameComplete) => {
@@ -894,28 +910,36 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
       ]);
     });
 
-    it('en la v1 no activa ni abre la transacción y guarda el protocolo antes que la recepción', async () => {
+    // TSK-015-DT01 (RF-14.18): la v1 también cierra en la transacción con bloqueo (antes, sin transacción).
+    it('en la v1 cierra en la transacción con bloqueo, con el código CEISH, y no activa', async () => {
       const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
 
       await completar(t.service);
 
-      expect(t.pasos).toEqual(['guardar protocolo', 'guardar recepción']);
-      expect(t.receptionRepository.save).toHaveBeenCalledWith(
+      expect(t.pasos).toEqual([
+        'generar código CEISH',
+        'leer el estado previo con bloqueo',
+        'guardar código CEISH en la transacción',
+        'guardar recepción en la transacción',
+        'commit',
+      ]);
+      expect(t.manager.save).toHaveBeenCalledWith(
+        expect.anything(),
         expect.objectContaining({ statusId: 10 }),
       );
-      expect(t.dataSource.transaction).not.toHaveBeenCalled();
+      expect(t.receptionRepository.save).not.toHaveBeenCalled();
+      expect(t.protocolRepository.save).not.toHaveBeenCalled();
       expect(t.inheritedEvaluators.activate).not.toHaveBeenCalled();
     });
 
-    it('en la v1, si falla el guardado del protocolo, la recepción no se guarda', async () => {
+    it('en la v1, si falla el guardado del código CEISH, la recepción no se guarda', async () => {
       const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
-      t.protocolRepository.save.mockRejectedValueOnce(
-        new Error('código duplicado'),
-      );
+      t.manager.update.mockRejectedValueOnce(new Error('código duplicado'));
 
       await expect(completar(t.service)).rejects.toThrow('código duplicado');
 
-      expect(t.receptionRepository.save).not.toHaveBeenCalled();
+      expect(t.manager.save).not.toHaveBeenCalled();
+      expect(t.emailService.sendReceptionComplete).not.toHaveBeenCalled();
     });
 
     it('si la activación falla, el error sale, no hay avisos ni correos y el protocolo no se guarda', async () => {
@@ -927,7 +951,9 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
       await expect(completar(t.service)).rejects.toThrow('fallo de activación');
 
       expect(t.pasos).toEqual([
+        'generar código CEISH',
         'leer el estado previo con bloqueo',
+        'guardar código CEISH en la transacción',
         'guardar recepción en la transacción',
       ]);
       expect(t.notice.send).not.toHaveBeenCalled();
@@ -935,6 +961,31 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
       expect(t.emailService.sendReceptionComplete).not.toHaveBeenCalled();
       expect(t.emailService.notifyPresidentNewProtocol).not.toHaveBeenCalled();
     });
+
+    it.each([10, 11, 12])(
+      'TSK-015-DT01: con la recepción en %s leída con bloqueo responde 409 y no escribe, no activa ni envía correos',
+      async (previo) => {
+        const t = crearServicio(
+          crearProtocolo(aprobadoV2, VERSION_V2),
+          2,
+          previo,
+        );
+
+        await expect(completar(t.service)).rejects.toThrow(ConflictException);
+
+        expect(t.pasos).toEqual([
+          'generar código CEISH',
+          'leer el estado previo con bloqueo',
+        ]);
+        expect(t.manager.update).not.toHaveBeenCalled();
+        expect(t.manager.save).not.toHaveBeenCalled();
+        expect(t.inheritedEvaluators.activate).not.toHaveBeenCalled();
+        expect(t.emailService.sendReceptionComplete).not.toHaveBeenCalled();
+        expect(
+          t.emailService.notifyPresidentNewProtocol,
+        ).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it('finalizarRevision de la v2 que queda INCOMPLETO (11) no activa', async () => {
@@ -952,8 +1003,87 @@ describe('ReceptionService — activación de evaluadores heredados (TSK-015-N28
     await t.service.verificarRequisitos(PROTOCOLO_ID, false, 'Falta uno');
 
     expect(t.reception.statusId).toBe(11);
-    expect(t.receptionRepository.save).toHaveBeenCalledTimes(1);
+    expect(t.manager.save).toHaveBeenCalledTimes(1);
     expect(t.inheritedEvaluators.activate).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * TSK-015-DT01 (RF-14.18 v1.7.42): finalizar o verificar una recepción ya cerrada (10, 11, 12)
+ * responde 409 antes de cualquier otra guarda, sin transacción ni escrituras, sin constancia ni
+ * correos. TSK-015-DT35: el detalle de validación pide la recepción de la versión vigente.
+ */
+describe('ReceptionService — recepción cerrada (TSK-015-DT01) y detalle (TSK-015-DT35)', () => {
+  const aprobadoV1 = [fila(1, VERSION_V1, RequirementStatus.APROBADO)];
+  const MENSAJE = (estado: string) =>
+    `La recepción de la versión vigente ya está cerrada (${estado}); no se puede volver a finalizar ni verificar.`;
+
+  const vias: Array<[string, (s: ReceptionService) => Promise<unknown>]> = [
+    ['finalizarRevision', (s) => s.finalizarRevision(PROTOCOLO_ID)],
+    [
+      'verificarRequisitos true',
+      (s) => s.verificarRequisitos(PROTOCOLO_ID, true),
+    ],
+    [
+      'verificarRequisitos false',
+      (s) => s.verificarRequisitos(PROTOCOLO_ID, false, 'Falta uno'),
+    ],
+  ];
+
+  describe.each(vias)('%s', (_via, cerrar) => {
+    it.each<[number, string]>([
+      [10, 'COMPLETO'],
+      [11, 'INCOMPLETO'],
+      [12, 'ARCHIVADO'],
+    ])(
+      'con la recepción cargada en %s responde 409 (%s) sin transacción, escrituras ni correos',
+      async (estado, nombre) => {
+        const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
+        t.reception.statusId = estado;
+
+        await expect(cerrar(t.service)).rejects.toThrow(
+          new ConflictException(MENSAJE(nombre)),
+        );
+
+        expect(t.reception.statusId).toBe(estado);
+        expect(t.dataSource.transaction).not.toHaveBeenCalled();
+        expect(t.receptionRepository.save).not.toHaveBeenCalled();
+        expect(t.protocolRepository.save).not.toHaveBeenCalled();
+        expect(t.receptionRepository.generateCeishCode).not.toHaveBeenCalled();
+        expect(t.emailService.sendReceptionComplete).not.toHaveBeenCalled();
+        expect(t.emailService.sendReceptionIncomplete).not.toHaveBeenCalled();
+        expect(
+          t.emailService.notifyPresidentNewProtocol,
+        ).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  it('finalizarRevision con la recepción cerrada responde 409 antes que el 400 de documentos sin validar', async () => {
+    const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
+    t.reception.statusId = 10;
+    t.receptionRepository.findDocumentsByProtocolId.mockResolvedValue([
+      { id: 1, isValidatedBySecretary: false },
+    ]);
+
+    await expect(t.service.finalizarRevision(PROTOCOLO_ID)).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('TSK-015-DT35: getValidationDetail pide la relación activeVersion.reception', async () => {
+    const t = crearServicio(crearProtocolo(aprobadoV1, VERSION_V1), 1);
+
+    await t.service.getValidationDetail(PROTOCOLO_ID, 3, [
+      Permission.RECEPTION_VIEW,
+    ]);
+
+    expect(t.protocolRepository.findById).toHaveBeenCalledWith(PROTOCOLO_ID, {
+      relations: expect.arrayContaining([
+        'activeVersion',
+        'activeVersion.reception',
+      ]) as unknown,
+    });
   });
 });
 
