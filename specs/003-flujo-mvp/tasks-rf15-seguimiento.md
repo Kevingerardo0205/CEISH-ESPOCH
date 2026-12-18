@@ -2429,6 +2429,20 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 - **Fuera de alcance**: frontend; histórico de informes; concurrencia (ya cubierta por SG09b).
 - **Tests**: E2E con AppModule real sobre ceish_test_db: (a) ítem `INFORME_SEGUIMIENTO` sin pronunciamiento → tres campos `null`; (b) después del `PATCH SG09` con `OBSERVADO` y observaciones → los tres campos con valor; (c) ítem `PROTOCOLO` → tres campos `null`. Actualizar TEST-M1-01 en `real-db-evaluations` con las tres claves nuevas y la aserción de null en PROTOCOLO.
 - **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces
+- **Estado**: [x] HECHA (17/12/2026, commits `f959776` docs, `e9e73d3` código+tests; rama `feat/SG09c-pronunciamiento-en-convocatoria` desde `dev` 3377ace)
+- **Resultados (17/12/2026)**, dos corridas iguales, una suite a la vez:
+  - `npx tsc --noEmit`: los 2 errores que ya existían en `dev` (`test/reception-checklist-version.e2e-spec.ts:328`), ninguno nuevo.
+  - Unitarias: 96 suites, 1600 pruebas (igual que la línea base).
+  - E2E: follow-up-pronunciamiento-informe **33/33** (antes 30/30; +3 de SG09c), meetings-con-informes 23/23, meetings 16/16, real-db-evaluations **65/65** (TEST-M1-01 con las 3 claves nuevas), presidente-assignment 30/30, evaluations-contract 31/31, risk-designation 8/8, peer-risk-concurrency 3/3.
+  - meetings-next: NO EJECUTADO (sigue requiriendo `E2E_TEST_ACCOUNTS_PASSWORD`).
+  - `ceish_test_db`: residuos 0; convocatorias huérfanas 57 (65 en total), igual que antes.
+  - `npx eslint` sobre los 8 archivos tocados: sin errores.
+- **Mutaciones**:
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: no pasar los campos desde `data` en `mapAgendaItem` (todos null) | `pronunciamiento`, `fechaPronunciamiento` y `observacionesPleno` siempre null | «ítem INFORME_SEGUIMIENTO tras PATCH OBSERVADO con observaciones → tres campos con valor» | E2E `Tests: 1 failed, 32 passed, 33 total` |
+| M2: SQL no selecciona las tres columnas de `informes_entregados` | La fila tiene `undefined` y el mapper los pone null | Misma prueba de M1 | E2E `Tests: 1 failed, 32 passed, 33 total` |
 
 ---
 
