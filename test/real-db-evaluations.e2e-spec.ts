@@ -1611,15 +1611,19 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           // DT-32: TSK-016-SG08b añadió itemTipo, informeEntregadoId, numeroSecuencia, tipoHito
           // y tipoPuntoAgenda a cada ítem (spec v1.7.36, decisión 44).
           // TSK-016-SG09b: convocatoriaProtocoloId (spec v1.7.45, decisión 84).
+          // TSK-016-SG09c: pronunciamiento, fechaPronunciamiento, observacionesPleno (v1.7.46, decisión 85).
           expect(protoKeys).toEqual([
             'ceishCode',
             'convocatoriaProtocoloId',
+            'fechaPronunciamiento',
             'informeEntregadoId',
             'investigatorName',
             'itemTipo',
             'normativeDeadline',
             'numeroSecuencia',
+            'observacionesPleno',
             'order',
+            'pronunciamiento',
             'protocolId',
             'revisionesResumen',
             'studyType',
@@ -1647,6 +1651,10 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           expect(proto.numeroSecuencia).toBeNull();
           expect(proto.tipoHito).toBeNull();
           expect(proto.tipoPuntoAgenda).toBeNull();
+          // TSK-016-SG09c (decisión 85): PROTOCOLO → pronunciamiento en null
+          expect(proto.pronunciamiento).toBeNull();
+          expect(proto.fechaPronunciamiento).toBeNull();
+          expect(proto.observacionesPleno).toBeNull();
           // TSK-016-SG08e: sin resumen en PROTOCOLO; un protocolo y ningún informe
           expect(proto.revisionesResumen).toBeNull();
           expect(data.protocolCount).toBe(1);

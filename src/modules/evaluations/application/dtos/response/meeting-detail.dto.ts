@@ -77,6 +77,21 @@ export class AgendaProtocolDto {
   @ApiProperty({ example: 'INFORME_AVANCE', nullable: true })
   tipoPuntoAgenda!: string | null;
 
+  /** TSK-016-SG09c (decisión 85): null para PROTOCOLO o sin pronunciamiento. */
+  @ApiProperty({ example: 'APROBADO', nullable: true })
+  pronunciamiento!: string | null;
+
+  /** TSK-016-SG09c (decisión 85): null para PROTOCOLO o sin pronunciamiento. */
+  @ApiProperty({ example: '2026-12-17T15:00:00.000Z', nullable: true })
+  fechaPronunciamiento!: string | null;
+
+  /** TSK-016-SG09c (decisión 85): null para PROTOCOLO o sin observaciones. */
+  @ApiProperty({
+    example: 'Se requiere corrección del formulario de consentimiento.',
+    nullable: true,
+  })
+  observacionesPleno!: string | null;
+
   @ApiProperty({
     type: RevisionesResumenDto,
     nullable: true,

@@ -35,6 +35,9 @@ function toAgendaItem(item: AgendaProtocolModel): AgendaProtocolDto {
     tipoHito: item.tipoHito ?? null,
     numeroSecuencia: item.numeroSecuencia ?? null,
     tipoPuntoAgenda: item.tipoPuntoAgenda ?? null,
+    pronunciamiento: item.pronunciamiento ?? null,
+    fechaPronunciamiento: item.fechaPronunciamiento?.toISOString() ?? null,
+    observacionesPleno: item.observacionesPleno ?? null,
     revisionesResumen: item.revisionesResumen ?? null,
   };
 }
