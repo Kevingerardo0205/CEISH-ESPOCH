@@ -125,6 +125,9 @@ describe('meeting.mapper', () => {
           tipoHito: null,
           numeroSecuencia: null,
           tipoPuntoAgenda: null,
+          pronunciamiento: null,
+          fechaPronunciamiento: null,
+          observacionesPleno: null,
           revisionesResumen: null,
         },
         {
@@ -143,6 +146,9 @@ describe('meeting.mapper', () => {
           tipoHito: null,
           numeroSecuencia: null,
           tipoPuntoAgenda: null,
+          pronunciamiento: null,
+          fechaPronunciamiento: null,
+          observacionesPleno: null,
           revisionesResumen: null,
         },
       ],
@@ -200,15 +206,19 @@ describe('meeting.mapper', () => {
     it('tiene exactamente las claves de contrato en cada ítem de protocols', () => {
       const dto = toDetail(model);
       const actual = Object.keys(dto.protocols[0]).sort();
+      // TSK-016-SG09c (decisión 85): pronunciamiento, fechaPronunciamiento, observacionesPleno.
       const expected = [
         'ceishCode',
         'convocatoriaProtocoloId',
+        'fechaPronunciamiento',
         'informeEntregadoId',
         'investigatorName',
         'itemTipo',
         'normativeDeadline',
         'numeroSecuencia',
+        'observacionesPleno',
         'order',
+        'pronunciamiento',
         'protocolId',
         'revisionesResumen',
         'studyType',
@@ -241,6 +251,9 @@ describe('meeting.mapper', () => {
             tipoHito: null,
             numeroSecuencia: null,
             tipoPuntoAgenda: null,
+            pronunciamiento: null,
+            fechaPronunciamiento: null,
+            observacionesPleno: null,
             revisionesResumen: null,
           },
           {
@@ -259,6 +272,9 @@ describe('meeting.mapper', () => {
             tipoHito: null,
             numeroSecuencia: null,
             tipoPuntoAgenda: null,
+            pronunciamiento: null,
+            fechaPronunciamiento: null,
+            observacionesPleno: null,
             revisionesResumen: null,
           },
           {
@@ -277,6 +293,9 @@ describe('meeting.mapper', () => {
             tipoHito: null,
             numeroSecuencia: null,
             tipoPuntoAgenda: null,
+            pronunciamiento: null,
+            fechaPronunciamiento: null,
+            observacionesPleno: null,
             revisionesResumen: null,
           },
         ],

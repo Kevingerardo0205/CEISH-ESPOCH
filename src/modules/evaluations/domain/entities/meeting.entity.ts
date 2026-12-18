@@ -61,6 +61,12 @@ export interface AgendaProtocolModel {
   numeroSecuencia: number | null;
   /** TSK-016-SG08b: tipo de punto del orden del día derivado de tipoHito; null para PROTOCOLO. */
   tipoPuntoAgenda: string | null;
+  /** TSK-016-SG09c (decisión 85): pronunciamiento registrado; null para PROTOCOLO o sin pronunciamiento. */
+  pronunciamiento: string | null;
+  /** TSK-016-SG09c (decisión 85): fecha del pronunciamiento; null para PROTOCOLO o sin pronunciamiento. */
+  fechaPronunciamiento: Date | null;
+  /** TSK-016-SG09c (decisión 85): observaciones del pleno; null para PROTOCOLO o sin observaciones. */
+  observacionesPleno: string | null;
   /**
    * TSK-016-SG08e (decisión 63): resumen de las revisiones del informe en esta convocatoria;
    * solo para ítems INFORME_SEGUIMIENTO y lectores con EVALUACION_INFORMES; si no, null.

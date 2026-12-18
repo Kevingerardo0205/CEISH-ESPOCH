@@ -419,6 +419,10 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
       tipoHito: null,
       numeroSecuencia: null,
       tipoPuntoAgenda: null,
+      // TSK-016-SG09c (decisión 85): PROTOCOLO → tres campos null
+      pronunciamiento: null,
+      fechaPronunciamiento: null,
+      observacionesPleno: null,
     });
     expect(get.body.data.data.protocols[1]).toMatchObject({
       order: 2,
@@ -426,6 +430,10 @@ describe('SG08b — POST /evaluations/meetings con informes de seguimiento (ceis
       informeEntregadoId: informeId,
       tipoHito: 'INFORME_AVANCE',
       tipoPuntoAgenda: 'INFORME_AVANCE',
+      // TSK-016-SG09c (decisión 85): sin pronunciamiento → null
+      pronunciamiento: null,
+      fechaPronunciamiento: null,
+      observacionesPleno: null,
     });
     // TSK-016-SG09b (decisión 84): id real de cada fila, protocolo e informe.
     const filas = await ds.query(

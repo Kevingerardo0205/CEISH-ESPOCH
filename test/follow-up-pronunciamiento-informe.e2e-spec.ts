@@ -806,6 +806,69 @@ describe('SG09 — pronunciamiento del pleno sobre un informe (ceish_test_db)', 
     expect(res.body.data.informeEntregadoId).toBe(f.informeId);
   });
 
+  describe('SG09c: pronunciamiento, fechaPronunciamiento y observacionesPleno en GET /meetings/:id', () => {
+    it('ítem INFORME_SEGUIMIENTO sin pronunciamiento → tres campos null', async () => {
+      const f = await crear();
+      const res = await api()
+        .get(`/api/evaluations/meetings/${f.convocatoriaId}`)
+        .set('Authorization', `Bearer ${tokens.SEC}`);
+      expect(res.status).toBe(200);
+      const item = res.body.data.data.protocols.find(
+        (p: any) => p.itemTipo === 'INFORME_SEGUIMIENTO',
+      );
+      expect(item).toBeDefined();
+      expect(item.pronunciamiento).toBeNull();
+      expect(item.fechaPronunciamiento).toBeNull();
+      expect(item.observacionesPleno).toBeNull();
+    });
+
+    it('ítem INFORME_SEGUIMIENTO tras PATCH OBSERVADO con observaciones → tres campos con valor', async () => {
+      const f = await crear();
+      const obs = 'Se requiere corrección del formulario de consentimiento.';
+      const patch = await pronunciar(f, {
+        pronunciamiento: 'OBSERVADO',
+        observaciones: obs,
+      });
+      expect(patch.status).toBe(200);
+
+      const res = await api()
+        .get(`/api/evaluations/meetings/${f.convocatoriaId}`)
+        .set('Authorization', `Bearer ${tokens.SEC}`);
+      expect(res.status).toBe(200);
+      const item = res.body.data.data.protocols.find(
+        (p: any) => p.itemTipo === 'INFORME_SEGUIMIENTO',
+      );
+      expect(item).toBeDefined();
+      expect(item.pronunciamiento).toBe('OBSERVADO');
+      expect(typeof item.fechaPronunciamiento).toBe('string');
+      expect(item.observacionesPleno).toBe(obs);
+    });
+
+    it('ítem PROTOCOLO en la misma convocatoria → tres campos null', async () => {
+      const f = await crear();
+      const [version] = await ds.query(
+        `SELECT id, protocolo_id FROM public.versiones_protocolo ORDER BY id LIMIT 1`,
+      );
+      await ds.query(
+        `INSERT INTO evaluacion.convocatoria_protocolos
+           (convocatoria_id, protocolo_id, version_id, orden, fecha_plazo_normativo, item_tipo)
+         VALUES ($1, $2, $3, 2, NOW(), 'PROTOCOLO')`,
+        [f.convocatoriaId, version.protocolo_id, version.id],
+      );
+      const res = await api()
+        .get(`/api/evaluations/meetings/${f.convocatoriaId}`)
+        .set('Authorization', `Bearer ${tokens.SEC}`);
+      expect(res.status).toBe(200);
+      const proto = res.body.data.data.protocols.find(
+        (p: any) => p.itemTipo === 'PROTOCOLO',
+      );
+      expect(proto).toBeDefined();
+      expect(proto.pronunciamiento).toBeNull();
+      expect(proto.fechaPronunciamiento).toBeNull();
+      expect(proto.observacionesPleno).toBeNull();
+    });
+  });
+
   describe('SG09b: migración 2000000000014 (transacción con ROLLBACK)', () => {
     const migracion =
       new AddObservacionesPlenoToInformesEntregados2000000000014();

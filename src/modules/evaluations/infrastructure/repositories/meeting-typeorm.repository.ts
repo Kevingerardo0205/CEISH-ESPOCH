@@ -153,15 +153,19 @@ const TIPO_HITO_A_AGENDA_ITEM: Record<TipoHitoSeguimiento, AgendaItemType> = {
   [TipoHitoSeguimiento.INFORME_FINAL]: AgendaItemType.INFORME_FIN,
 };
 
-/** Tipo de hito y número de secuencia de un informe entregado. */
+/** Tipo de hito, número de secuencia y pronunciamiento de un informe entregado. */
 export interface InformeHito {
   tipoHito: string;
   numeroSecuencia: number;
+  pronunciamiento: string | null;
+  fechaPronunciamiento: Date | null;
+  observacionesPleno: string | null;
 }
 
 /**
  * TSK-016-SG08b (extraída en SG08e para el PDF): tipo de hito y número de secuencia de los
  * informes dados, en una sola consulta (sin relación TypeORM).
+ * TSK-016-SG09c: añade pronunciamiento, fecha_pronunciamiento y observaciones_pleno.
  */
 export async function findInformeHitos(
   dataSource: DataSource,
@@ -169,9 +173,17 @@ export async function findInformeHitos(
 ): Promise<Map<number, InformeHito>> {
   if (!ids.length) return new Map();
   const rows = await dataSource.query<
-    Array<{ id: number; tipo_hito: string; numero_secuencia: number }>
+    Array<{
+      id: number;
+      tipo_hito: string;
+      numero_secuencia: number;
+      pronunciamiento: string | null;
+      fecha_pronunciamiento: Date | null;
+      observaciones_pleno: string | null;
+    }>
   >(
-    `SELECT ie.id::int AS id, ae.tipo_hito, ae.numero_secuencia::int AS numero_secuencia
+    `SELECT ie.id::int AS id, ae.tipo_hito, ae.numero_secuencia::int AS numero_secuencia,
+            ie.pronunciamiento, ie.fecha_pronunciamiento, ie.observaciones_pleno
        FROM seguimiento.informes_entregados ie
        JOIN seguimiento.agenda_entregables ae ON ae.id = ie.agenda_entregable_id
       WHERE ie.id = ANY($1)`,
@@ -180,7 +192,13 @@ export async function findInformeHitos(
   return new Map(
     rows.map((r) => [
       r.id,
-      { tipoHito: r.tipo_hito, numeroSecuencia: r.numero_secuencia },
+      {
+        tipoHito: r.tipo_hito,
+        numeroSecuencia: r.numero_secuencia,
+        pronunciamiento: r.pronunciamiento ?? null,
+        fechaPronunciamiento: r.fecha_pronunciamiento ?? null,
+        observacionesPleno: r.observaciones_pleno ?? null,
+      },
     ]),
   );
 }
@@ -257,6 +275,9 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       tipoHito,
       numeroSecuencia: data?.numeroSecuencia ?? null,
       tipoPuntoAgenda: tipoPuntoAgenda ?? null,
+      pronunciamiento: data?.pronunciamiento ?? null,
+      fechaPronunciamiento: data?.fechaPronunciamiento ?? null,
+      observacionesPleno: data?.observacionesPleno ?? null,
       // TSK-016-SG08e (decisión 63): sin el mapa (lector sin EVALUACION_INFORMES) o PROTOCOLO → null;
       // informe sin asignaciones → ceros.
       revisionesResumen:
