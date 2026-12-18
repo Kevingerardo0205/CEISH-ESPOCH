@@ -2447,15 +2447,44 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 ---
 
 ### TSK-016-SG10: Alertas de hitos de seguimiento (TSK-015-N01, RF-ALR)
-- **Estado**: PENDIENTE
+- **Estado**: [x] HECHA (17/12/2026, commits `bc87ade` docs, `79ad9ed` código y pruebas; rama `feat/SG10-alertas-hitos` desde `dev` 4e88d30)
 - **Prerequisito**: SG03
 - **Descripción**: Conectar el cron de alertas (RF-ALR) con los hitos de `agenda_entregables`: enviar aviso `aviso_previo_plazo_dias` días antes del vencimiento y el mismo día. Prerequisito de N01 (seguimiento de alertas parametrizadas).
 - **Requisito**: RF-ALR, RF-15.1
+- **Decisiones (spec v1.7.47, decisiones 86 a 95, usuaria 17/12/2026, tras el Paso 0)**: servicio nuevo con cron 08:00 America/Guayaquil y `checkAndNotify(now?)`; hitos `PENDIENTE`/`OBSERVADO` con fecha >= hoy en Guayaquil; umbrales 15 y 1 en dos parámetros numéricos; tabla `seguimiento.alertas_hitos_enviadas` con `UNIQUE (agenda_entregable_id, offset_dias)` (migración `2000000000015`, que también siembra los parámetros); aviso atrasado = un solo correo con el umbral más cercano alcanzado y los mayores registrados sin correo; `INSERT … ON CONFLICT DO NOTHING` antes del correo; `OBSERVADO` borra las filas del hito en su transacción; solo al investigador principal; fallo de correo en log y auditoría, sin reintento; **solo correo: la notificación interna queda para TSK-015-N01**.
 - **Archivos afectados**:
-  - Acción EDITAR: servicio de alertas existente (a identificar en Paso 0 de esta tarea)
+  - Acción CREAR: `src/modules/follow-up/application/services/follow-up-alert.service.ts` (no existía un servicio de alertas reutilizable: el único cron, `UnscheduledProtocolsAlertService`, no registra envíos; se copia su patrón)
+  - Acción CREAR: `src/modules/follow-up/domain/follow-up-alert-rules.ts` (regla pura del umbral)
+  - Acción CREAR: `src/migrations/2000000000015-CreateAlertasHitosEnviadas.ts`
+  - Acción EDITAR: `src/modules/sistema/application/services/system-params.service.ts`, `src/shared/deadlines/deadline-rules.ts` (respaldos 15 y 1), `src/modules/follow-up/follow-up.module.ts`, `src/modules/follow-up/application/use-cases/record-deliverable-verdict.use-case.ts`
 - **Nota (SG07, spec v1.7.34, decisión de la usuaria; no implementado)**: avisos al investigador 15 días y 1 día antes de `fecha_vencimiento`, solo si el hito sigue sin informe (`PENDIENTE`, u `OBSERVADO` dentro del plazo); offsets [15, 1] configurables como parámetro del sistema. Revisado en SG07 (solo lectura): `src/shared/deadlines/deadline-rules.ts` tiene `ALERTA_OFFSETS_DIAS = [7, 1]` (sin uso en `src/`) y `ALERTA_RENOVACION_OFFSETS_DIAS = [90, 60, 15]`; `sistema.parametros_sistema` con `SystemParamsService` (`src/modules/sistema/application/services/system-params.service.ts`) solo admite claves numéricas (`get(clave): number`, `SYSTEM_PARAM_FALLBACKS`), sin listas, y no hay clave `aviso_previo_plazo_dias` ni `alerta_offsets_dias` sembrada. Decidir en el Paso 0 de SG10: una lista en `parametros_sistema` (tipo nuevo) o dos claves numéricas, y si [15, 1] reemplaza a `ALERTA_OFFSETS_DIAS` [7, 1].
-- **Tests**: unitario: cron dispara alertas en los offsets correctos para hitos PENDIENTE; no dispara para hitos cerrados
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
+- **Tests**: unitarias de `checkAndNotify` con reloj fijo (faltan 15 → aviso de 15; faltan 12 sin aviso → aviso de 15; faltan 1 sin ninguno → solo aviso de 1 y se registra también el de 15; faltan 1 con el de 15 enviado → aviso de 1; vence hoy → aviso de 1; estados cerrados y fecha pasada → nada; parámetros cambiados; día de Guayaquil y no de UTC). E2E con AppModule real sobre ceish_test_db (`ZZ_TEST_SG10_`): envía y registra; segunda corrida sin correo; dos corridas simultáneas con un solo correo; `OBSERVADO` real (PATCH de SG09) borra las filas y avisa sobre la nueva fecha; destinatario único. Migración: up, down, up y guarda de `down()` con datos.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces; migración up, down y up en ceish_test_db; mutaciones detectadas
+- **Resultados (17/12/2026)**, dos corridas iguales, una suite a la vez:
+  - `npx tsc --noEmit`: los 2 errores que ya existían en `dev` (`test/reception-checklist-version.e2e-spec.ts:328`), ninguno nuevo.
+  - Unitarias: 97 suites, 1624 pruebas (línea base: 96 y 1600; +1 suite y +24 pruebas: 21 de `follow-up-alert.service.spec.ts` y 3 de SG10 en `record-deliverable-verdict.use-case.spec.ts`).
+  - E2E: follow-up-alertas-hitos **11/11** (nueva), follow-up-pronunciamiento-informe 33/33, follow-up-schedule 14/14, follow-up-submit-deliverable 13/13.
+  - Migración `2000000000015` en `ceish_test_db`: run, revert y run correctos (`[X] 138 CreateAlertasHitosEnviadas2000000000015`); la E2E prueba además la guarda de `down()` con datos y `down()`/`up()` dentro de una transacción con ROLLBACK. En `ceish_db`: NO EJECUTADO (la aplica la usuaria).
+  - `ceish_test_db`: residuos 0 (protocolos, usuarios, convocatorias 2094, hitos 2094); `alertas_hitos_enviadas` con 0 filas; parámetros en 15 y 1; convocatorias huérfanas 57 (65 en total), igual que antes.
+  - `npx eslint` sobre los 10 archivos tocados: sin errores. Memoria libre durante las E2E: 6,4 a 6,6 GB.
+- **Mutaciones** (unitarias de `src/modules/follow-up` y E2E de SG10; cada una revertida editando y comparada con la copia de referencia):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: sin idempotencia (`yaEnviados: []` y se envía aunque el `INSERT` no inserte) | Correo en cada corrida | Unitarias «faltan 12 con el de 15 enviado → nada», «faltan 1 con los dos enviados → nada», «registra antes de enviar…»; E2E «…una segunda corrida el mismo día no envía», «aviso atrasado…», «dos corridas simultáneas…», «si el correo falla…» | Unit `Tests: 3 failed, 112 passed, 115 total`; E2E `Tests: 4 failed, 7 passed, 11 total` |
+| M2: un correo por cada umbral registrado en el aviso atrasado | Dos correos el mismo día | Unitarias de faltan 1 (sin avisos y con el de 15), día 0, parámetros 10 y 2, fallo del correo; E2E «aviso atrasado…», «solo PENDIENTE y OBSERVADO…», «OBSERVADO (PATCH real de SG09)…» | Unit `Tests: 5 failed, 110 passed, 115 total`; E2E `Tests: 3 failed, 8 passed, 11 total` |
+| M3: no borrar las filas al `OBSERVADO` (código de SG09) | No hay nuevos avisos tras la nueva fecha | Unitaria «SG10: OBSERVADO borra los avisos previos del hito dentro de la transacción»; E2E «OBSERVADO (PATCH real de SG09) borra los avisos…» | Unit `Tests: 1 failed, 114 passed, 115 total`; E2E `Tests: 1 failed, 10 passed, 11 total` |
+| M4: sin filtro de estado | Se avisan hitos cerrados y vencidos | Unitarias «hito PRESENTADO / APROBADO / CIERRE_DEFINITIVO / VENCIDO → nada»; E2E «solo PENDIENTE y OBSERVADO…» | Unit `Tests: 4 failed, 111 passed, 115 total`; E2E `Tests: 1 failed, 10 passed, 11 total` |
+| M5: día UTC (`toISOString().slice(0, 10)`) en lugar de America/Guayaquil | Fecha de referencia del día siguiente por la noche | Unitaria «el día es el de America/Guayaquil…»; la E2E no lo detecta (corre a las 10:00 de Ecuador, mismo día en UTC) | Unit `Tests: 1 failed, 114 passed, 115 total`; E2E `Tests: 11 passed, 11 total` |
+| M6: umbrales fijos `[15, 1]` | Se ignoran los parámetros | Unitaria «usa los parámetros: con 10 y 2…»; E2E «usa los parámetros de la base…» | Unit `Tests: 1 failed, 114 passed, 115 total`; E2E `Tests: 1 failed, 10 passed, 11 total` |
+| M7: correo también a cada usuario con rol SECRETARIA | Destinatarios de más | E2E «el destinatario es solo el investigador principal…» y otras 6 que cuentan correos. En las unitarias fallan 6, pero por otra causa: el doble de la base rechaza el SQL nuevo | E2E `Tests: 7 failed, 4 passed, 11 total` |
+
+- **Notas**:
+  - No había servicio de alertas reutilizable: el único cron (`UnscheduledProtocolsAlertService`) no registra envíos. Se copió su patrón (`@Cron('0 8 * * *', { timeZone: 'America/Guayaquil' })` y un método público).
+  - El estado y la fecha pasada se deciden en `decidirAvisoHito` (puro); la consulta solo trae los hitos con fecha entre hoy y hoy + el umbral mayor. Fue una elección del agente al implementar, para probar el estado sin base.
+  - Elecciones del agente (no de la usuaria): excluir protocolos con `eliminado_en`; `ON DELETE CASCADE` en la FK al hito; si el investigador no tiene correo, no se registra el aviso (sale cuando lo tenga); asunto «CEISH: Recordatorio — {informe} vence en N días — Protocolo {código}» y enlace `${FRONTEND_URL}/dashboard/protocols/workspace/:id/follow-up`.
+  - Aislamiento de la E2E: los hitos de prueba vencen en junio de 2094 y el reloj se fija ahí. La prueba de `OBSERVADO` corre con la fecha real que fija el PATCH; los avisos que registre para hitos ajenos se borran al final (sus correos son dobles).
+  - Pendientes: reintento del correo fallido (RF-ALR.e, decisión 94); notificación interna (TSK-015-N01); aviso al abrirse el plazo y aviso de la consecuencia (`VENCIDO`, SG11).
 
 ---
 

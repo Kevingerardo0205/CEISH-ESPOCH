@@ -13,7 +13,7 @@
 |---|---|---|
 | **RF-15.1 (EARS 1)**: Pre-llenado de Agenda y Configuración por la Secretaría | Sección 3 (Algoritmo A), Sección 2 (Modelos) y Sección 4 (Endpoints) | Pre-cálculo de fechas sugeridas (Inicio 30 días, Avances Anexo 17, Final Anexo 18 a 60 días) con configuración por la Secretaría al emitir la carta. |
 | **RF-15.1 (EARS 2)**: Recepción de Entregables Oficiales (Anexo 18 y Anexo 8) | Sección 2 (Módulos), Sección 3 (Modelo JSON) y Sección 4 (Contrato API) | Recepción y validación estricta de Anexo 17 (Informe de Avance) para seguimiento periódico y Anexo 18 (Informe Final) para cierre. |
-| **RF-15.1 / RF-15.2 (EARS 3)**: Alertas Parametrizadas y Vencimiento | Sección 3 (Algoritmos B y C), Sección 5 (Decisiones) y Sección 6 (Estrategia TDD) | Alertas preventivas según RF-ALR (`alerta_offsets_dias` [7, 1] para hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y cambio directo a `VENCIDO` + aviso a la Secretaría al vencer el plazo. Sin gracia automática. |
+| **RF-15.1 / RF-15.2 (EARS 3)**: Alertas Parametrizadas y Vencimiento | Sección 3 (Algoritmos B y C), Sección 5 (Decisiones) y Sección 6 (Estrategia TDD) | Alertas preventivas según RF-ALR (hitos de seguimiento: 15 y 1 días antes, parámetros `aviso_hito_seguimiento_offset_1_dias` y `aviso_hito_seguimiento_offset_2_dias`, spec v1.7.47, TSK-016-SG10; `alerta_offsets_dias` [7, 1] sigue para los demás hitos generales; `alerta_renovacion_offsets_dias` [90, 60, 15] para renovación) y cambio directo a `VENCIDO` + aviso a la Secretaría al vencer el plazo. Sin gracia automática. |
 
 ---
 
@@ -176,6 +176,9 @@ FIN ALGORITMO
 ---
 
 ### Algoritmo B: Alertas Preventivas Parametrizadas por Hito (EARS 3)
+
+> **Actualizado en spec v1.7.47 (TSK-016-SG10, decisiones 86 a 95)**; el pseudocódigo de abajo es el original. Umbrales [15, 1] (dos parámetros numéricos, no [7, 1]); hitos `PENDIENTE` u `OBSERVADO` con `fecha_vencimiento >=` hoy en America/Guayaquil; se toma el umbral más cercano ya alcanzado sin fila en `seguimiento.alertas_hitos_enviadas` y se registran también los mayores alcanzados (un solo correo); la fila se inserta con `ON CONFLICT DO NOTHING` antes del correo; destinatario: solo el investigador principal; `OBSERVADO` borra las filas del hito. Implementación: `src/modules/follow-up/application/services/follow-up-alert.service.ts` y `src/modules/follow-up/domain/follow-up-alert-rules.ts`.
+
 ```text
 ALGORITMO AuditDeliverableAlerts()
 SALIDA: Notificaciones preventivas enviadas por correo
