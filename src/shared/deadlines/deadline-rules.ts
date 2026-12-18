@@ -50,6 +50,13 @@ export const DIAS_ALERTA_NORMATIVO_SIN_CONVOCATORIA = 5 as const;
 /** RF-ALR (spec-001/spec-003): Offsets en días para alertas generales de plazo normativo. */
 export const ALERTA_OFFSETS_DIAS = [7, 1] as const;
 
+/**
+ * RF-ALR / RF-15.1 v1.7.47 (spec-003, TSK-016-SG10): días antes de `fecha_vencimiento` de los avisos
+ * previos de un hito de seguimiento. Respaldos de `aviso_hito_seguimiento_offset_1_dias` y `_2_dias`.
+ */
+export const AVISO_HITO_SEGUIMIENTO_OFFSET_1_DIAS = 15 as const;
+export const AVISO_HITO_SEGUIMIENTO_OFFSET_2_DIAS = 1 as const;
+
 /** RF-16.1 (spec-003): Offsets en días para alertas preventivas de renovación. */
 export const ALERTA_RENOVACION_OFFSETS_DIAS = [90, 60, 15] as const;
 

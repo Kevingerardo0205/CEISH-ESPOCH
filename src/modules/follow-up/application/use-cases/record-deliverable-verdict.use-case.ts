@@ -234,6 +234,13 @@ export class RecordDeliverableVerdictUseCase {
                   to_char(fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento`,
       [hitoId, pronunciamiento, nuevaFecha],
     )) as [HitoActualizado[], number];
+    if (pronunciamiento === PronunciamientoInformeSeguimiento.OBSERVADO) {
+      // TSK-016-SG10 (v1.7.47, decisión 92): los avisos previos se reinician sobre la nueva fecha.
+      await qr.query(
+        `DELETE FROM seguimiento.alertas_hitos_enviadas WHERE agenda_entregable_id = $1`,
+        [hitoId],
+      );
+    }
     return hito;
   }
 

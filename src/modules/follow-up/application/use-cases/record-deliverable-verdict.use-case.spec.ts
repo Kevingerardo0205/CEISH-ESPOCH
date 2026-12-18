@@ -23,6 +23,7 @@ describe('RecordDeliverableVerdictUseCase (TSK-016-SG09)', () => {
 
   function armar(ahora: Date, plazo: number) {
     const fechasHito: Array<string | null> = [];
+    const avisosBorrados: unknown[] = [];
     const qr = {
       connect: jest.fn().mockResolvedValue(undefined),
       startTransaction: jest.fn().mockResolvedValue(undefined),
@@ -36,6 +37,10 @@ describe('RecordDeliverableVerdictUseCase (TSK-016-SG09)', () => {
             [{ fecha_pronunciamiento: ahora, ahora }],
             1,
           ]);
+        }
+        if (sql.includes('DELETE FROM seguimiento.alertas_hitos_enviadas')) {
+          avisosBorrados.push(params[0]);
+          return Promise.resolve([[], 0]);
         }
         fechasHito.push(params[2] as string | null);
         return Promise.resolve([
@@ -78,8 +83,35 @@ describe('RecordDeliverableVerdictUseCase (TSK-016-SG09)', () => {
       { get } as unknown as SystemParamsService,
       { sendHtml } as unknown as IEmailServicePort,
     );
-    return { useCase, qr, fechasHito, get, sendHtml };
+    return { useCase, qr, fechasHito, avisosBorrados, get, sendHtml };
   }
+
+  it('SG10: OBSERVADO borra los avisos previos del hito dentro de la transacción', async () => {
+    const { useCase, qr, avisosBorrados } = armar(new Date(), 30);
+
+    await useCase.execute('c', 'cp', {
+      pronunciamiento: PronunciamientoInformeSeguimiento.OBSERVADO,
+    });
+
+    expect(avisosBorrados).toEqual([informe.agenda_entregable_id]);
+    const borrado = qr.query.mock.calls.findIndex(([sql]) =>
+      sql.includes('DELETE FROM seguimiento.alertas_hitos_enviadas'),
+    );
+    expect(qr.query.mock.invocationCallOrder[borrado]).toBeLessThan(
+      qr.commitTransaction.mock.invocationCallOrder[0],
+    );
+  });
+
+  it.each([
+    PronunciamientoInformeSeguimiento.APROBADO,
+    PronunciamientoInformeSeguimiento.CIERRE_DEFINITIVO,
+  ])('SG10: %s no borra avisos', async (pronunciamiento) => {
+    const { useCase, avisosBorrados } = armar(new Date(), 30);
+
+    await useCase.execute('c', 'cp', { pronunciamiento });
+
+    expect(avisosBorrados).toEqual([]);
+  });
 
   it.each([
     // Jueves 17/12/2026 21:00 en Ecuador; en UTC ya es viernes 18.
