@@ -2415,6 +2415,23 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 
 ---
 
+### TSK-016-SG09c: Pronunciamiento en la convocatoria
+- **Estado**: [ ] EN PROGRESO
+- **Prerequisito**: SG09b
+- **Descripción**: (spec v1.7.46, decisión 85) `GET /api/evaluations/meetings/:id` devuelve en cada ítem `INFORME_SEGUIMIENTO` los campos `pronunciamiento`, `fechaPronunciamiento` y `observacionesPleno`, leídos de `seguimiento.informes_entregados`. Los ítems `PROTOCOLO` devuelven los tres en `null`. Cambio aditivo; no requiere migración.
+- **Requisito**: RF-09.2, RF-15.3
+- **Archivos afectados**:
+  - Acción EDITAR: `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` (interfaz `InformeHito` y SQL de `findInformeHitos`; `mapAgendaItem`)
+  - Acción EDITAR: `src/modules/evaluations/domain/entities/meeting.entity.ts` (`AgendaProtocolModel`)
+  - Acción EDITAR: `src/modules/evaluations/application/dtos/response/meeting-detail.dto.ts` (`AgendaProtocolDto`)
+  - Acción EDITAR: `src/modules/evaluations/application/mappers/meeting.mapper.ts` (`toAgendaItem`)
+  - Acción EDITAR (pruebas): `src/modules/evaluations/application/mappers/meeting.mapper.spec.ts`, `test/meetings-con-informes.e2e-spec.ts`, `test/real-db-evaluations.e2e-spec.ts` (TEST-M1-01)
+- **Fuera de alcance**: frontend; histórico de informes; concurrencia (ya cubierta por SG09b).
+- **Tests**: E2E con AppModule real sobre ceish_test_db: (a) ítem `INFORME_SEGUIMIENTO` sin pronunciamiento → tres campos `null`; (b) después del `PATCH SG09` con `OBSERVADO` y observaciones → los tres campos con valor; (c) ítem `PROTOCOLO` → tres campos `null`. Actualizar TEST-M1-01 en `real-db-evaluations` con las tres claves nuevas y la aserción de null en PROTOCOLO.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces
+
+---
+
 ### TSK-016-SG10: Alertas de hitos de seguimiento (TSK-015-N01, RF-ALR)
 - **Estado**: PENDIENTE
 - **Prerequisito**: SG03
