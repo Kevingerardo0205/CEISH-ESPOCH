@@ -2447,7 +2447,7 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 ---
 
 ### TSK-016-SG09d: Plazo de observaciones en días calendario y sin doble correo
-- **Estado**: [ ] EN CURSO (rama `fix/SG09d-plazo-observaciones-calendario` desde `dev` 0203da7)
+- **Estado**: [x] HECHA (18/12/2026, commits `67c1787` docs, `3fc3e95` código y pruebas; rama `fix/SG09d-plazo-observaciones-calendario` desde `dev` 0203da7)
 - **Prerequisito**: SG09, SG10
 - **Descripción**: Decisiones 96 a 100 del spec v1.7.48 (usuaria, 18/12/2026; reunión del 17/12/2026 con la Presidenta del CEISH y el tutor). (D1) Tras `OBSERVADO`, la nueva `fecha_vencimiento` es la fecha del pronunciamiento en America/Guayaquil más `plazo_observaciones_seguimiento_dias` días calendario. (D2) El parámetro pasa de 30 a 15. (D3) Los umbrales de aviso que la nueva fecha ya alcanza ese día quedan registrados sin correo. (D4) `NO_VALIDO` no se implementa.
 - **Requisito**: RF-15.3, RF-15.4, RF-ALR
@@ -2462,6 +2462,31 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 - **Fuera de alcance**: pantalla o endpoint para editar los parámetros (TSK-SIS01); informe final con condicionamiento (pendiente 24); correo del pronunciamiento (no cambia).
 - **Tests**: unitarias: fin de semana incluido, paso de año, día de Guayaquil distinto del UTC, filas de avisos por plazo, `APROBADO` y `CIERRE_DEFINITIVO` sin filas, días calendario con 29 de febrero. E2E: plazo en días calendario, parámetro en 7, migración 016 (up con 30, up con otro valor, down), `OBSERVADO` real sin correo del cron ese día y con aviso en la víspera.
 - **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces; migración up, down y up en ceish_test_db; mutaciones detectadas
+- **Resultados (18/12/2026)**, dos corridas iguales, una suite E2E a la vez:
+  - `npx tsc --noEmit`: los 2 errores que ya existían en `dev` (`test/reception-checklist-version.e2e-spec.ts:328`), ninguno nuevo. `npx eslint` sobre los 9 archivos: sin errores.
+  - Unitarias: 97 suites, 1642 pruebas (línea base: 97 y 1624; +18). `compute-follow-up-schedule.spec.ts` no se modificó.
+  - E2E: follow-up-pronunciamiento-informe 34/34 (antes 33), follow-up-alertas-hitos 11/11, follow-up-schedule 14/14, follow-up-submit-deliverable 13/13.
+  - Migración `2000000000016` en `ceish_test_db`: run (15), revert (30) y run (15) correctos. En `ceish_db`: NO EJECUTADO (la aplica la usuaria).
+  - `ceish_test_db`: residuos 0 (protocolos, usuarios y convocatorias de prueba); convocatorias huérfanas 57 de 65, igual que antes. Quedan 2 filas en `alertas_hitos_enviadas` (hitos 1937 y 1940, umbral 15), registradas el 18/12/2026 a las 01:17 de Ecuador, antes de esta tarea y de protocolos que no son de prueba; no se tocaron.
+  - Memoria libre durante las E2E: 6,7 a 6,9 GB.
+  - Una corrida previa de follow-up-alertas-hitos falló (10/11) porque coincidió con el `revert` de la migración (parámetro en 30); se descartó y se repitieron las dos rondas. La suite comprueba ahora al inicio que el parámetro esté en 15.
+- **Mutaciones** (unitarias de `src/modules/follow-up` y `src/shared`, E2E de pronunciamiento y de alertas; cada una revertida editando, con `git diff` vacío contra el índice):
+
+| Mutación | Qué se rompió | Prueba que falla | Resultado |
+|---|---|---|---|
+| M1: días hábiles (`BusinessDayCalculator`, código de SG09) | La fecha límite salta fines de semana | Unitarias «OBSERVADO en … → fecha límite …» (3) y «SG09d: plazo 15 / 8 …»; E2E «OBSERVADO → fecha límite = N días calendario…», «el plazo sale del parámetro…», «OBSERVADO (PATCH real de SG09)…» | Unit `Tests: 5 failed, 259 passed, 264 total`; E2E `2 failed, 32 passed, 34 total` y `1 failed, 10 passed, 11 total` |
+| M2: no registrar los avisos cubiertos (código de SG10) | El cron avisa el mismo día del pronunciamiento | Unitarias «SG09d: plazo 15 / 1 / 8 …»; E2E «OBSERVADO (PATCH real de SG09)…» | Unit `3 failed, 261 passed, 264 total`; E2E `34 passed` y `1 failed, 10 passed, 11 total` |
+| M3: registrar todos los umbrales siempre | Se pierde el aviso de 1 día | Unitarias «SG09d: plazo 15 / 20 / 8 / 15 con [10,2] …»; E2E «OBSERVADO (PATCH real de SG09)…» | Unit `4 failed, 260 passed, 264 total`; E2E `34 passed` y `1 failed, 10 passed, 11 total` |
+| M4a: plazo fijo en 15 | Se ignora el parámetro del plazo | Unitarias de fecha límite (3) y «SG09d: plazo 20 / 1 / 8 …»; E2E «el plazo sale del parámetro: con 7…» | Unit `6 failed, 258 passed, 264 total`; E2E `1 failed, 33 passed, 34 total` y `11 passed` |
+| M4b: umbrales fijos en 15 y 1 | Se ignoran los parámetros de los avisos | Unitarias «SG09d: plazo 8 / 15 con umbrales [10,2] …»; las E2E no lo detectan (usan 15 y 1) | Unit `2 failed, 262 passed, 264 total`; E2E `34 passed` y `11 passed` |
+| M5: migración sin la guarda del valor | Pisa un valor elegido por el comité | E2E «SG09d: migración 2000000000016…» | Unit `264 passed`; E2E `1 failed, 33 passed, 34 total` y `11 passed` |
+| M6: día UTC en lugar de Guayaquil | De noche en Ecuador la fecha límite se corre un día | Unitaria «OBSERVADO en 2026-12-18T02:00:00.000Z…»; E2E «OBSERVADO → fecha límite…» y «el plazo sale del parámetro…» (la E2E solo lo detecta entre las 19:00 y las 24:00 de Ecuador; se corrió pasadas las 19:00) | Unit `1 failed, 263 passed, 264 total`; E2E `2 failed, 32 passed, 34 total` y `11 passed` |
+
+- **Notas**:
+  - Si el valor en `ceish_db` ya no fuera 30, la migración no cambia ni el valor ni la descripción, pero el código cuenta días calendario en todos los casos.
+  - Los hitos que ya estaban en `OBSERVADO` conservan la fecha límite calculada en días hábiles.
+  - El PET (4.4) dice que un informe no válido lleva a revocar la aprobación; la decisión 99 se aparta de ese texto según la reunión del 17/12/2026.
+  - Por decidir en SG11: qué pasa con un hito `OBSERVADO` cuyo plazo vence sin respuesta. RF-15.4 ya no lo cubre y la tarea SG11 solo nombra los hitos `PENDIENTE`.
 
 ---
 
