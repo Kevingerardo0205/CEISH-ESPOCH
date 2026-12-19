@@ -16,4 +16,15 @@ export class SystemParamOrmEntity {
 
   @Column({ type: 'text', nullable: true })
   descripcion: string | null;
+
+  @Column({ type: 'int', nullable: true, name: 'actualizado_por' })
+  actualizadoPor: number | null;
+
+  @Column({
+    type: 'timestamp',
+    nullable: true,
+    name: 'fecha_actualizacion',
+    default: () => 'CURRENT_TIMESTAMP',
+  })
+  fechaActualizacion: Date | null;
 }

@@ -2582,9 +2582,41 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 ---
 
 ### TSK-SIS01: Consulta y edición de los parámetros del sistema por la Secretaría
-- **Estado**: PENDIENTE (sin diseño; requiere su Paso 0)
+- **Estado**: HECHO (spec v1.7.49, decisiones 101 a 110)
 - **Origen**: reunión del 17/12/2026 con la Presidenta del CEISH y el tutor: el tutor pidió que todo valor normativo sea parametrizable por la Secretaría (spec v1.7.48, decisión 100).
-- **Descripción**: `GET` y `PUT` de los parámetros de `sistema.parametros_sistema` con el permiso `CONFIG_PARAMETROS`, que ya existe (asignado a SECRETARIA en `1880000000000-FixedRolesMatrix.ts`) y ningún endpoint usa. El `PUT` debe llamar a `systemParams.refresh()`: hoy `SystemParamsService` lee los valores al arrancar y un cambio en la base se aplica recién al reiniciar el backend.
-- **Archivos afectados**: a determinar en su Paso 0
-- **Tests**: a determinar en su Paso 0
-- **Hecho cuando**: a determinar en su Paso 0
+- **Descripción**: `GET /api/sistema/parametros` y `PUT /api/sistema/parametros/:clave` con guards `JwtAuthGuard`, `RolesGuard`, `PermissionsGuard`, `@Roles(SECRETARIA)` y `@Permissions(CONFIG_PARAMETROS)`. Metadata por clave (unidad, min, max, alcance). Validación del PUT con class-validator y regla entre claves (offset_1 > offset_2). Transacción con `SELECT … FOR UPDATE`, refresh del caché, auditoría con AuditService. GET lee de la base, no del caché. Sin migración (columnas `actualizado_por` y `fecha_actualizacion` ya existen).
+- **Archivos afectados**:
+  - Acción EDITAR: `src/modules/sistema/sistema.module.ts` (registrar controlador y use case)
+  - Acción EDITAR: `src/modules/sistema/infrastructure/database/system-param.entity.orm.ts` (mapear `actualizado_por`, `fecha_actualizacion`)
+  - Acción CREAR: `src/modules/sistema/domain/parametros-metadata.ts` (diccionario de metadata)
+  - Acción CREAR: `src/modules/sistema/application/dtos/update-system-param.dto.ts` (DTO del PUT)
+  - Acción CREAR: `src/modules/sistema/application/use-cases/update-system-param.use-case.ts` (caso de uso del PUT)
+  - Acción CREAR: `src/modules/sistema/application/use-cases/get-system-params.use-case.ts` (caso de uso del GET)
+  - Acción CREAR: `src/modules/sistema/infrastructure/controllers/sistema.controller.ts` (controlador)
+  - Acción CREAR: `src/modules/sistema/application/use-cases/update-system-param.use-case.spec.ts` (unitarias del use case)
+  - Acción CREAR: `src/modules/sistema/infrastructure/controllers/sistema.controller.spec.ts` (unitarias del controlador)
+  - Acción CREAR: `test/system-params-admin.e2e-spec.ts` (E2E)
+- **Reutiliza sin cambios**: `SystemParamsService`, `AuditService`, `Permission.CONFIG_PARAMETROS`, `RoleCode.SECRETARIA`, `JwtAuthGuard`, `RolesGuard`, `PermissionsGuard`.
+- **Tests**: unitarias del use case y controlador (validación de cada clave en los límites, texto, decimal, 0, negativo, null, fuera de rango, regla offset_1 > offset_2, valor igual sin escritura, clave desconocida, refresh tras escritura, respuesta con valorAnterior, metadata sincronizada con SYSTEM_PARAM_FALLBACKS). E2E con AppModule sobre ceish_test_db (SECRETARIA lee y edita; PRESIDENTE/EVALUADOR/INVESTIGADOR → 403; sin token → 401; PUT válido reflejado en GET con actualizado_por y fecha; evento de auditoría; casos inválidos → 400; restauración de valores originales).
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces; mutaciones detectadas; parámetros restaurados a su valor original.
+- **Resultados (medidos)**:
+  - `npx tsc --noEmit`: 0 errores nuevos (2 preexistentes en reception-checklist-version)
+  - Unitarias: 99 suites, 1716 tests (antes 97/1642), 2 suites nuevas (+74 tests)
+  - E2E system-params-admin: 27/27, dos corridas, 0 residuos
+  - E2E follow-up-alertas-hitos: 11/11, dos corridas
+  - E2E follow-up-pronunciamiento-informe: 34/34, dos corridas
+  - ESLint: 0 errores en los 10 archivos tocados
+  - Convocatorias huerfanas: 57 (preexistente, igual que antes)
+  - Mutaciones:
+
+| Mutacion | Que se rompio | Prueba que falla | Linea Tests |
+|---|---|---|---|
+| Sin validar el rango | el PUT acepta valores fuera del limite | 36 tests de rango (spec) | Tests: 36 failed, 35 passed |
+| Sin refresh() tras escribir | el cache conserva el valor anterior | valor distinto escribe audita y refresca (spec) | Tests: 1 failed, 70 passed |
+| Sin la regla offset_1 > offset_2 | el PUT acepta offset_1 <= offset_2 | 4 tests de regla offset (spec) | Tests: 4 failed, 67 passed |
+| Escribir aunque el valor sea igual | se escribe y audita sin cambio real | valor igual al actual no escribe ni audita (spec) | Tests: 1 failed, 70 passed |
+| Sin los guards de rol o permiso | PRESIDENTE/EVALUADOR/INVESTIGADOR acceden | 6 tests de autorizacion (E2E) | Tests: 6 failed, 21 skipped |
+| No guardar actualizado_por | el GET no muestra quien edito | PUT valido se refleja en GET (E2E) | Tests: 1 failed, 26 skipped |
+| GET leyendo el cache en vez de la base | el GET no refleja el PUT | PUT valido se refleja en GET (E2E) | Tests: 1 failed, 26 skipped |
+
+- **Pendientes registrados**: (a) TSK-SIS01-F (pantalla del frontend); (b) migrar `PLAZO_NORMATIVO_EXPEDITA_DIAS`, `PLAZO_NORMATIVO_PLENO_DIAS`, `PLAZO_INFORME_INICIO_DIAS`, `PLAZO_INFORME_FINAL_DIAS` a parámetros; (c) SG03c (periodicidad del seguimiento por duración del proyecto)
