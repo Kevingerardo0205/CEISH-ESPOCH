@@ -1,4 +1,5 @@
 import {
+  addCalendarDaysToDateString,
   endOfDayGuayaquil,
   BusinessDayCalculator,
   toCalendarDateString,
@@ -23,6 +24,32 @@ describe('toDayMonthYear (TSK-002-N57, movida desde el oficio)', () => {
       ),
     ).toBe('30/11/2026');
   });
+});
+
+describe('addCalendarDaysToDateString (TSK-016-SG09d)', () => {
+  it.each([
+    // Viernes + 3 = lunes: el fin de semana cuenta.
+    ['2026-12-18', 3, '2026-12-21'],
+    ['2026-12-18', 15, '2027-01-02'],
+    ['2026-12-18', 0, '2026-12-18'],
+    // 29 de febrero: existe en 2028 y no en 2027.
+    ['2028-02-28', 1, '2028-02-29'],
+    ['2028-02-14', 15, '2028-02-29'],
+    ['2028-02-29', 1, '2028-03-01'],
+    ['2027-02-28', 1, '2027-03-01'],
+    ['2028-02-29', 365, '2029-02-28'],
+  ])('%s + %i → %s', (fecha, dias, esperada) => {
+    expect(addCalendarDaysToDateString(fecha, dias)).toBe(esperada);
+  });
+
+  it.each(['18/12/2026', '2026-12-18T10:00:00Z', ''])(
+    "'%s' no es YYYY-MM-DD → error",
+    (fecha) => {
+      expect(() => addCalendarDaysToDateString(fecha, 1)).toThrow(
+        `Fecha de calendario inválida: '${fecha}'.`,
+      );
+    },
+  );
 });
 
 describe('endOfDayGuayaquil', () => {

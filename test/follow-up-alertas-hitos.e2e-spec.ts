@@ -54,6 +54,7 @@ import { IStorageService } from '../src/shared/storage/domain/ports/storage.serv
 import {
   SP_AVISO_HITO_SEGUIMIENTO_OFFSET_1,
   SP_AVISO_HITO_SEGUIMIENTO_OFFSET_2,
+  SP_PLAZO_OBSERVACIONES_SEGUIMIENTO,
   SystemParamsService,
 } from '../src/modules/sistema/application/services/system-params.service';
 import { FollowUpAlertService } from '../src/modules/follow-up/application/services/follow-up-alert.service';
@@ -226,15 +227,17 @@ describe('SG10 — avisos previos de los hitos de seguimiento (ceish_test_db)', 
     expect(
       await ds.query(
         `SELECT clave, valor FROM sistema.parametros_sistema
-          WHERE clave IN ($1, $2) ORDER BY clave`,
+          WHERE clave IN ($1, $2, $3) ORDER BY clave`,
         [
           SP_AVISO_HITO_SEGUIMIENTO_OFFSET_1,
           SP_AVISO_HITO_SEGUIMIENTO_OFFSET_2,
+          SP_PLAZO_OBSERVACIONES_SEGUIMIENTO,
         ],
       ),
     ).toEqual([
       { clave: SP_AVISO_HITO_SEGUIMIENTO_OFFSET_1, valor: '15' },
       { clave: SP_AVISO_HITO_SEGUIMIENTO_OFFSET_2, valor: '1' },
+      { clave: SP_PLAZO_OBSERVACIONES_SEGUIMIENTO, valor: '15' },
     ]);
 
     // Contraseña generada aquí; nunca se imprime ni se escribe en el código.
@@ -444,7 +447,7 @@ describe('SG10 — avisos previos de los hitos de seguimiento (ceish_test_db)', 
     expect(correosDe(p.codigo)).toHaveLength(0);
   });
 
-  it('OBSERVADO (PATCH real de SG09) borra los avisos del hito y se avisa de nuevo sobre la nueva fecha', async () => {
+  it('OBSERVADO (PATCH real de SG09): borra los avisos del hito, registra el umbral ya cubierto, no avisa ese día y sí en la víspera', async () => {
     const inicio = (await ds.query('SELECT NOW() AS t'))[0].t as Date;
     const p = await crearProtocolo();
     const hito = await crearHito(p, '2094-06-02', 'PRESENTADO');
@@ -487,14 +490,21 @@ describe('SG10 — avisos previos de los hitos de seguimiento (ceish_test_db)', 
       .send({ pronunciamiento: 'OBSERVADO' });
 
     expect(res.status).toBe(200);
-    expect(await avisosDe(hito)).toEqual([]);
+    // SG09d: con plazo 15, el umbral 15 queda cubierto por el correo del pronunciamiento.
+    expect(await avisosDe(hito)).toEqual([15]);
     expect(await avisosDe(otro)).toEqual([15]);
 
     const nueva: string = res.body.data.fechaVencimiento;
     const visperas = new Date(`${nueva}T15:00:00.000Z`);
     visperas.setUTCDate(visperas.getUTCDate() - 1);
+    let correosMismoDia: unknown[] = [];
+    let avisosMismoDia: number[] = [];
     sendHtml.mockClear();
     try {
+      await alertas.checkAndNotify();
+      correosMismoDia = correosDe(p.codigo);
+      avisosMismoDia = await avisosDe(hito);
+      sendHtml.mockClear();
       await alertas.checkAndNotify(visperas);
     } finally {
       // Avisos de hitos ajenos que esta corrida haya registrado en ceish_test_db.
@@ -509,6 +519,8 @@ describe('SG10 — avisos previos de los hitos de seguimiento (ceish_test_db)', 
       );
     }
 
+    expect(correosMismoDia).toEqual([]);
+    expect(avisosMismoDia).toEqual([15]);
     const correos = correosDe(p.codigo);
     expect(correos).toHaveLength(1);
     expect(correos[0][0]).toBe(`INV${EMAIL_DOMAIN}`);

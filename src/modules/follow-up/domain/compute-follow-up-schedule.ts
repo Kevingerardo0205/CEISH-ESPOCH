@@ -2,13 +2,14 @@ import {
   PLAZO_INFORME_FINAL_DIAS,
   PLAZO_INFORME_INICIO_DIAS,
 } from '../../../shared/deadlines/deadline-rules';
+import { addCalendarDaysToDateString } from '../../../shared/services/deadline-calculator.service';
 import { TipoHitoSeguimiento } from './agenda-entregable.enums';
 
 /**
  * TSK-016-SG03 — spec-003 RF-15.1 v1.7.30. Cálculo puro de la agenda de seguimiento.
  *
- * Todas las fechas son de calendario (`YYYY-MM-DD`, America/Guayaquil): la aritmética se hace con
- * `Date.UTC` sobre año, mes y día, sin horas ni zona, así que no depende de la zona del proceso.
+ * Todas las fechas son de calendario (`YYYY-MM-DD`, America/Guayaquil): la aritmética se hace sobre
+ * año, mes y día (`addCalendarDaysToDateString`), así que no depende de la zona del proceso.
  *
  * - Vencimiento de la aprobación = aprobación + `vigencia` años (29/02 → 28/02 si no es bisiesto).
  * - INFORME_INICIO = aprobación + PLAZO_INFORME_INICIO_DIAS, solo si `requiresStartReport`.
@@ -69,17 +70,14 @@ function parseCalendarDate(value: string): CalendarDate {
   return { year: +match[1], month: +match[2], day: +match[3] };
 }
 
-function formatCalendarDate(date: Date): string {
-  const year = String(date.getUTCFullYear()).padStart(4, '0');
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(date.getUTCDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+function formatCalendarDate({ year, month, day }: CalendarDate): string {
+  const pad = (value: number, length: number) =>
+    String(value).padStart(length, '0');
+  return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`;
 }
 
 function addCalendarDays(base: CalendarDate, days: number): string {
-  return formatCalendarDate(
-    new Date(Date.UTC(base.year, base.month - 1, base.day + days)),
-  );
+  return addCalendarDaysToDateString(formatCalendarDate(base), days);
 }
 
 function addCalendarYears(base: CalendarDate, years: number): CalendarDate {

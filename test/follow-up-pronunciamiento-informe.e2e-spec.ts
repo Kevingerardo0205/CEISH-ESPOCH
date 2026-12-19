@@ -54,6 +54,7 @@ import {
   SystemParamsService,
 } from '../src/modules/sistema/application/services/system-params.service';
 import { SeedPlazoObservacionesSeguimientoParam2000000000013 } from '../src/migrations/2000000000013-SeedPlazoObservacionesSeguimientoParam';
+import { PlazoObservacionesSeguimientoCalendario2000000000016 } from '../src/migrations/2000000000016-PlazoObservacionesSeguimientoCalendario';
 import { AddObservacionesPlenoToInformesEntregados2000000000014 } from '../src/migrations/2000000000014-AddObservacionesPlenoToInformesEntregados';
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
 
@@ -251,20 +252,11 @@ describe('SG09 — pronunciamiento del pleno sobre un informe (ceish_test_db)', 
     );
   }
 
-  /**
-   * N días de lunes a viernes después de hoy en Ecuador, calculados en SQL sin usar
-   * BusinessDayCalculator.
-   */
-  async function diasHabilesDesdeHoy(n: number): Promise<string> {
+  /** N días calendario después de hoy en Ecuador, calculados en SQL. */
+  async function diasCalendarioDesdeHoy(n: number): Promise<string> {
     const [r] = await ds.query(
-      `SELECT to_char(d, 'YYYY-MM-DD') AS fecha
-         FROM (SELECT d, row_number() OVER (ORDER BY d) AS n
-                 FROM generate_series(
-                        (NOW() AT TIME ZONE 'America/Guayaquil')::date + 1,
-                        (NOW() AT TIME ZONE 'America/Guayaquil')::date + 400,
-                        INTERVAL '1 day') d
-                WHERE EXTRACT(ISODOW FROM d) < 6) habiles
-        WHERE n = $1`,
+      `SELECT to_char((NOW() AT TIME ZONE 'America/Guayaquil')::date + $1::int,
+                      'YYYY-MM-DD') AS fecha`,
       [n],
     );
     return r.fecha as string;
@@ -435,9 +427,11 @@ describe('SG09 — pronunciamiento del pleno sobre un informe (ceish_test_db)', 
     expect(otra.body.message).toBe('El hito ya está cerrado.');
   });
 
-  it('OBSERVADO → fecha límite = N días hábiles; la agenda la muestra; el informe nuevo → PRESENTADO y el observado queda en el historial', async () => {
+  it('OBSERVADO → fecha límite = N días calendario; la agenda la muestra; el informe nuevo → PRESENTADO y el observado queda en el historial', async () => {
     const f = await crear();
-    const esperada = await diasHabilesDesdeHoy(Number(valorInicialParametro));
+    const esperada = await diasCalendarioDesdeHoy(
+      Number(valorInicialParametro),
+    );
 
     const res = await pronunciar(f, {
       pronunciamiento: 'OBSERVADO',
@@ -479,7 +473,7 @@ describe('SG09 — pronunciamiento del pleno sobre un informe (ceish_test_db)', 
     ]);
   });
 
-  it('el plazo sale del parámetro: con 7 en la base, la fecha límite son 7 días hábiles', async () => {
+  it('el plazo sale del parámetro: con 7 en la base, la fecha límite son 7 días calendario', async () => {
     const f = await crear();
     const cambiar = async (valor: string) => {
       await ds.query(
@@ -492,7 +486,9 @@ describe('SG09 — pronunciamiento del pleno sobre un informe (ceish_test_db)', 
       await cambiar('7');
       const res = await pronunciar(f, { pronunciamiento: 'OBSERVADO' });
       expect(res.status).toBe(200);
-      expect(res.body.data.fechaVencimiento).toBe(await diasHabilesDesdeHoy(7));
+      expect(res.body.data.fechaVencimiento).toBe(
+        await diasCalendarioDesdeHoy(7),
+      );
     } finally {
       await cambiar(valorInicialParametro);
     }
@@ -953,6 +949,57 @@ describe('SG09 — pronunciamiento del pleno sobre un informe (ceish_test_db)', 
       );
       await migracion.up(qr);
       expect(await leer()).toEqual([{ valor: '45', tipo_dato: 'INTEGER' }]);
+    } finally {
+      await qr.rollbackTransaction();
+      await qr.release();
+    }
+  });
+
+  it('SG09d: migración 2000000000016: up() pasa de 30 a 15 días calendario y down() lo revierte; un valor distinto no se toca (ROLLBACK)', async () => {
+    const migracion =
+      new PlazoObservacionesSeguimientoCalendario2000000000016();
+    const qr = ds.createQueryRunner();
+    await qr.connect();
+    await qr.startTransaction();
+    const fijar = (valor: string, descripcion: string) =>
+      qr.query(
+        `UPDATE sistema.parametros_sistema SET valor = $2, descripcion = $3 WHERE clave = $1`,
+        [SP_PLAZO_OBSERVACIONES_SEGUIMIENTO, valor, descripcion],
+      );
+    const leer = async () => {
+      const [fila] = await qr.query(
+        `SELECT valor, descripcion FROM sistema.parametros_sistema WHERE clave = $1`,
+        [SP_PLAZO_OBSERVACIONES_SEGUIMIENTO],
+      );
+      return fila;
+    };
+    const otros = () =>
+      qr.query(
+        `SELECT clave, valor, descripcion FROM sistema.parametros_sistema
+          WHERE clave <> $1 ORDER BY clave`,
+        [SP_PLAZO_OBSERVACIONES_SEGUIMIENTO],
+      );
+    try {
+      const otrosAntes = await otros();
+      await fijar('30', 'anterior');
+      await migracion.up(qr);
+      expect(await leer()).toEqual({
+        valor: '15',
+        descripcion: expect.stringContaining('días calendario'),
+      });
+      await migracion.down(qr);
+      expect(await leer()).toEqual({
+        valor: '30',
+        descripcion: expect.stringContaining('días hábiles'),
+      });
+
+      await fijar('45', 'elegido por el comité');
+      const elegido = { valor: '45', descripcion: 'elegido por el comité' };
+      await migracion.up(qr);
+      expect(await leer()).toEqual(elegido);
+      await migracion.down(qr);
+      expect(await leer()).toEqual(elegido);
+      expect(await otros()).toEqual(otrosAntes);
     } finally {
       await qr.rollbackTransaction();
       await qr.release();
