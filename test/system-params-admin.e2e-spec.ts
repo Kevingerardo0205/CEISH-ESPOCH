@@ -9,6 +9,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
@@ -55,7 +56,6 @@ interface LoginBody {
 
 const EMAIL_SUFFIX = '@e2e-sis01.test';
 const emailOf = (k: string): string => `sis01-${k}${EMAIL_SUFFIX}`;
-const PWD = 'TestSIS01-2026!';
 
 const ROL = {
   INVESTIGADOR: 6,
@@ -76,6 +76,7 @@ type OriginalValues = Map<
 describe('system-params-admin (TSK-SIS01)', () => {
   let app: INestApplication;
   let ds: DataSource;
+  let password: string;
   const tokens: Record<string, string> = {};
   const userIds: Record<string, number> = {};
   let originalValues: OriginalValues;
@@ -182,7 +183,8 @@ describe('system-params-admin (TSK-SIS01)', () => {
 
     await cleanup();
 
-    const hash = await bcrypt.hash(PWD, 10);
+    password = `${randomBytes(12).toString('base64url')}Aa1!`;
+    const hash = await bcrypt.hash(password, 10);
 
     const createUser = async (key: string, rolId: number): Promise<void> => {
       const email = emailOf(key);
@@ -198,9 +200,7 @@ describe('system-params-admin (TSK-SIS01)', () => {
         [row.id, rolId],
       );
       userIds[key] = row.id;
-      const res = await api()
-        .post('/api/auth/login')
-        .send({ email, password: PWD });
+      const res = await api().post('/api/auth/login').send({ email, password });
       if (res.status !== 201) {
         throw new Error(`Login de ${email} falló con status ${res.status}`);
       }
