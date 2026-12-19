@@ -20,6 +20,26 @@ export function toDayMonthYear(calendarDate?: string | null): string | null {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : null;
 }
 
+/**
+ * Suma días CALENDARIO (cuentan fines de semana y feriados) a una fecha YYYY-MM-DD y devuelve
+ * YYYY-MM-DD. Aritmética con Date.UTC sobre año, mes y día: no depende de la zona del proceso.
+ * Para días hábiles, BusinessDayCalculator.
+ */
+export function addCalendarDaysToDateString(
+  fecha: string,
+  dias: number,
+): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(fecha);
+  if (!match) {
+    throw new Error(`Fecha de calendario inválida: '${fecha}'.`);
+  }
+  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3] + dias));
+  const year = String(date.getUTCFullYear()).padStart(4, '0');
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export interface DeadlineCalculationResult {
   /**
    * Instante exacto de fin de día en hora de Ecuador (23:59:59.999 ECT = 04:59:59.999Z día siguiente)

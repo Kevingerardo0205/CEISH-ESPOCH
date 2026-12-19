@@ -8,13 +8,16 @@ import {
 import { DataSource, QueryRunner } from 'typeorm';
 import { ConvocatoriaItemTipo } from '../../../../shared/enums/agenda-section.enum';
 import {
-  BusinessDayCalculator,
+  addCalendarDaysToDateString,
+  toCalendarDateString,
   toDayMonthYear,
 } from '../../../../shared/services/deadline-calculator.service';
 import { escapeHtml } from '../../../evaluations/application/services/omitted-evaluators-notice';
 import { evaluarVentanaResultadoPleno } from '../../../evaluations/domain/services/ventana-resultado-pleno';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import {
+  SP_AVISO_HITO_SEGUIMIENTO_OFFSET_1,
+  SP_AVISO_HITO_SEGUIMIENTO_OFFSET_2,
   SP_PLAZO_OBSERVACIONES_SEGUIMIENTO,
   SystemParamsService,
 } from '../../../sistema/application/services/system-params.service';
@@ -23,6 +26,7 @@ import {
   PronunciamientoInformeSeguimiento,
   TipoHitoSeguimiento,
 } from '../../domain/agenda-entregable.enums';
+import { diasEntreFechas } from '../../domain/follow-up-alert-rules';
 import { RecordDeliverableVerdictDto } from '../dtos/record-deliverable-verdict.dto';
 
 export const MENSAJE_CONVOCATORIA_NO_ENCONTRADA = 'Convocatoria no encontrada.';
@@ -77,7 +81,8 @@ interface HitoActualizado {
  * pronunciamiento del pleno sobre un informe de seguimiento. En una transacción bloquea el informe,
  * revalida que no tenga pronunciamiento, lo guarda con NOW() de la base y las observaciones del pleno
  * (v1.7.45, TSK-016-SG09b; NULL si no hay), y pasa SOLO su hito al mismo estado. OBSERVADO fija la
- * nueva fecha límite en días hábiles desde hoy en America/Guayaquil.
+ * nueva fecha límite en días calendario desde hoy en America/Guayaquil y deja registrados los avisos
+ * previos que esa fecha ya alcanza (v1.7.48, TSK-016-SG09d).
  * El correo al investigador principal sale después del commit (best effort).
  */
 @Injectable()
@@ -214,15 +219,13 @@ export class RecordDeliverableVerdictUseCase {
     pronunciamiento: PronunciamientoInformeSeguimiento,
     ahora: Date,
   ): Promise<HitoActualizado> {
+    const hoy = toCalendarDateString(ahora);
     const nuevaFecha =
       pronunciamiento === PronunciamientoInformeSeguimiento.OBSERVADO
-        ? BusinessDayCalculator.calculateDeadlineDateString({
-            startDate: ahora,
-            businessDaysToAdd: this.systemParams.get(
-              SP_PLAZO_OBSERVACIONES_SEGUIMIENTO,
-            ),
-            holidays: [],
-          })
+        ? addCalendarDaysToDateString(
+            hoy,
+            this.systemParams.get(SP_PLAZO_OBSERVACIONES_SEGUIMIENTO),
+          )
         : null;
     const [[hito]] = (await qr.query(
       `UPDATE seguimiento.agenda_entregables
@@ -234,14 +237,41 @@ export class RecordDeliverableVerdictUseCase {
                   to_char(fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento`,
       [hitoId, pronunciamiento, nuevaFecha],
     )) as [HitoActualizado[], number];
-    if (pronunciamiento === PronunciamientoInformeSeguimiento.OBSERVADO) {
+    if (nuevaFecha !== null) {
       // TSK-016-SG10 (v1.7.47, decisión 92): los avisos previos se reinician sobre la nueva fecha.
       await qr.query(
         `DELETE FROM seguimiento.alertas_hitos_enviadas WHERE agenda_entregable_id = $1`,
         [hitoId],
       );
+      await this.registrarAvisosCubiertos(
+        qr,
+        hitoId,
+        diasEntreFechas(hoy, nuevaFecha),
+      );
     }
     return hito;
+  }
+
+  /**
+   * TSK-016-SG09d (v1.7.48, decisión 98): el correo del pronunciamiento ya informa la nueva fecha; los
+   * umbrales que ese día ya están alcanzados se registran para que el cron no los repita.
+   */
+  private async registrarAvisosCubiertos(
+    qr: QueryRunner,
+    hitoId: number,
+    diasRestantes: number,
+  ): Promise<void> {
+    const cubiertos = [
+      this.systemParams.get(SP_AVISO_HITO_SEGUIMIENTO_OFFSET_1),
+      this.systemParams.get(SP_AVISO_HITO_SEGUIMIENTO_OFFSET_2),
+    ].filter((umbral) => umbral >= diasRestantes);
+    if (!cubiertos.length) return;
+    await qr.query(
+      `INSERT INTO seguimiento.alertas_hitos_enviadas (agenda_entregable_id, offset_dias)
+       SELECT $1, unnest($2::int[])
+       ON CONFLICT (agenda_entregable_id, offset_dias) DO NOTHING`,
+      [hitoId, cubiertos],
+    );
   }
 
   /** Nunca lanza: el pronunciamiento ya está guardado. */
