@@ -227,7 +227,7 @@
     - `plazo_informe_inicio_dias` = 30 (RF-15.1) — fallback: `PLAZO_INFORME_INICIO_DIAS` 🔲 C5
     - `dias_max_sin_convocatoria` = 8 (RF-12.7(d)) — fallback: `DIAS_MAX_SIN_CONVOCATORIA` 🔲 C4
     - **`DIAS_ALERTA_NORMATIVO_SIN_CONVOCATORIA`**: sin valor definido aún — **parametrizable, valor pendiente de confirmación con presidente/secretaria** 🔲 C4
-    - **Plazo OBSERVADO (estado RF-15.2)**: 30 días hábiles (decisión del proyecto; el PET dice "no mayor a treinta días" sin precisar hábiles; confirmar con la secretaria). Clave prevista: `plazo_observaciones_seguimiento_dias`. ~~A sembrar y cablear en C5.~~ Sembrada en TSK-016-SG09 (migración `2000000000013`; días hábiles confirmados por la usuaria el 17/12/2026). **No sembrar en C2.**
+    - **Plazo OBSERVADO (estado RF-15.2)**: 15 días calendario desde TSK-016-SG09d (spec v1.7.48, 18/12/2026; el PET dice "no mayor a treinta días"). ~~30 días hábiles.~~ Clave prevista: `plazo_observaciones_seguimiento_dias`. ~~A sembrar y cablear en C5.~~ Sembrada en TSK-016-SG09 (migración `2000000000013`; los días hábiles confirmados el 17/12/2026 quedaron reemplazados el 18/12/2026, migración `2000000000016`). **No sembrar en C2.**
   - **No parametrizables (constantes de diseño fijas en código):**
     - `ENTREGA_EVALUACION_HORA_CORTE = '12:00'` — parte del protocolo de entrega, cambiar requeriría coordinación con frontend.
     - `ENTREGA_EVALUACION_ZONA_HORARIA = 'America/Guayaquil'` — constante geográfica institucional.
@@ -2335,7 +2335,7 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 ### TSK-016-SG09: Pronunciamiento del pleno sobre informe de seguimiento
 - **Estado**: [x] HECHA (17/12/2026, commit `61f7e25`)
 - **Prerequisito**: SG08b (informe agendado en una convocatoria), SG08c (revisores) y SG08d (Anexo 19 de los revisores, v1.7.38); antes decía SG08 (dividida en v1.7.35)
-- **Descripción**: La Secretaría registra el pronunciamiento del pleno sobre un informe de seguimiento: `APROBADO`, `OBSERVADO` o `CIERRE_DEFINITIVO` (spec v1.7.44, decisiones 73 a 81). `APROBADO` y `CIERRE_DEFINITIVO` cierran ese hito, y solo ese. `OBSERVADO` deja el hito en `OBSERVADO` con una nueva `fecha_vencimiento`: la fecha del pronunciamiento (America/Guayaquil) más `plazo_observaciones_seguimiento_dias` días hábiles (inicial 30). Correo al investigador principal en los tres casos, después del commit.
+- **Descripción**: La Secretaría registra el pronunciamiento del pleno sobre un informe de seguimiento: `APROBADO`, `OBSERVADO` o `CIERRE_DEFINITIVO` (spec v1.7.44, decisiones 73 a 81). `APROBADO` y `CIERRE_DEFINITIVO` cierran ese hito, y solo ese. `OBSERVADO` deja el hito en `OBSERVADO` con una nueva `fecha_vencimiento`: la fecha del pronunciamiento (America/Guayaquil) más `plazo_observaciones_seguimiento_dias` días hábiles (inicial 30; **desde SG09d, spec v1.7.48: 15 días calendario**). Correo al investigador principal en los tres casos, después del commit.
 - **Requisito**: RF-15.3
 - **Archivos afectados**:
   - Acción CREAR: `src/modules/follow-up/application/use-cases/record-deliverable-verdict.use-case.ts`
@@ -2365,7 +2365,7 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 
 | Mutación | Qué se rompió | Prueba que falla | Resultado |
 |---|---|---|---|
-| M1: días calendario | `ahora` + N × 24 h en lugar de `BusinessDayCalculator` | «OBSERVADO → fecha límite = N días hábiles; …»; «el plazo sale del parámetro: con 7 en la base, …»; unitarias de fecha límite | E2E `Tests: 2 failed, 18 passed, 20 total`; unitaria `Tests: 2 failed, 5 passed, 7 total` |
+| M1: días calendario | `ahora` + N × 24 h en lugar de `BusinessDayCalculator` | «OBSERVADO → fecha límite = N días hábiles; …»; «el plazo sale del parámetro: con 7 en la base, …»; unitarias de fecha límite | E2E `Tests: 2 failed, 18 passed, 20 total`; unitaria `Tests: 2 failed, 5 passed, 7 total`. **Cambió de sentido con SG09d (v1.7.48)**: los días calendario son ahora la regla y la mutación equivalente es volver a `BusinessDayCalculator` (M1 de SG09d) |
 | M2: 30 fijo | se ignora el parámetro | «el plazo sale del parámetro: con 7 en la base, …»; unitarias de fecha límite | E2E `Tests: 1 failed, 19 passed, 20 total`; unitaria `Tests: 3 failed, 4 passed, 7 total` |
 | M3: sin `FOR UPDATE` | las dos llamadas simultáneas pasan | «dos pronunciamientos simultáneos → uno 200 y el otro 409; un solo correo» | E2E `Tests: 1 failed, 19 passed, 20 total` (las 7 unitarias también fallan, pero solo porque su doble reconoce la consulta por ese texto) |
 | M4: sin ventana | se acepta antes de la reunión y con la convocatoria cancelada | «reunión no realizada → 409 sin cambios»; «convocatoria CANCELADA → 409 sin cambios» | E2E `Tests: 2 failed, 18 passed, 20 total` |
@@ -2443,6 +2443,25 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 |---|---|---|---|
 | M1: no pasar los campos desde `data` en `mapAgendaItem` (todos null) | `pronunciamiento`, `fechaPronunciamiento` y `observacionesPleno` siempre null | «ítem INFORME_SEGUIMIENTO tras PATCH OBSERVADO con observaciones → tres campos con valor» | E2E `Tests: 1 failed, 32 passed, 33 total` |
 | M2: SQL no selecciona las tres columnas de `informes_entregados` | La fila tiene `undefined` y el mapper los pone null | Misma prueba de M1 | E2E `Tests: 1 failed, 32 passed, 33 total` |
+
+---
+
+### TSK-016-SG09d: Plazo de observaciones en días calendario y sin doble correo
+- **Estado**: [ ] EN CURSO (rama `fix/SG09d-plazo-observaciones-calendario` desde `dev` 0203da7)
+- **Prerequisito**: SG09, SG10
+- **Descripción**: Decisiones 96 a 100 del spec v1.7.48 (usuaria, 18/12/2026; reunión del 17/12/2026 con la Presidenta del CEISH y el tutor). (D1) Tras `OBSERVADO`, la nueva `fecha_vencimiento` es la fecha del pronunciamiento en America/Guayaquil más `plazo_observaciones_seguimiento_dias` días calendario. (D2) El parámetro pasa de 30 a 15. (D3) Los umbrales de aviso que la nueva fecha ya alcanza ese día quedan registrados sin correo. (D4) `NO_VALIDO` no se implementa.
+- **Requisito**: RF-15.3, RF-15.4, RF-ALR
+- **Archivos afectados**:
+  - Acción CREAR: `src/migrations/2000000000016-PlazoObservacionesSeguimientoCalendario.ts` (de 30 a 15 y descripción, solo si sigue en 30; reversible)
+  - Acción EDITAR: `src/shared/services/deadline-calculator.service.ts` (`addCalendarDaysToDateString`, promovida desde la función privada de `compute-follow-up-schedule.ts`) y su spec
+  - Acción EDITAR: `src/modules/follow-up/domain/compute-follow-up-schedule.ts` (la usa; sin cambio de comportamiento)
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/record-deliverable-verdict.use-case.ts` y su spec
+  - Acción EDITAR: `src/shared/deadlines/deadline-rules.ts` (`PLAZO_OBSERVACIONES_SEGUIMIENTO_DIAS = 15`)
+  - Acción EDITAR: `test/follow-up-pronunciamiento-informe.e2e-spec.ts`, `test/follow-up-alertas-hitos.e2e-spec.ts`
+- **Reutiliza sin cambios**: `toCalendarDateString`, `diasEntreFechas`, `SystemParamsService`.
+- **Fuera de alcance**: pantalla o endpoint para editar los parámetros (TSK-SIS01); informe final con condicionamiento (pendiente 24); correo del pronunciamiento (no cambia).
+- **Tests**: unitarias: fin de semana incluido, paso de año, día de Guayaquil distinto del UTC, filas de avisos por plazo, `APROBADO` y `CIERRE_DEFINITIVO` sin filas, días calendario con 29 de febrero. E2E: plazo en días calendario, parámetro en 7, migración 016 (up con 30, up con otro valor, down), `OBSERVADO` real sin correo del cron ese día y con aviso en la víspera.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E pasan dos veces; migración up, down y up en ceish_test_db; mutaciones detectadas
 
 ---
 
@@ -2534,3 +2553,13 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
 - **Tests**: E2E: solicitud con informes al día y 70 días antes → 201; solicitud con informe VENCIDO → 409; solicitud a 55 días → 409 (fuera de ventana); renovación APROBADA extiende 1 año y crea nueva agenda; vencimiento sin renovación pasa protocolo a VENCIDO
 - **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+
+---
+
+### TSK-SIS01: Consulta y edición de los parámetros del sistema por la Secretaría
+- **Estado**: PENDIENTE (sin diseño; requiere su Paso 0)
+- **Origen**: reunión del 17/12/2026 con la Presidenta del CEISH y el tutor: el tutor pidió que todo valor normativo sea parametrizable por la Secretaría (spec v1.7.48, decisión 100).
+- **Descripción**: `GET` y `PUT` de los parámetros de `sistema.parametros_sistema` con el permiso `CONFIG_PARAMETROS`, que ya existe (asignado a SECRETARIA en `1880000000000-FixedRolesMatrix.ts`) y ningún endpoint usa. El `PUT` debe llamar a `systemParams.refresh()`: hoy `SystemParamsService` lee los valores al arrancar y un cambio en la base se aplica recién al reiniciar el backend.
+- **Archivos afectados**: a determinar en su Paso 0
+- **Tests**: a determinar en su Paso 0
+- **Hecho cuando**: a determinar en su Paso 0

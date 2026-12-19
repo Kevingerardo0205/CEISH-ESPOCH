@@ -177,7 +177,7 @@ FIN ALGORITMO
 
 ### Algoritmo B: Alertas Preventivas Parametrizadas por Hito (EARS 3)
 
-> **Actualizado en spec v1.7.47 (TSK-016-SG10, decisiones 86 a 95)**; el pseudocódigo de abajo es el original. Umbrales [15, 1] (dos parámetros numéricos, no [7, 1]); hitos `PENDIENTE` u `OBSERVADO` con `fecha_vencimiento >=` hoy en America/Guayaquil; se toma el umbral más cercano ya alcanzado sin fila en `seguimiento.alertas_hitos_enviadas` y se registran también los mayores alcanzados (un solo correo); la fila se inserta con `ON CONFLICT DO NOTHING` antes del correo; destinatario: solo el investigador principal; `OBSERVADO` borra las filas del hito. Implementación: `src/modules/follow-up/application/services/follow-up-alert.service.ts` y `src/modules/follow-up/domain/follow-up-alert-rules.ts`.
+> **Actualizado en spec v1.7.47 (TSK-016-SG10, decisiones 86 a 95)**; el pseudocódigo de abajo es el original. Umbrales [15, 1] (dos parámetros numéricos, no [7, 1]); hitos `PENDIENTE` u `OBSERVADO` con `fecha_vencimiento >=` hoy en America/Guayaquil; se toma el umbral más cercano ya alcanzado sin fila en `seguimiento.alertas_hitos_enviadas` y se registran también los mayores alcanzados (un solo correo); la fila se inserta con `ON CONFLICT DO NOTHING` antes del correo; destinatario: solo el investigador principal; `OBSERVADO` borra las filas del hito y, desde v1.7.48 (TSK-016-SG09d, decisión 98), registra sin correo los umbrales mayores o iguales que los días que faltan para la nueva fecha (fecha del pronunciamiento + `plazo_observaciones_seguimiento_dias` días calendario, 15). Implementación: `src/modules/follow-up/application/services/follow-up-alert.service.ts` y `src/modules/follow-up/domain/follow-up-alert-rules.ts`.
 
 ```text
 ALGORITMO AuditDeliverableAlerts()
