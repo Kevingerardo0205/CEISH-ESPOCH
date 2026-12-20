@@ -2620,3 +2620,38 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 | GET leyendo el cache en vez de la base | el GET no refleja el PUT | PUT valido se refleja en GET (E2E) | Tests: 1 failed, 26 skipped |
 
 - **Pendientes registrados**: (a) TSK-SIS01-F (pantalla del frontend); (b) migrar `PLAZO_NORMATIVO_EXPEDITA_DIAS`, `PLAZO_NORMATIVO_PLENO_DIAS`, `PLAZO_INFORME_INICIO_DIAS`, `PLAZO_INFORME_FINAL_DIAS` a parámetros; (c) SG03c (periodicidad del seguimiento por duración del proyecto)
+
+### TSK-016-SG03c: Periodicidad del seguimiento según la duración del proyecto en meses
+- **Estado**: HECHA (rama `feat/SG03c-duracion-proyecto`)
+- **Prerequisito**: TSK-016-SG03, TSK-SIS01
+- **Descripción**: Reemplazar la restricción cerrada de `[90, 180, 365]` días por el cálculo de agenda basado en `duracion_proyecto_meses` (3–120 meses) en la carta `APROBADO_DEFINITIVO`, manteniendo `followUpPeriodDays` (1–365 días) como frecuencia manual opcional del comité.
+- **Archivos afectados**:
+  - `src/migrations/2000000000017-AddDuracionProyectoMesesResoluciones.ts` (CREAR)
+  - `src/modules/resolutions/infrastructure/database/resolution.entity.orm.ts` (MODIFICAR)
+  - `src/modules/resolutions/application/dtos/cartas-firmadas.dto.ts` (MODIFICAR)
+  - `src/modules/resolutions/application/services/cartas-firmadas.service.ts` (MODIFICAR)
+  - `src/modules/follow-up/domain/compute-follow-up-schedule.ts` (MODIFICAR)
+  - `src/modules/follow-up/application/use-cases/generate-schedule.use-case.ts` (MODIFICAR)
+  - `src/modules/follow-up/application/use-cases/get-schedule.use-case.ts` (MODIFICAR)
+  - `src/modules/follow-up/domain/compute-follow-up-schedule.spec.ts` (MODIFICAR)
+  - `src/modules/follow-up/application/use-cases/get-schedule.use-case.spec.ts` (MODIFICAR)
+  - `src/modules/resolutions/application/services/cartas-firmadas.service.spec.ts` (MODIFICAR)
+  - `test/cartas-firmadas.e2e-spec.ts` (MODIFICAR)
+  - `test/follow-up-schedule.e2e-spec.ts` (MODIFICAR)
+- **Tests**: Unitarias del algoritmo (tabla D5), servicio de carta, `GenerateScheduleUseCase` y `GetScheduleUseCase`; E2E reales en `ceish_test_db` (`cartas-firmadas`, `follow-up-schedule`, `follow-up-backfill`, `resolutions-legacy-v1-v3`).
+- **Hecho cuando**: `npx tsc --noEmit`, unitarias, los 4 E2E, ESLint y mutaciones pasan sin regresiones.
+- **Resultados (medidos)**:
+  - Migración `2000000000017` (`ceish_test_db`): `up` → `down` → `up` exitosos.
+  - `npx tsc --noEmit`: 0 errores nuevos (2 preexistentes en `test/reception-checklist-version.e2e-spec.ts`).
+  - Unitarias (`npx jest`): 99 suites passed, 1734 tests passed; módulos tocados (pasada 2): 8 suites passed, 219 tests passed.
+  - E2E (`ceish_test_db`): `follow-up-schedule` 14/14, `cartas-firmadas` 32/32, `follow-up-backfill` 6/6, `resolutions-legacy-v1-v3` 2/2.
+  - ESLint: 0 errores, 0 warnings en los 12 archivos tocados.
+  - Mutaciones (8/8 detectadas):
+    1. Mitad en meses enteros → `Tests: 6 failed, 22 passed, 28 total`
+    2. Informe final a `fin_proyecto - 30` días → `Tests: 9 failed, 19 passed, 28 total`
+    3. No omitir avance que choca con `INFORME_INICIO` → `Tests: 1 failed, 27 passed, 28 total`
+    4. Agendar `INFORME_FINAL` en `M > 12` → `Tests: 4 failed, 24 passed, 28 total`
+    5. Ignorar duración y usar siempre vencimiento → `Tests: 12 failed, 16 passed, 28 total`
+    6. Suma de meses sin ajuste de fin de mes → `Tests: 2 failed, 26 passed, 28 total`
+    7. Permitir `followUpPeriodDays > 365` → `Tests: 1 failed, 81 passed, 82 total`
+    8. Guardar duración fuera de `APROBADO_DEFINITIVO` → `Tests: 1 failed, 81 passed, 82 total`

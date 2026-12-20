@@ -55,6 +55,7 @@ export interface ScheduleResponseDto {
   fechaAprobacion: string | null;
   fechaVencimientoAprobacion: string | null;
   periodoSeguimientoDias: number | null;
+  duracionProyectoMeses: number | null;
   hitos: ScheduleHitoDto[];
 }
 
@@ -66,6 +67,7 @@ interface ProtocolRow {
   investigador_principal_id: number | null;
   fecha_vencimiento_aprobacion: string | null;
   periodo_seguimiento_dias: number | null;
+  duracion_proyecto_meses: number | null;
 }
 
 interface MilestoneRow {
@@ -103,7 +105,8 @@ export class GetScheduleUseCase {
               to_char(p.fecha_aprobacion, 'YYYY-MM-DD') AS fecha_aprobacion,
               p.investigador_principal_id,
               to_char(r.fecha_vencimiento_aprobacion, 'YYYY-MM-DD') AS fecha_vencimiento_aprobacion,
-              r.periodo_seguimiento_dias
+              r.periodo_seguimiento_dias,
+              r.duracion_proyecto_meses
          FROM public.protocolos p
          LEFT JOIN resolucion.resoluciones r ON r.version_id = p.version_actual_id
         WHERE p.id = $1`,
@@ -154,6 +157,11 @@ export class GetScheduleUseCase {
         protocol.periodo_seguimiento_dias !== null &&
         protocol.periodo_seguimiento_dias !== undefined
           ? Number(protocol.periodo_seguimiento_dias)
+          : null,
+      duracionProyectoMeses:
+        protocol.duracion_proyecto_meses !== null &&
+        protocol.duracion_proyecto_meses !== undefined
+          ? Number(protocol.duracion_proyecto_meses)
           : null,
       hitos: milestones.map((m) => ({
         id: Number(m.id),

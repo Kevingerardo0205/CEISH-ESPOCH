@@ -292,10 +292,11 @@ export class CartasFirmadasService {
         ctxInicial,
         true,
       ));
-      // TSK-016-SG01 (RF-15.1 v1.7.28): la periodicidad solo aplica a la aprobación definitiva.
+      // TSK-016-SG01 / SG03c (RF-15.1 v1.7.50): periodicidad y duración solo aplican a la aprobación definitiva.
       const periodoSeguimientoDias = dto.followUpPeriodDays ?? null;
+      const duracionProyectoMeses = dto.projectDurationMonths ?? null;
       if (
-        periodoSeguimientoDias !== null &&
+        (periodoSeguimientoDias !== null || duracionProyectoMeses !== null) &&
         resultado !== 'APROBADO_DEFINITIVO'
       ) {
         throw new BadRequestException(
@@ -390,6 +391,7 @@ export class CartasFirmadasService {
         observaciones: null,
         usuarioId,
         periodoSeguimientoDias,
+        duracionProyectoMeses,
       });
       // TSK-016-SG03 (RF-15.1 v1.7.30): agenda de seguimiento en la misma transacción; si falla,
       // se revierte el registro. En un reemplazo con agenda existente no hace nada.
@@ -1126,6 +1128,7 @@ export class CartasFirmadasService {
       observaciones: string | null;
       usuarioId: number;
       periodoSeguimientoDias: number | null;
+      duracionProyectoMeses: number | null;
     },
   ): Promise<void> {
     const [existente] = (await qr.query(
@@ -1137,23 +1140,31 @@ export class CartasFirmadasService {
         `UPDATE resolucion.resoluciones
             SET tipo_resolucion_id = $2, observaciones = $3,
                 vigencia_aprobacion_anios = 1,
-                periodo_seguimiento_dias = COALESCE($4::int, periodo_seguimiento_dias)
+                periodo_seguimiento_dias = COALESCE($4::int, periodo_seguimiento_dias),
+                duracion_proyecto_meses = COALESCE($5::int, duracion_proyecto_meses)
           WHERE id = $1`,
-        [existente.id, p.tipo, p.observaciones, p.periodoSeguimientoDias],
+        [
+          existente.id,
+          p.tipo,
+          p.observaciones,
+          p.periodoSeguimientoDias,
+          p.duracionProyectoMeses,
+        ],
       );
       return;
     }
     await qr.query(
       `INSERT INTO resolucion.resoluciones
          (protocolo_id, version_id, tipo_resolucion_id, observaciones,
-          vigencia_aprobacion_anios, periodo_seguimiento_dias, creado_por)
-       VALUES ($1, $2, $3, $4, 1, $5, $6)`,
+          vigencia_aprobacion_anios, periodo_seguimiento_dias, duracion_proyecto_meses, creado_por)
+       VALUES ($1, $2, $3, $4, 1, $5, $6, $7)`,
       [
         p.protocoloId,
         p.versionId,
         p.tipo,
         p.observaciones,
         p.periodoSeguimientoDias,
+        p.duracionProyectoMeses,
         p.usuarioId,
       ],
     );

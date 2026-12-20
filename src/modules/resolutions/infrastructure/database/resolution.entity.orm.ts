@@ -49,6 +49,9 @@ export class ResolutionOrmEntity {
   @Column({ name: 'periodo_seguimiento_dias', nullable: true })
   followUpPeriodDays?: number;
 
+  @Column({ name: 'duracion_proyecto_meses', type: 'integer', nullable: true })
+  duracionProyectoMeses?: number | null;
+
   @Column({ name: 'observaciones', type: 'text', nullable: true })
   observations?: string;
 

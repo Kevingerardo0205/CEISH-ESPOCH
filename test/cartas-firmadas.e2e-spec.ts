@@ -497,17 +497,28 @@ describe('Carta firmada por versiones — TSK-015-N09 (ceish_test_db)', () => {
       expect(objetos.has(clave)).toBe(false);
     });
 
-    it('400 si followUpPeriodDays no es 90, 180 ni 365 (TSK-016-SG01)', async () => {
+    it('400 si followUpPeriodDays está fuera de 1..365 o projectDurationMonths < 3 (TSK-016-SG03c)', async () => {
       const res = await api()
         .post(base())
         .set('Authorization', `Bearer ${secretariaToken}`)
         .send({
           claveArchivo: `protocols/${protocoloId}/resolutions/${cpId}/v1/x.pdf`,
-          followUpPeriodDays: 120,
+          followUpPeriodDays: 366,
         });
       expect(res.status).toBe(400);
       expect(JSON.stringify(res.body)).toContain(
-        'La periodicidad debe ser de 90, 180 o 365 días.',
+        'La frecuencia debe ser un número entero de días entre 1 y 365.',
+      );
+      const resDur = await api()
+        .post(base())
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({
+          claveArchivo: `protocols/${protocoloId}/resolutions/${cpId}/v1/x.pdf`,
+          projectDurationMonths: 2,
+        });
+      expect(resDur.status).toBe(400);
+      expect(JSON.stringify(resDur.body)).toContain(
+        'La duración del proyecto debe ser de al menos 3 meses.',
       );
       const cartas = await ds.query(
         `SELECT count(*)::int AS c FROM resolucion.cartas_firmadas
