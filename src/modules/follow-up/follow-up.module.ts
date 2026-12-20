@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { FollowUpAlertService } from './application/services/follow-up-alert.service';
+import { RenewalAlertService } from './application/services/renewal-alert.service';
 import { GenerateScheduleUseCase } from './application/use-cases/generate-schedule.use-case';
 import { GetScheduleUseCase } from './application/use-cases/get-schedule.use-case';
 import { RecordDeliverableVerdictUseCase } from './application/use-cases/record-deliverable-verdict.use-case';
@@ -18,6 +19,7 @@ import { FollowUpController } from './infrastructure/controllers/follow-up.contr
   controllers: [FollowUpController],
   providers: [
     FollowUpAlertService,
+    RenewalAlertService,
     GenerateScheduleUseCase,
     GetScheduleUseCase,
     RecordDeliverableVerdictUseCase,

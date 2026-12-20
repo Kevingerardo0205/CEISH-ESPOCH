@@ -10,6 +10,9 @@ import {
   SYSTEM_PARAM_FALLBACKS,
   SystemParamKey,
   SystemParamsService,
+  SP_ALERTA_RENOVACION_OFFSET_1,
+  SP_ALERTA_RENOVACION_OFFSET_2,
+  SP_ALERTA_RENOVACION_OFFSET_3,
   SP_AVISO_HITO_SEGUIMIENTO_OFFSET_1,
   SP_AVISO_HITO_SEGUIMIENTO_OFFSET_2,
 } from '../services/system-params.service';
@@ -146,6 +149,39 @@ export class UpdateSystemParamUseCase {
       if (offset1 <= valor) {
         throw new BadRequestException(
           `El segundo aviso (${valor} días) debe ser estrictamente menor que el primer aviso (${offset1} días).`,
+        );
+      }
+    }
+
+    if (key === SP_ALERTA_RENOVACION_OFFSET_1) {
+      const offset2 = this.systemParams.get(SP_ALERTA_RENOVACION_OFFSET_2);
+      if (valor <= offset2) {
+        throw new BadRequestException(
+          `La primera alerta de renovación (${valor} días) debe ser estrictamente mayor que la segunda (${offset2} días).`,
+        );
+      }
+    }
+
+    if (key === SP_ALERTA_RENOVACION_OFFSET_2) {
+      const offset1 = this.systemParams.get(SP_ALERTA_RENOVACION_OFFSET_1);
+      const offset3 = this.systemParams.get(SP_ALERTA_RENOVACION_OFFSET_3);
+      if (offset1 <= valor) {
+        throw new BadRequestException(
+          `La segunda alerta de renovación (${valor} días) debe ser estrictamente menor que la primera (${offset1} días).`,
+        );
+      }
+      if (valor <= offset3) {
+        throw new BadRequestException(
+          `La segunda alerta de renovación (${valor} días) debe ser estrictamente mayor que la tercera (${offset3} días).`,
+        );
+      }
+    }
+
+    if (key === SP_ALERTA_RENOVACION_OFFSET_3) {
+      const offset2 = this.systemParams.get(SP_ALERTA_RENOVACION_OFFSET_2);
+      if (offset2 <= valor) {
+        throw new BadRequestException(
+          `La tercera alerta de renovación (${valor} días) debe ser estrictamente menor que la segunda (${offset2} días).`,
         );
       }
     }

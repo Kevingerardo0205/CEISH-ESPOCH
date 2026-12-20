@@ -294,7 +294,7 @@ describe('system-params-admin (TSK-SIS01)', () => {
   });
 
   describe('GET /api/sistema/parametros', () => {
-    it('SECRETARIA obtiene las 10 claves con la forma esperada', async () => {
+    it('SECRETARIA obtiene las 13 claves con la forma esperada', async () => {
       const res = await api()
         .get('/api/sistema/parametros')
         .set(auth('secretaria'));
@@ -305,7 +305,7 @@ describe('system-params-admin (TSK-SIS01)', () => {
         data: ParamRow[];
       }>;
       const data = envelope.data.data;
-      expect(data).toHaveLength(10);
+      expect(data).toHaveLength(13);
 
       const first = data[0];
       expect(first).toHaveProperty('clave');
@@ -428,6 +428,32 @@ describe('system-params-admin (TSK-SIS01)', () => {
       expect(res.status).toBe(400);
       const msg = (res.body as { message: string }).message;
       expect(msg).toMatch(/aviso/i);
+    });
+
+    it('reglas de renovación offset_1 > offset_2 > offset_3 → 400 si no se cumplen', async () => {
+      const r1 = await api()
+        .put('/api/sistema/parametros/alerta_renovacion_offset_1_dias')
+        .set(auth('secretaria'))
+        .send({ valor: 30 });
+      expect(r1.status).toBe(400);
+
+      const r2 = await api()
+        .put('/api/sistema/parametros/alerta_renovacion_offset_2_dias')
+        .set(auth('secretaria'))
+        .send({ valor: 60 });
+      expect(r2.status).toBe(400);
+
+      const r3 = await api()
+        .put('/api/sistema/parametros/alerta_renovacion_offset_2_dias')
+        .set(auth('secretaria'))
+        .send({ valor: 7 });
+      expect(r3.status).toBe(400);
+
+      const r4 = await api()
+        .put('/api/sistema/parametros/alerta_renovacion_offset_3_dias')
+        .set(auth('secretaria'))
+        .send({ valor: 30 });
+      expect(r4.status).toBe(400);
     });
 
     it('PUT válido → 200 con valorAnterior, actualizado_por y fecha', async () => {
@@ -561,12 +587,12 @@ describe('system-params-admin (TSK-SIS01)', () => {
   });
 
   describe('verificación final', () => {
-    it('las 10 claves están en su valor original', async () => {
+    it('las 13 claves están en su valor original', async () => {
       await restoreOriginalValues();
       const rows: Array<{ clave: string; valor: string }> = await ds.query(
         `SELECT clave, valor FROM sistema.parametros_sistema ORDER BY clave`,
       );
-      expect(rows).toHaveLength(10);
+      expect(rows).toHaveLength(13);
       for (const r of rows) {
         const orig = originalValues.get(r.clave);
         expect(orig).toBeDefined();

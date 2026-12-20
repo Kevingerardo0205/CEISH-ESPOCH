@@ -2556,14 +2556,21 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 ---
 
 ### TSK-016-SG13: Alertas de renovación (TSK-015-N02, RF-16.5 y RF-ALR)
-- **Estado**: PENDIENTE
-- **Prerequisito**: SG02 (columna `fecha_vencimiento_aprobacion`)
-- **Descripción**: Cron que envía alertas de renovación a 90, 60 y 15 días antes del vencimiento (`alerta_renovacion_offsets_dias` [90, 60, 15]). Destinatarios: investigador principal y Secretaría. Prerequisito de N02.
+- **Estado**: EN PROGRESO (v1.7.51, decisiones 117 a 120)
+- **Prerequisito**: SG02 (`fecha_vencimiento_aprobacion`), SG03c (`duracion_proyecto_meses`)
+- **Descripción**: Cron diario 08:00 America/Guayaquil (`RenewalAlertService.checkAndNotify(now?)`) que envía alertas de renovación a `60`, `30` y `7` días antes de `fecha_vencimiento_aprobacion` (decisión del sistema, no del PET) para protocolos vigentes con `duracion_proyecto_meses > 12`. Tabla `seguimiento.alertas_renovacion_enviadas` con `UNIQUE (protocolo_id, offset_dias, fecha_vencimiento_aprobacion)` y 3 parámetros en SIS01 (`alerta_renovacion_offset_1_dias=60`, `_2_dias=30`, `_3_dias=7` con `offset_1 > offset_2 > offset_3`). Destinatario: solo investigador principal. Auditoría `RENEWAL_ALERT_EMAIL_FAILED` si falla el envío.
 - **Requisito**: RF-16.5, RF-ALR
 - **Archivos afectados**:
-  - Acción CREAR o EDITAR: `RenewalAlertService` (a crear si no existe)
-- **Tests**: unitario: alertas se disparan en los offsets correctos; no se disparan si el protocolo ya tiene renovación aprobada
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
+  - Acción EDITAR: `src/shared/deadlines/deadline-rules.ts` (`ALERTA_RENOVACION_OFFSETS_DIAS = [60, 30, 7]`)
+  - Acción CREAR: `src/migrations/2000000000018-CreateAlertasRenovacionEnviadas.ts`
+  - Acción EDITAR: `src/modules/sistema/application/services/system-params.service.ts`, `src/modules/sistema/domain/parametros-metadata.ts`, `src/modules/sistema/application/use-cases/update-system-param.use-case.ts`
+  - Acción CREAR: `src/modules/follow-up/domain/renewal-alert-rules.ts`, `src/modules/follow-up/domain/renewal-alert-rules.spec.ts`
+  - Acción CREAR: `src/modules/follow-up/application/services/renewal-alert.service.ts`, `src/modules/follow-up/application/services/renewal-alert.service.spec.ts`
+  - Acción EDITAR: `src/modules/follow-up/follow-up.module.ts`
+  - Acción CREAR: `test/follow-up-alertas-renovacion.e2e-spec.ts`
+  - Acción EDITAR: `test/system-params-admin.e2e-spec.ts`
+- **Tests**: unitarios de reglas puras y servicio (reloj fijo, `duracion_proyecto_meses > 12` vs `<= 12` o `NULL`, sin duplicado el mismo día, fallo de correo auditado sin reintento); E2E `follow-up-alertas-renovacion` y `system-params-admin`.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias, E2E y eslint pasan.
 
 ---
 
