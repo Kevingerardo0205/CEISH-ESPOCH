@@ -68,4 +68,22 @@ export const PARAMETROS_METADATA: Record<SystemParamKey, ParamMetadata> = {
     maximo: 90,
     alcance: 'INMEDIATO',
   },
+  alerta_renovacion_offset_1_dias: {
+    unidad: 'días',
+    minimo: 1,
+    maximo: 365,
+    alcance: 'INMEDIATO',
+  },
+  alerta_renovacion_offset_2_dias: {
+    unidad: 'días',
+    minimo: 1,
+    maximo: 180,
+    alcance: 'INMEDIATO',
+  },
+  alerta_renovacion_offset_3_dias: {
+    unidad: 'días',
+    minimo: 1,
+    maximo: 90,
+    alcance: 'INMEDIATO',
+  },
 };

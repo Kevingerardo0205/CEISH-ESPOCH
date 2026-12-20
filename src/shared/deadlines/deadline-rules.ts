@@ -58,7 +58,7 @@ export const AVISO_HITO_SEGUIMIENTO_OFFSET_1_DIAS = 15 as const;
 export const AVISO_HITO_SEGUIMIENTO_OFFSET_2_DIAS = 1 as const;
 
 /** RF-16.1 (spec-003): Offsets en días para alertas preventivas de renovación. */
-export const ALERTA_RENOVACION_OFFSETS_DIAS = [90, 60, 15] as const;
+export const ALERTA_RENOVACION_OFFSETS_DIAS = [60, 30, 7] as const;
 
 /**
  * RF-15.1 v1.7.28 (spec-003, TSK-016-SG01): periodicidades de seguimiento admitidas en la carta de

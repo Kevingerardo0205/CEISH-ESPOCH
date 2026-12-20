@@ -11,6 +11,9 @@ import {
   SP_PLAZO_REVISION_OFICIO,
   SP_AVISO_HITO_SEGUIMIENTO_OFFSET_1,
   SP_AVISO_HITO_SEGUIMIENTO_OFFSET_2,
+  SP_ALERTA_RENOVACION_OFFSET_1,
+  SP_ALERTA_RENOVACION_OFFSET_2,
+  SP_ALERTA_RENOVACION_OFFSET_3,
 } from '../services/system-params.service';
 import { AuditService } from '../../../audit/application/services/audit.service';
 import { PARAMETROS_METADATA } from '../../domain/parametros-metadata';
@@ -149,6 +152,20 @@ describe('UpdateSystemParamUseCase (TSK-SIS01)', () => {
               : SYSTEM_PARAM_FALLBACKS[k],
           );
         }
+        if (key === SP_ALERTA_RENOVACION_OFFSET_1) {
+          mockGetParam.mockImplementation((k: SystemParamKey) =>
+            k === SP_ALERTA_RENOVACION_OFFSET_2
+              ? meta.minimo - 1
+              : SYSTEM_PARAM_FALLBACKS[k],
+          );
+        }
+        if (key === SP_ALERTA_RENOVACION_OFFSET_2) {
+          mockGetParam.mockImplementation((k: SystemParamKey) => {
+            if (k === SP_ALERTA_RENOVACION_OFFSET_1) return meta.minimo + 1;
+            if (k === SP_ALERTA_RENOVACION_OFFSET_3) return meta.minimo - 1;
+            return SYSTEM_PARAM_FALLBACKS[k];
+          });
+        }
         await expect(
           useCase.execute(key, meta.minimo, 1),
         ).resolves.toBeDefined();
@@ -166,6 +183,20 @@ describe('UpdateSystemParamUseCase (TSK-SIS01)', () => {
           mockGetParam.mockImplementation((k: SystemParamKey) =>
             k === SP_AVISO_HITO_SEGUIMIENTO_OFFSET_2
               ? meta.maximo - 1
+              : SYSTEM_PARAM_FALLBACKS[k],
+          );
+        }
+        if (key === SP_ALERTA_RENOVACION_OFFSET_2) {
+          mockGetParam.mockImplementation((k: SystemParamKey) => {
+            if (k === SP_ALERTA_RENOVACION_OFFSET_1) return meta.maximo + 1;
+            if (k === SP_ALERTA_RENOVACION_OFFSET_3) return meta.maximo - 1;
+            return SYSTEM_PARAM_FALLBACKS[k];
+          });
+        }
+        if (key === SP_ALERTA_RENOVACION_OFFSET_3) {
+          mockGetParam.mockImplementation((k: SystemParamKey) =>
+            k === SP_ALERTA_RENOVACION_OFFSET_2
+              ? meta.maximo + 1
               : SYSTEM_PARAM_FALLBACKS[k],
           );
         }
