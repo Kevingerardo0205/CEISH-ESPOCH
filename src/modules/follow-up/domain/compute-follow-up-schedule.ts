@@ -33,6 +33,8 @@ export interface FollowUpScheduleInput {
   validityYears: number;
   /** `resoluciones.periodo_seguimiento_dias` (puede ser null). */
   resolutionPeriodDays: number | null;
+  /** `resoluciones.duracion_proyecto_meses` (puede ser null). */
+  projectDurationMonths?: number | null;
   /** `tipos_estudio.periodicidad_informe_dias`: respaldo cuando la resolución no tiene periodicidad. */
   studyTypePeriodDays: number | null;
   /** `tipos_estudio.requiere_informe_inicio`. */
@@ -87,6 +89,20 @@ function addCalendarYears(base: CalendarDate, years: number): CalendarDate {
   return { year, month: base.month, day: Math.min(base.day, lastDay) };
 }
 
+function addCalendarMonths(base: CalendarDate, months: number): CalendarDate {
+  const totalMonths = base.year * 12 + (base.month - 1) + months;
+  const year = Math.floor(totalMonths / 12);
+  const month = (totalMonths % 12) + 1;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return { year, month, day: Math.min(base.day, lastDay) };
+}
+
+function diffCalendarDays(from: CalendarDate, to: CalendarDate): number {
+  const fromMs = Date.UTC(from.year, from.month - 1, from.day);
+  const toMs = Date.UTC(to.year, to.month - 1, to.day);
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
 export function computeFollowUpSchedule(
   input: FollowUpScheduleInput,
 ): FollowUpSchedule {
@@ -97,20 +113,95 @@ export function computeFollowUpSchedule(
   const expiry = addCalendarYears(approval, input.validityYears);
   const approvalExpiryDate = addCalendarDays(expiry, 0);
   const milestones: FollowUpMilestone[] = [];
+  const startReportDate = addCalendarDays(
+    reportBase,
+    PLAZO_INFORME_INICIO_DIAS,
+  );
 
   if (input.requiresStartReport) {
     milestones.push({
       tipoHito: TipoHitoSeguimiento.INFORME_INICIO,
       numeroSecuencia: 1,
-      fechaVencimiento: addCalendarDays(reportBase, PLAZO_INFORME_INICIO_DIAS),
+      fechaVencimiento: startReportDate,
     });
   }
 
-  const period = input.resolutionPeriodDays ?? input.studyTypePeriodDays;
-  if (period !== null && period > 0 && period < PERIODICIDAD_ANUAL_DIAS) {
-    // Las fechas `YYYY-MM-DD` se comparan como texto: el orden lexicográfico es el cronológico.
+  const durationMonths = input.projectDurationMonths ?? null;
+
+  if (durationMonths === null) {
+    const period = input.resolutionPeriodDays ?? input.studyTypePeriodDays;
+    if (period !== null && period > 0 && period < PERIODICIDAD_ANUAL_DIAS) {
+      // Las fechas `YYYY-MM-DD` se comparan como texto: el orden lexicográfico es el cronológico.
+      for (let k = 1; ; k++) {
+        const due = addCalendarDays(reportBase, period * k);
+        if (due >= approvalExpiryDate) break;
+        milestones.push({
+          tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+          numeroSecuencia: k,
+          fechaVencimiento: due,
+        });
+      }
+    }
+
+    if (input.requiresFinalReport) {
+      milestones.push({
+        tipoHito: TipoHitoSeguimiento.INFORME_FINAL,
+        numeroSecuencia: 1,
+        fechaVencimiento: addCalendarDays(expiry, PLAZO_INFORME_FINAL_DIAS),
+      });
+    }
+
+    return { approvalExpiryDate, milestones };
+  }
+
+  if (durationMonths <= 12) {
+    const projectEnd = addCalendarMonths(approval, durationMonths);
+    const projectEndDate = formatCalendarDate(projectEnd);
+
+    if (input.resolutionPeriodDays !== null && input.resolutionPeriodDays > 0) {
+      let seq = 1;
+      for (let k = 1; ; k++) {
+        const due = addCalendarDays(reportBase, input.resolutionPeriodDays * k);
+        if (due >= projectEndDate) break;
+        if (due > startReportDate) {
+          milestones.push({
+            tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+            numeroSecuencia: seq++,
+            fechaVencimiento: due,
+          });
+        }
+      }
+    } else {
+      const halfDays = Math.floor(diffCalendarDays(approval, projectEnd) / 2);
+      const due = addCalendarDays(reportBase, halfDays);
+      if (due > startReportDate) {
+        milestones.push({
+          tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+          numeroSecuencia: 1,
+          fechaVencimiento: due,
+        });
+      }
+    }
+
+    if (input.requiresFinalReport) {
+      milestones.push({
+        tipoHito: TipoHitoSeguimiento.INFORME_FINAL,
+        numeroSecuencia: 1,
+        fechaVencimiento: addCalendarDays(projectEnd, PLAZO_INFORME_FINAL_DIAS),
+      });
+    }
+
+    return { approvalExpiryDate, milestones };
+  }
+
+  // Duración > 12 meses: sin informe final hasta la renovación (SG14).
+  if (
+    input.resolutionPeriodDays !== null &&
+    input.resolutionPeriodDays > 0 &&
+    input.resolutionPeriodDays < PERIODICIDAD_ANUAL_DIAS
+  ) {
     for (let k = 1; ; k++) {
-      const due = addCalendarDays(reportBase, period * k);
+      const due = addCalendarDays(reportBase, input.resolutionPeriodDays * k);
       if (due >= approvalExpiryDate) break;
       milestones.push({
         tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
@@ -118,14 +209,15 @@ export function computeFollowUpSchedule(
         fechaVencimiento: due,
       });
     }
-  }
-
-  if (input.requiresFinalReport) {
-    milestones.push({
-      tipoHito: TipoHitoSeguimiento.INFORME_FINAL,
-      numeroSecuencia: 1,
-      fechaVencimiento: addCalendarDays(expiry, PLAZO_INFORME_FINAL_DIAS),
-    });
+  } else if (input.resolutionPeriodDays === null) {
+    const due = formatCalendarDate(addCalendarMonths(reportBase, 6));
+    if (due < approvalExpiryDate) {
+      milestones.push({
+        tipoHito: TipoHitoSeguimiento.INFORME_AVANCE,
+        numeroSecuencia: 1,
+        fechaVencimiento: due,
+      });
+    }
   }
 
   return { approvalExpiryDate, milestones };

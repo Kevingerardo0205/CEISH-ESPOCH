@@ -1544,8 +1544,8 @@ describe('CartasFirmadasService — periodicidad de seguimiento (TSK-016-SG01)',
     expect(vista.resultado).toBe('APROBADO_DEFINITIVO');
     const { sql, params } = escrituraPuente(qr.query);
     expect(sql).toContain('INSERT INTO resolucion.resoluciones');
-    expect(sql).toMatch(/VALUES \(\$1, \$2, \$3, \$4, 1, \$5, \$6\)/);
-    expect(params).toEqual([5, 9, 1, null, 90, 7]);
+    expect(sql).toMatch(/VALUES \(\$1, \$2, \$3, \$4, 1, \$5, \$6, \$7\)/);
+    expect(params).toEqual([5, 9, 1, null, 90, null, 7]);
     expect(qr.commitTransaction).toHaveBeenCalled();
   });
 
@@ -1557,18 +1557,18 @@ describe('CartasFirmadasService — periodicidad de seguimiento (TSK-016-SG01)',
     expect(params[4]).toBeNull();
   });
 
-  it('SG01-U-03: valor no permitido (120) → 400 con el mensaje; 90, 180 y 365 se aceptan', async () => {
+  it('SG01-U-03: valor no permitido (366) → 400 con el mensaje; 30, 90, 180 y 365 se aceptan', async () => {
     const errores = await validate(
       plainToInstance(RegistrarCartaFirmadaDto, {
         claveArchivo: CLAVE_V1,
-        followUpPeriodDays: 120,
+        followUpPeriodDays: 366,
       }),
     );
     const error = errores.find((e) => e.property === 'followUpPeriodDays');
     expect(Object.values(error?.constraints ?? {})).toEqual([
-      'La periodicidad debe ser de 90, 180 o 365 días.',
+      'La frecuencia debe ser un número entero de días entre 1 y 365.',
     ]);
-    for (const dias of [90, 180, 365]) {
+    for (const dias of [30, 90, 180, 365]) {
       const ok = await validate(
         plainToInstance(RegistrarCartaFirmadaDto, {
           claveArchivo: CLAVE_V1,
@@ -1639,7 +1639,7 @@ describe('CartasFirmadasService — periodicidad de seguimiento (TSK-016-SG01)',
     expect(sql).toContain(
       'periodo_seguimiento_dias = COALESCE($4::int, periodo_seguimiento_dias)',
     );
-    expect(params).toEqual([44, 1, null, 365]);
+    expect(params).toEqual([44, 1, null, 365, null]);
   });
 
   it('SG01-U-07: reemplazo sin valor → el UPDATE conserva el periodo anterior (COALESCE con NULL)', async () => {
@@ -1656,7 +1656,50 @@ describe('CartasFirmadasService — periodicidad de seguimiento (TSK-016-SG01)',
       'periodo_seguimiento_dias = COALESCE($4::int, periodo_seguimiento_dias)',
     );
     expect(sql).not.toContain('periodo_seguimiento_dias = NULL');
-    expect(params).toEqual([44, 1, null, null]);
+    expect(params).toEqual([44, 1, null, null, null]);
+  });
+
+  it('SG03c-U-01: projectDurationMonths fuera de rango (<3 o >120) → error de validación', async () => {
+    for (const meses of [2, 121]) {
+      const errores = await validate(
+        plainToInstance(RegistrarCartaFirmadaDto, {
+          claveArchivo: CLAVE_V1,
+          projectDurationMonths: meses,
+        }),
+      );
+      expect(errores.some((e) => e.property === 'projectDurationMonths')).toBe(
+        true,
+      );
+    }
+    const ok = await validate(
+      plainToInstance(RegistrarCartaFirmadaDto, {
+        claveArchivo: CLAVE_V1,
+        projectDurationMonths: 8,
+      }),
+    );
+    expect(ok).toEqual([]);
+  });
+
+  it('SG03c-U-02: projectDurationMonths en carta NO APROBADO_DEFINITIVO → 400', async () => {
+    const { svc, qr } = servicio(escenario(NO_APROBADO_IO));
+    await expect(
+      svc.registrar('conv', CP, { ...CARTA_V1, projectDurationMonths: 8 }, 7),
+    ).rejects.toThrow(
+      'La periodicidad solo aplica a la carta de aprobación definitiva.',
+    );
+    expect(qr.rollbackTransaction).toHaveBeenCalled();
+  });
+
+  it('SG03c-U-03: projectDurationMonths se persiste en INSERT de resoluciones', async () => {
+    const { svc, qr } = servicio(conPuente(escenario(DEFINITIVO_IO), false));
+    await svc.registrar(
+      'conv',
+      CP,
+      { ...CARTA_V1, projectDurationMonths: 8 },
+      7,
+    );
+    const { params } = escrituraPuente(qr.query);
+    expect(params).toEqual([5, 9, 1, null, null, 8, 7]);
   });
 });
 

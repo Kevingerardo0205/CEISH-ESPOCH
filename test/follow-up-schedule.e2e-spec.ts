@@ -222,8 +222,8 @@ describe('SG04 — GET /api/follow-up/protocols/:id/schedule (ceish_test_db)', (
     await ds.query(
       `INSERT INTO resolucion.resoluciones
          (protocolo_id, version_id, vigencia_aprobacion_anios, periodo_seguimiento_dias,
-          fecha_vencimiento_aprobacion)
-       VALUES ($1, $2, 1, 180, CURRENT_DATE + INTERVAL '355 days')`,
+          duracion_proyecto_meses, fecha_vencimiento_aprobacion)
+       VALUES ($1, $2, 1, 180, 8, CURRENT_DATE + INTERVAL '355 days')`,
       [protocoloConAgendaId, versionId],
     );
 
@@ -377,11 +377,12 @@ describe('SG04 — GET /api/follow-up/protocols/:id/schedule (ceish_test_db)', (
     expect(hitos[0].fechaVencimiento < hitos[1].fechaVencimiento).toBe(true);
   });
 
-  it('periodoSeguimientoDias viene de resolucion.resoluciones', async () => {
+  it('periodoSeguimientoDias y duracionProyectoMeses vienen de resolucion.resoluciones', async () => {
     const res = await api()
       .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
       .set('Authorization', `Bearer ${dueñoToken}`);
     expect(res.body.data?.periodoSeguimientoDias).toBe(180);
+    expect(res.body.data?.duracionProyectoMeses).toBe(8);
   });
 
   it('SG07: informe null en un hito sin informes', async () => {

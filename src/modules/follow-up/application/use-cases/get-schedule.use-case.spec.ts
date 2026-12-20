@@ -69,6 +69,7 @@ describe('GetScheduleUseCase', () => {
     investigador_principal_id: 1,
     fecha_vencimiento_aprobacion: '2027-01-15',
     periodo_seguimiento_dias: 180,
+    duracion_proyecto_meses: 12,
   };
 
   const milestone1 = {
@@ -208,11 +209,23 @@ describe('GetScheduleUseCase', () => {
     expect(sql).toContain('ORDER BY ie.fecha_entrega DESC, ie.id DESC LIMIT 1');
   });
 
-  it('devuelve null en periodoSeguimientoDias cuando la resolución no lo tiene', async () => {
-    const proto = { ...baseProtocol, periodo_seguimiento_dias: null };
+  it('devuelve null en periodoSeguimientoDias y duracionProyectoMeses cuando la resolución no los tiene', async () => {
+    const proto = {
+      ...baseProtocol,
+      periodo_seguimiento_dias: null,
+      duracion_proyecto_meses: null,
+    };
     const ds = makeDs(proto, []);
     const uc = new GetScheduleUseCase(ds as any);
     const result = await uc.execute(10, ownerReader);
     expect(result.periodoSeguimientoDias).toBeNull();
+    expect(result.duracionProyectoMeses).toBeNull();
+  });
+
+  it('devuelve duracionProyectoMeses numérico cuando la resolución lo tiene', async () => {
+    const ds = makeDs(baseProtocol, []);
+    const uc = new GetScheduleUseCase(ds as any);
+    const result = await uc.execute(10, ownerReader);
+    expect(result.duracionProyectoMeses).toBe(12);
   });
 });

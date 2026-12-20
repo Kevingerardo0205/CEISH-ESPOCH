@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -13,7 +14,6 @@ import {
 import { Type } from 'class-transformer';
 import { TIPOS_SOLICITUD } from '../services/carta-firmada-rules';
 import type { TipoSolicitud } from '../services/carta-firmada-rules';
-import { PERIODOS_SEGUIMIENTO_DIAS } from '../../../../shared/deadlines/deadline-rules';
 
 const MAX_CLAVE = 500;
 const MAX_MOTIVO = 2000;
@@ -79,12 +79,34 @@ export class RegistrarCartaFirmadaDto {
   solicitudes?: SolicitudRequisitoDto[];
 
   /**
-   * TSK-016-SG01 (RF-15.1 v1.7.28): periodicidad de los informes de seguimiento, en días. Opcional y
-   * aditivo; solo con resultado APROBADO_DEFINITIVO (lo valida el servicio con el resultado congelado).
+   * TSK-016-SG03c (RF-15.1 v1.7.50): frecuencia manual de los informes de seguimiento, en días.
+   * Opcional; solo con resultado APROBADO_DEFINITIVO.
    */
   @IsOptional()
-  @IsIn(PERIODOS_SEGUIMIENTO_DIAS, {
-    message: 'La periodicidad debe ser de 90, 180 o 365 días.',
+  @IsInt({
+    message: 'La frecuencia debe ser un número entero de días entre 1 y 365.',
+  })
+  @Min(1, {
+    message: 'La frecuencia debe ser un número entero de días entre 1 y 365.',
+  })
+  @Max(365, {
+    message: 'La frecuencia debe ser un número entero de días entre 1 y 365.',
   })
   followUpPeriodDays?: number;
+
+  /**
+   * TSK-016-SG03c (RF-15.1 v1.7.50): duración del proyecto en meses (3 a 120).
+   * Opcional; solo con resultado APROBADO_DEFINITIVO.
+   */
+  @IsOptional()
+  @IsInt({
+    message: 'La duración del proyecto debe ser un número entero de meses.',
+  })
+  @Min(3, {
+    message: 'La duración del proyecto debe ser de al menos 3 meses.',
+  })
+  @Max(120, {
+    message: 'La duración del proyecto no puede superar 120 meses.',
+  })
+  projectDurationMonths?: number;
 }

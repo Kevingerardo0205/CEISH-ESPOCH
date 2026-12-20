@@ -200,4 +200,135 @@ describe('TSK-016-SG03 — computeFollowUpSchedule', () => {
       [INFORME_FINAL, 1, '2028-03-15'],
     ]);
   });
+
+  describe('TSK-016-SG03c — duración del proyecto en meses', () => {
+    it.each([
+      [3, '2027-01-05', '2027-04-21'],
+      [4, '2027-01-19', '2027-05-19'],
+      [6, '2027-02-18', '2027-07-19'],
+      [8, '2027-03-21', '2027-09-18'],
+      [11, '2027-05-06', '2027-12-19'],
+      [12, '2027-05-21', '2028-01-19'],
+    ])(
+      'SG03c-D5 M=%i meses (aprobación 2026-11-20): avance en %s y final en %s',
+      (months, expectedAdvance, expectedFinal) => {
+        const r = computeFollowUpSchedule(
+          input({
+            approvalDate: '2026-11-20',
+            projectDurationMonths: months,
+            resolutionPeriodDays: null,
+          }),
+        );
+        expect(r.approvalExpiryDate).toBe('2027-11-20');
+        expect(
+          r.milestones.map((m) => [
+            m.tipoHito,
+            m.numeroSecuencia,
+            m.fechaVencimiento,
+          ]),
+        ).toEqual([
+          [INFORME_INICIO, 1, '2026-12-20'],
+          [INFORME_AVANCE, 1, expectedAdvance],
+          [INFORME_FINAL, 1, expectedFinal],
+        ]);
+      },
+    );
+
+    it.each([13, 14, 18, 24])(
+      'SG03c-D5 M=%i meses (>12): inicio, avance al mes 6 (2027-05-20) y sin informe final',
+      (months) => {
+        const r = computeFollowUpSchedule(
+          input({
+            approvalDate: '2026-11-20',
+            projectDurationMonths: months,
+            resolutionPeriodDays: null,
+          }),
+        );
+        expect(r.approvalExpiryDate).toBe('2027-11-20');
+        expect(
+          r.milestones.map((m) => [
+            m.tipoHito,
+            m.numeroSecuencia,
+            m.fechaVencimiento,
+          ]),
+        ).toEqual([
+          [INFORME_INICIO, 1, '2026-12-20'],
+          [INFORME_AVANCE, 1, '2027-05-20'],
+        ]);
+      },
+    );
+
+    it('SG03c-D5 M=3 con frecuencia manual de 30 días: omite el día 30 (choca con inicio) y agenda 60d y 90d', () => {
+      const r = computeFollowUpSchedule(
+        input({
+          approvalDate: '2026-11-20',
+          projectDurationMonths: 3,
+          resolutionPeriodDays: 30,
+        }),
+      );
+      expect(
+        r.milestones.map((m) => [
+          m.tipoHito,
+          m.numeroSecuencia,
+          m.fechaVencimiento,
+        ]),
+      ).toEqual([
+        [INFORME_INICIO, 1, '2026-12-20'],
+        [INFORME_AVANCE, 1, '2027-01-19'],
+        [INFORME_AVANCE, 2, '2027-02-18'],
+        [INFORME_FINAL, 1, '2027-04-21'],
+      ]);
+    });
+
+    it('SG03c-D5 M=NULL mantiene el comportamiento actual', () => {
+      const r = computeFollowUpSchedule(
+        input({
+          approvalDate: '2026-11-20',
+          projectDurationMonths: null,
+          resolutionPeriodDays: 180,
+        }),
+      );
+      expect(
+        r.milestones.map((m) => [
+          m.tipoHito,
+          m.numeroSecuencia,
+          m.fechaVencimiento,
+        ]),
+      ).toEqual([
+        [INFORME_INICIO, 1, '2026-12-20'],
+        [INFORME_AVANCE, 1, '2027-05-19'],
+        [INFORME_AVANCE, 2, '2027-11-15'],
+        [INFORME_FINAL, 1, '2028-01-19'],
+      ]);
+    });
+
+    it('SG03c-D5 aprobación el 31 de agosto con M=6 ajusta fin_proyecto al 28 de febrero', () => {
+      const r = computeFollowUpSchedule(
+        input({
+          approvalDate: '2026-08-31',
+          projectDurationMonths: 6,
+          resolutionPeriodDays: null,
+        }),
+      );
+      expect(
+        r.milestones.find((m) => m.tipoHito === INFORME_FINAL)
+          ?.fechaVencimiento,
+      ).toBe('2027-04-29');
+    });
+
+    it('SG03c-D5 aprobación el 29 de febrero con M=12 ajusta fin_proyecto al 28 de febrero', () => {
+      const r = computeFollowUpSchedule(
+        input({
+          approvalDate: '2024-02-29',
+          projectDurationMonths: 12,
+          resolutionPeriodDays: null,
+        }),
+      );
+      expect(r.approvalExpiryDate).toBe('2025-02-28');
+      expect(
+        r.milestones.find((m) => m.tipoHito === INFORME_FINAL)
+          ?.fechaVencimiento,
+      ).toBe('2025-04-29');
+    });
+  });
 });

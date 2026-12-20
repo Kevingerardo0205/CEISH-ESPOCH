@@ -41,6 +41,7 @@ interface ScheduleSource {
   resolucion_id: number | null;
   vigencia_aprobacion_anios: number | null;
   periodo_seguimiento_dias: number | null;
+  duracion_proyecto_meses: number | null;
 }
 
 /**
@@ -103,7 +104,7 @@ export class GenerateScheduleUseCase {
       `SELECT to_char(p.fecha_aprobacion, 'YYYY-MM-DD') AS fecha_aprobacion,
               te.codigo AS tipo_codigo, te.periodicidad_informe_dias,
               te.requiere_informe_inicio, te.requiere_informe_final,
-              r.id AS resolucion_id, r.vigencia_aprobacion_anios, r.periodo_seguimiento_dias
+              r.id AS resolucion_id, r.vigencia_aprobacion_anios, r.periodo_seguimiento_dias, r.duracion_proyecto_meses
          FROM public.protocolos p
          LEFT JOIN catalogos.tipos_estudio te ON te.id = p.tipo_estudio_id
          LEFT JOIN resolucion.resoluciones r ON r.version_id = $2
@@ -130,6 +131,7 @@ export class GenerateScheduleUseCase {
       // NOT NULL en resolucion.resoluciones; solo es nullable aquí por el LEFT JOIN.
       validityYears: source.vigencia_aprobacion_anios as number,
       resolutionPeriodDays: source.periodo_seguimiento_dias,
+      projectDurationMonths: source.duracion_proyecto_meses,
       studyTypePeriodDays: source.periodicidad_informe_dias,
       requiresStartReport: source.requiere_informe_inicio === true,
       requiresFinalReport: source.requiere_informe_final === true,
