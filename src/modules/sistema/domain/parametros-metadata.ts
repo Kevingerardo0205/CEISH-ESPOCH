@@ -86,4 +86,10 @@ export const PARAMETROS_METADATA: Record<SystemParamKey, ParamMetadata> = {
     maximo: 90,
     alcance: 'INMEDIATO',
   },
+  plazo_prorroga_hito_dias: {
+    unidad: 'días',
+    minimo: 1,
+    maximo: 90,
+    alcance: 'FUTURO',
+  },
 };
