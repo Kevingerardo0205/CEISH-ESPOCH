@@ -40,13 +40,20 @@ describe('canReadSchedule', () => {
 
 // ── GetScheduleUseCase ──────────────────────────────────────────────────────
 
-function makeDs(protocolRow: object | null, milestones: object[] = []) {
+function makeDs(
+  protocolRow: object | null,
+  milestones: object[] = [],
+  prorrogasRows: object[] = [],
+) {
   const queryFn = jest.fn().mockImplementation((sql: string) => {
     if (String(sql).includes('FROM public.protocolos')) {
       return Promise.resolve(protocolRow ? [protocolRow] : []);
     }
     if (String(sql).includes('FROM seguimiento.agenda_entregables')) {
       return Promise.resolve(milestones);
+    }
+    if (String(sql).includes('FROM seguimiento.prorrogas_hito')) {
+      return Promise.resolve(prorrogasRows);
     }
     return Promise.resolve([]);
   });
@@ -227,5 +234,74 @@ describe('GetScheduleUseCase', () => {
     const uc = new GetScheduleUseCase(ds as any);
     const result = await uc.execute(10, ownerReader);
     expect(result.duracionProyectoMeses).toBe(12);
+  });
+
+  it('SG11b: devuelve cantidadProrrogas 0 y prorrogas [] cuando el hito no tiene prórrogas', async () => {
+    const ds = makeDs(baseProtocol, [milestone1]);
+    const uc = new GetScheduleUseCase(ds as any);
+    const result = await uc.execute(10, ownerReader);
+    expect(result.hitos[0].cantidadProrrogas).toBe(0);
+    expect(result.hitos[0].prorrogas).toEqual([]);
+  });
+
+  it('SG11b: agrupa prórrogas por hito sin mezclar otros hitos y mantiene orden por numeroProrroga', async () => {
+    const prorrogas = [
+      {
+        agenda_entregable_id: 2,
+        numero_prorroga: 1,
+        dias_otorgados: 15,
+        fecha_inicio: '2026-07-02',
+        fecha_fin: '2026-07-17',
+        motivo: 'Primera prórroga',
+      },
+      {
+        agenda_entregable_id: 2,
+        numero_prorroga: 2,
+        dias_otorgados: 10,
+        fecha_inicio: '2026-07-18',
+        fecha_fin: '2026-07-28',
+        motivo: null,
+      },
+      {
+        agenda_entregable_id: 999,
+        numero_prorroga: 1,
+        dias_otorgados: 30,
+        fecha_inicio: '2026-08-01',
+        fecha_fin: '2026-08-31',
+        motivo: 'Otro hito',
+      },
+    ];
+    const ds = makeDs(baseProtocol, [milestone1, milestone2], prorrogas);
+    const uc = new GetScheduleUseCase(ds as any);
+    const result = await uc.execute(10, ownerReader);
+
+    expect(result.hitos[0].cantidadProrrogas).toBe(0);
+    expect(result.hitos[0].prorrogas).toEqual([]);
+    expect(result.hitos[1].cantidadProrrogas).toBe(2);
+    expect(result.hitos[1].prorrogas).toEqual([
+      {
+        numeroProrroga: 1,
+        diasOtorgados: 15,
+        fechaInicio: '2026-07-02',
+        fechaFin: '2026-07-17',
+        motivo: 'Primera prórroga',
+      },
+      {
+        numeroProrroga: 2,
+        diasOtorgados: 10,
+        fechaInicio: '2026-07-18',
+        fechaFin: '2026-07-28',
+        motivo: null,
+      },
+    ]);
+
+    const sql = String(
+      (ds.query.mock.calls as unknown[][]).find((c) =>
+        String(c[0]).includes('FROM seguimiento.prorrogas_hito'),
+      )?.[0],
+    ).replace(/\s+/g, ' ');
+    expect(sql).toContain(
+      'ORDER BY ph.agenda_entregable_id ASC, ph.numero_prorroga ASC',
+    );
   });
 });
