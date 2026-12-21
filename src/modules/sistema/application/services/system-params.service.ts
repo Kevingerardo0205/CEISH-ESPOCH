@@ -40,6 +40,7 @@ export const SP_ALERTA_RENOVACION_OFFSET_2 =
   'alerta_renovacion_offset_2_dias' as const;
 export const SP_ALERTA_RENOVACION_OFFSET_3 =
   'alerta_renovacion_offset_3_dias' as const;
+export const SP_PLAZO_PRORROGA_HITO_DIAS = 'plazo_prorroga_hito_dias' as const;
 
 export type SystemParamKey =
   | typeof SP_PLAZO_SUBSANACION_DOCUMENTAL
@@ -54,7 +55,8 @@ export type SystemParamKey =
   | typeof SP_AVISO_HITO_SEGUIMIENTO_OFFSET_2
   | typeof SP_ALERTA_RENOVACION_OFFSET_1
   | typeof SP_ALERTA_RENOVACION_OFFSET_2
-  | typeof SP_ALERTA_RENOVACION_OFFSET_3;
+  | typeof SP_ALERTA_RENOVACION_OFFSET_3
+  | typeof SP_PLAZO_PRORROGA_HITO_DIAS;
 
 export const SYSTEM_PARAM_FALLBACKS: Record<SystemParamKey, number> = {
   [SP_PLAZO_SUBSANACION_DOCUMENTAL]: PLAZO_SUBSANACION_DOCUMENTAL_DIAS,
@@ -71,6 +73,7 @@ export const SYSTEM_PARAM_FALLBACKS: Record<SystemParamKey, number> = {
   [SP_ALERTA_RENOVACION_OFFSET_1]: ALERTA_RENOVACION_OFFSETS_DIAS[0],
   [SP_ALERTA_RENOVACION_OFFSET_2]: ALERTA_RENOVACION_OFFSETS_DIAS[1],
   [SP_ALERTA_RENOVACION_OFFSET_3]: ALERTA_RENOVACION_OFFSETS_DIAS[2],
+  [SP_PLAZO_PRORROGA_HITO_DIAS]: 15,
 };
 
 @Injectable()

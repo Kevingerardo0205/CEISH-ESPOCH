@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
+import { DeliverableExpirationService } from './application/services/deliverable-expiration.service';
 import { FollowUpAlertService } from './application/services/follow-up-alert.service';
 import { RenewalAlertService } from './application/services/renewal-alert.service';
 import { GenerateScheduleUseCase } from './application/use-cases/generate-schedule.use-case';
 import { GetScheduleUseCase } from './application/use-cases/get-schedule.use-case';
+import { GrantDeliverableExtensionUseCase } from './application/use-cases/grant-deliverable-extension.use-case';
 import { RecordDeliverableVerdictUseCase } from './application/use-cases/record-deliverable-verdict.use-case';
 import { RequestDeliverableUploadUseCase } from './application/use-cases/request-deliverable-upload.use-case';
 import { SubmitDeliverableUseCase } from './application/use-cases/submit-deliverable.use-case';
@@ -18,10 +20,12 @@ import { FollowUpController } from './infrastructure/controllers/follow-up.contr
 @Module({
   controllers: [FollowUpController],
   providers: [
+    DeliverableExpirationService,
     FollowUpAlertService,
     RenewalAlertService,
     GenerateScheduleUseCase,
     GetScheduleUseCase,
+    GrantDeliverableExtensionUseCase,
     RecordDeliverableVerdictUseCase,
     RequestDeliverableUploadUseCase,
     SubmitDeliverableUseCase,

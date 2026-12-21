@@ -20,9 +20,11 @@ import { PermissionsGuard } from '../../../../shared/guards/permissions.guard';
 import { RolesGuard } from '../../../../shared/guards/roles.guard';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
 import { GetScheduleUseCase } from '../../application/use-cases/get-schedule.use-case';
+import { GrantDeliverableExtensionUseCase } from '../../application/use-cases/grant-deliverable-extension.use-case';
 import { RecordDeliverableVerdictUseCase } from '../../application/use-cases/record-deliverable-verdict.use-case';
 import { RequestDeliverableUploadUseCase } from '../../application/use-cases/request-deliverable-upload.use-case';
 import { SubmitDeliverableUseCase } from '../../application/use-cases/submit-deliverable.use-case';
+import { GrantDeliverableExtensionDto } from '../../application/dtos/grant-deliverable-extension.dto';
 import { RecordDeliverableVerdictDto } from '../../application/dtos/record-deliverable-verdict.dto';
 import {
   RequestDeliverableUploadDto,
@@ -55,6 +57,7 @@ export class FollowUpController {
     private readonly requestDeliverableUploadUseCase: RequestDeliverableUploadUseCase,
     private readonly submitDeliverableUseCase: SubmitDeliverableUseCase,
     private readonly recordDeliverableVerdictUseCase: RecordDeliverableVerdictUseCase,
+    private readonly grantDeliverableExtensionUseCase: GrantDeliverableExtensionUseCase,
   ) {}
 
   @Get('protocols/:id/schedule')
@@ -116,5 +119,22 @@ export class FollowUpController {
     // La auditoría guarda esto en lugar del cuerpo: la respuesta no incluye las observaciones.
     req.auditDetails = { ...result, observaciones: dto.observaciones ?? null };
     return result;
+  }
+
+  @Post('protocols/:id/deliverables/:deliverableId/prorroga')
+  @Roles(RoleCode.SECRETARIA)
+  @Permissions(Permission.SEGUIMIENTO_RENOVACIONES)
+  async grantDeliverableExtension(
+    @Param('id', PROTOCOL_ID_PIPE) protocolId: number,
+    @Param('deliverableId', DELIVERABLE_ID_PIPE) deliverableId: number,
+    @Body() dto: GrantDeliverableExtensionDto,
+    @Request() req: FollowUpRequestWithUser,
+  ) {
+    return this.grantDeliverableExtensionUseCase.execute(
+      protocolId,
+      deliverableId,
+      dto,
+      req.user.id,
+    );
   }
 }
