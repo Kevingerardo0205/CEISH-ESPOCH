@@ -2532,15 +2532,22 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 
 ---
 
-### TSK-016-SG11: Proceso de vencimiento (PENDIENTE → VENCIDO directo)
-- **Estado**: PENDIENTE
+### TSK-016-SG11: Proceso de vencimiento (PENDIENTE/OBSERVADO → VENCIDO) y prórrogas
+- **Estado**: EN PROGRESO (v1.7.52, decisiones 121 a 123)
 - **Prerequisito**: SG03
-- **Descripción**: Cron diario que detecta hitos `PENDIENTE` con `fecha_vencimiento` pasada y los cambia directamente a `VENCIDO`, bloqueando la subida y notificando a la Secretaría. No hay paso intermedio VENCIDO_EN_GRACIA; el parámetro `plazo_gracia_seguimiento_dias` no se usa en la fase 1 (decisión 08/12/2026).
+- **Descripción**: Cron diario 08:00 America/Guayaquil (`DeliverableExpirationService.checkAndExpire(now?)`) que detecta hitos `PENDIENTE` u `OBSERVADO` con `fecha_vencimiento` pasada respecto a `NOW()` de la base y los cambia a `VENCIDO`, notificando al investigador principal (advertencia de posible revocatoria) y a la Secretaría (por separado). Idempotente. Prórrogas via `POST /api/follow-up/protocols/:id/deliverables/:deliverableId/prorroga` (solo `SECRETARIA` con `SEGUIMIENTO_RENOVACIONES`), máximo 3 por hito, reabre a `PENDIENTE`, audita `DELIVERABLE_EXTENSION_GRANTED`, parámetro `plazo_prorroga_hito_dias = 15` en SIS01. Avisos de prórroga (`MITAD` con `floor(dias/2)` y `24H` con `<= 1`) en `seguimiento.alertas_prorroga_enviadas`.
 - **Requisito**: RF-15.5 (Criterio EARS RF-15.5)
 - **Archivos afectados**:
-  - Acción CREAR: `src/modules/follow-up/application/use-cases/check-deliverable-deadlines.use-case.ts`
-- **Tests**: unitario: hito `PENDIENTE` con `fecha_vencimiento` pasada → `VENCIDO`; Secretaría notificada; hito `PRESENTADO` no cambia; hito `APROBADO` no cambia
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; tests unitarios pasan
+  - Acción CREAR: `src/migrations/2000000000019-CreateProrrogasHito.ts`
+  - Acción EDITAR: `src/modules/sistema/application/services/system-params.service.ts`, `src/modules/sistema/domain/parametros-metadata.ts`
+  - Acción CREAR: `src/modules/follow-up/domain/deliverable-expiration-rules.ts`, `src/modules/follow-up/domain/deliverable-expiration-rules.spec.ts`
+  - Acción CREAR: `src/modules/follow-up/application/services/deliverable-expiration.service.ts`, `src/modules/follow-up/application/services/deliverable-expiration.service.spec.ts`
+  - Acción CREAR: `src/modules/follow-up/application/dtos/grant-deliverable-extension.dto.ts`
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/grant-deliverable-extension.use-case.ts`, `src/modules/follow-up/application/use-cases/grant-deliverable-extension.use-case.spec.ts`
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`, `src/modules/follow-up/follow-up.module.ts`
+  - Acción CREAR: `test/follow-up-vencimiento-prorroga.e2e-spec.ts`
+- **Tests**: unitarios de reglas puras, `DeliverableExpirationService` (reloj fijo), `GrantDeliverableExtensionUseCase`; E2E `test/follow-up-vencimiento-prorroga.e2e-spec.ts` en `ceish_test_db`.
+- **Hecho cuando**: `npx tsc --noEmit`, unitarias, E2E y eslint pasan.
 
 ---
 
