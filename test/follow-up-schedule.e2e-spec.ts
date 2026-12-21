@@ -439,4 +439,64 @@ describe('SG04 — GET /api/follow-up/protocols/:id/schedule (ceish_test_db)', (
     const hAvance = hitos.find((h) => h.tipoHito === 'INFORME_AVANCE');
     expect(hAvance?.informe).toBeNull();
   });
+
+  it('SG11b: devuelve cantidadProrrogas y prorrogas ordenadas por numeroProrroga en cada hito', async () => {
+    const [avance] = await ds.query(
+      `SELECT id FROM seguimiento.agenda_entregables
+        WHERE protocolo_id = $1 AND tipo_hito = 'INFORME_AVANCE'`,
+      [protocoloConAgendaId],
+    );
+
+    // Insertamos primero numero_prorroga = 2 y luego 1 para verificar el orden por numeroProrroga ASC.
+    await ds.query(
+      `INSERT INTO seguimiento.prorrogas_hito
+         (agenda_entregable_id, numero_prorroga, dias_otorgados,
+          fecha_vencimiento_anterior, fecha_inicio, fecha_fin, otorgada_por_id, motivo)
+       VALUES
+         ($1, 2, 10, '2026-08-15', '2026-08-16', '2026-08-26', $2, 'Segunda prórroga'),
+         ($1, 1, 15, '2026-07-31', '2026-08-01', '2026-08-16', $2, 'Primera prórroga')`,
+      [avance.id, dueñoId],
+    );
+
+    const res = await api()
+      .get(`/api/follow-up/protocols/${protocoloConAgendaId}/schedule`)
+      .set('Authorization', `Bearer ${dueñoToken}`);
+    expect(res.status).toBe(200);
+
+    const hitos = res.body.data?.hitos as Array<{
+      id: number;
+      tipoHito: string;
+      cantidadProrrogas: number;
+      prorrogas: Array<{
+        numeroProrroga: number;
+        diasOtorgados: number;
+        fechaInicio: string;
+        fechaFin: string;
+        motivo: string | null;
+      }>;
+    }>;
+
+    const hInicio = hitos.find((h) => h.tipoHito === 'INFORME_INICIO');
+    expect(hInicio?.cantidadProrrogas).toBe(0);
+    expect(hInicio?.prorrogas).toEqual([]);
+
+    const hAvance = hitos.find((h) => h.id === avance.id);
+    expect(hAvance?.cantidadProrrogas).toBe(2);
+    expect(hAvance?.prorrogas).toEqual([
+      {
+        numeroProrroga: 1,
+        diasOtorgados: 15,
+        fechaInicio: '2026-08-01',
+        fechaFin: '2026-08-16',
+        motivo: 'Primera prórroga',
+      },
+      {
+        numeroProrroga: 2,
+        diasOtorgados: 10,
+        fechaInicio: '2026-08-16',
+        fechaFin: '2026-08-26',
+        motivo: 'Segunda prórroga',
+      },
+    ]);
+  });
 });

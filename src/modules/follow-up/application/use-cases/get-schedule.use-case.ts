@@ -27,6 +27,14 @@ export function canReadSchedule(
   return (reader.permissions ?? []).includes(Permission.RESOLUCION_HISTORIAL);
 }
 
+export interface ScheduleProrrogaDto {
+  numeroProrroga: number;
+  diasOtorgados: number;
+  fechaInicio: string;
+  fechaFin: string;
+  motivo: string | null;
+}
+
 export interface ScheduleHitoDto {
   id: number;
   tipoHito: string;
@@ -34,6 +42,8 @@ export interface ScheduleHitoDto {
   fechaVencimiento: string;
   estado: string;
   diasRestantes: number;
+  cantidadProrrogas: number;
+  prorrogas: ScheduleProrrogaDto[];
   informe: ScheduleInformeDto | null;
 }
 
@@ -82,6 +92,15 @@ interface MilestoneRow {
   informe_pronunciamiento: string | null;
   informe_fecha_pronunciamiento: Date | null;
   informe_observaciones_pleno: string | null;
+}
+
+interface ProrrogaRow {
+  agenda_entregable_id: number;
+  numero_prorroga: number;
+  dias_otorgados: number;
+  fecha_inicio: string;
+  fecha_fin: string;
+  motivo: string | null;
 }
 
 /**
@@ -147,6 +166,35 @@ export class GetScheduleUseCase {
       [protocolId],
     );
 
+    const prorrogasPorHito = new Map<number, ScheduleProrrogaDto[]>();
+    if (milestones.length > 0) {
+      const hitoIds = milestones.map((m) => Number(m.id));
+      const prorrogasRows = await this.dataSource.query<ProrrogaRow[]>(
+        `SELECT ph.agenda_entregable_id,
+                ph.numero_prorroga,
+                ph.dias_otorgados,
+                to_char(ph.fecha_inicio, 'YYYY-MM-DD') AS fecha_inicio,
+                to_char(ph.fecha_fin, 'YYYY-MM-DD') AS fecha_fin,
+                ph.motivo
+           FROM seguimiento.prorrogas_hito ph
+          WHERE ph.agenda_entregable_id = ANY($1::int[])
+          ORDER BY ph.agenda_entregable_id ASC, ph.numero_prorroga ASC`,
+        [hitoIds],
+      );
+      for (const row of prorrogasRows) {
+        const hitoId = Number(row.agenda_entregable_id);
+        const list = prorrogasPorHito.get(hitoId) ?? [];
+        list.push({
+          numeroProrroga: Number(row.numero_prorroga),
+          diasOtorgados: Number(row.dias_otorgados),
+          fechaInicio: row.fecha_inicio,
+          fechaFin: row.fecha_fin,
+          motivo: row.motivo ?? null,
+        });
+        prorrogasPorHito.set(hitoId, list);
+      }
+    }
+
     return {
       protocolId: Number(protocol.id),
       codigoCeish: protocol.codigo_ceish ?? null,
@@ -163,25 +211,30 @@ export class GetScheduleUseCase {
         protocol.duracion_proyecto_meses !== undefined
           ? Number(protocol.duracion_proyecto_meses)
           : null,
-      hitos: milestones.map((m) => ({
-        id: Number(m.id),
-        tipoHito: m.tipo_hito,
-        numeroSecuencia: Number(m.numero_secuencia),
-        fechaVencimiento: m.fecha_vencimiento,
-        estado: m.estado,
-        diasRestantes: Number(m.dias_restantes),
-        informe:
-          m.informe_id === null || m.informe_id === undefined
-            ? null
-            : {
-                id: Number(m.informe_id),
-                tipoDocumento: tipoDocumentoDeHito(m.tipo_hito),
-                fechaEntrega: m.informe_fecha_entrega as Date,
-                pronunciamiento: m.informe_pronunciamiento ?? null,
-                fechaPronunciamiento: m.informe_fecha_pronunciamiento ?? null,
-                observacionesPleno: m.informe_observaciones_pleno ?? null,
-              },
-      })),
+      hitos: milestones.map((m) => {
+        const prorrogas = prorrogasPorHito.get(Number(m.id)) ?? [];
+        return {
+          id: Number(m.id),
+          tipoHito: m.tipo_hito,
+          numeroSecuencia: Number(m.numero_secuencia),
+          fechaVencimiento: m.fecha_vencimiento,
+          estado: m.estado,
+          diasRestantes: Number(m.dias_restantes),
+          cantidadProrrogas: prorrogas.length,
+          prorrogas,
+          informe:
+            m.informe_id === null || m.informe_id === undefined
+              ? null
+              : {
+                  id: Number(m.informe_id),
+                  tipoDocumento: tipoDocumentoDeHito(m.tipo_hito),
+                  fechaEntrega: m.informe_fecha_entrega as Date,
+                  pronunciamiento: m.informe_pronunciamiento ?? null,
+                  fechaPronunciamiento: m.informe_fecha_pronunciamiento ?? null,
+                  observacionesPleno: m.informe_observaciones_pleno ?? null,
+                },
+        };
+      }),
     };
   }
 }
