@@ -19,8 +19,10 @@ import { Request, Response, NextFunction } from 'express';
 import { AuditService } from '../../modules/audit/application/services/audit.service';
 import {
   DOS_DEFENSE_CONFIG,
+  DOS_ALLOWLIST_ENV_VAR,
   BlacklistEntry,
   RequestHistoryEntry,
+  parseAllowlistIps,
 } from './dos-defense.config';
 
 @Injectable()
@@ -43,14 +45,28 @@ export class DosDefenseMiddleware implements NestMiddleware {
   private readonly lastAuditLog = new Map<string, number>();
   private readonly AUDIT_DEBOUNCE_MS = 30_000; // 1 log cada 30 segundos por IP
 
+  /**
+   * Lista blanca de IPs que saltan blacklist y rate limit.
+   * Se carga desde la variable DOS_ALLOWLIST_IPS en el arranque.
+   * NOTA: se compara contra req.socket.remoteAddress (IP real de la conexión
+   * TCP), no contra extractIp(), para que no sea falsificable vía header
+   * X-Forwarded-For — ver TSK-SEC-01 (specs/003-flujo-mvp/plan.md:474) para
+   * la debilidad conocida del resto del middleware.
+   */
+  private readonly allowlist: ReadonlySet<string>;
+  private readonly lastAllowlistLog = new Map<string, number>();
+
   constructor(private readonly auditService: AuditService) {
+    this.allowlist = parseAllowlistIps(process.env[DOS_ALLOWLIST_ENV_VAR]);
+
     // Limpieza periódica para evitar memory leaks — ISO 8.6
     setInterval(
       () => this.cleanupMemory(),
       DOS_DEFENSE_CONFIG.INTERVALO_LIMPIEZA_MS,
     );
     this.logger.log(
-      '✅ DoS Defense Middleware iniciado — Sliding Window + Blacklist IP activos',
+      `✅ DoS Defense Middleware iniciado — Sliding Window + Blacklist IP activos ` +
+        `| Allowlist: ${this.allowlist.size} IP(s)`,
     );
   }
 
@@ -60,6 +76,20 @@ export class DosDefenseMiddleware implements NestMiddleware {
   use(req: Request, res: Response, next: NextFunction): void {
     const clientIp = this.extractIp(req);
     const now = Date.now();
+
+    // ── PASO 0: Allowlist (ISO/IEC 25010 — soporte a pruebas de carga) ───
+    // Se usa remoteAddress (no extractIp) para que la allowlist no pueda
+    // evadirse con X-Forwarded-For falsificado — ver TSK-SEC-01
+    // (plan.md:474) sobre la debilidad de extractIp en el resto del
+    // middleware.
+    if (this.allowlist.size > 0) {
+      const socketIp = this.extractSocketIp(req);
+      if (socketIp !== null && this.allowlist.has(socketIp)) {
+        this.handleAllowlisted(socketIp, now, req);
+        next();
+        return;
+      }
+    }
 
     // ── PASO 1: Blacklist check (NIST SC-7) ──────────────────────────────
     const isBlocked = this.checkBlacklist(clientIp, now, req, res);
@@ -72,6 +102,46 @@ export class DosDefenseMiddleware implements NestMiddleware {
     // ── PASO 3: Request legítimo — registrar y continuar al controlador ───
     this.recordRequest(clientIp, now);
     next();
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // PASO 0 — Allowlist (fuente de verdad: socket, no headers)
+  // ──────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Devuelve la IP real de la conexión TCP (socket), nunca tomada de headers.
+   * Normaliza el prefijo IPv4-mapped-IPv6 (`::ffff:1.2.3.4` → `1.2.3.4`) que
+   * Node antepone cuando un cliente IPv4 llega a un socket IPv6 dual-stack.
+   */
+  private extractSocketIp(req: Request): string | null {
+    const raw =
+      req.socket?.remoteAddress ?? req.connection?.remoteAddress ?? null;
+    if (!raw) return null;
+    const IPV4_MAPPED_PREFIX = '::ffff:';
+    if (raw.startsWith(IPV4_MAPPED_PREFIX)) {
+      return raw.slice(IPV4_MAPPED_PREFIX.length);
+    }
+    return raw;
+  }
+
+  /**
+   * Trata una petición exenta: la allowlist salta blacklist y rate limit,
+   * no registra en requestHistory y audita el evento con debounce para no
+   * inundar el log durante una corrida de pruebas de carga.
+   */
+  private handleAllowlisted(ip: string, now: number, req: Request): void {
+    const lastLog = this.lastAllowlistLog.get(ip) ?? 0;
+    if (now - lastLog >= this.AUDIT_DEBOUNCE_MS) {
+      this.lastAllowlistLog.set(ip, now);
+      this.logger.warn(
+        `[ALLOWLIST] IP: ${ip} | Path: ${req.method} ${req.path} — ` +
+          `peticiones exentas de rate limit y blacklist.`,
+      );
+      this.logSecurityEvent('IP_ALLOWLISTED', ip, req.path, {
+        method: req.method,
+        allowlistSize: this.allowlist.size,
+      });
+    }
   }
 
   // ──────────────────────────────────────────────────────────────────────────
