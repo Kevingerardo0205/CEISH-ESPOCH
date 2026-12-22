@@ -1,3 +1,5 @@
+import { isIP } from 'net';
+
 /**
  * dos-defense.config.ts
  * Configuración centralizada del mecanismo de defensa contra ataques DoS de Capa 7.
@@ -77,4 +79,55 @@ export interface RequestHistoryEntry {
   timestamps: number[];
   /** Contador de infracciones totales (resets al desbloquear) */
   violations: number;
+}
+
+// ── Lista blanca de IPs (ISO/IEC 25010 — soporte a pruebas de carga) ───────
+/** Nombre de la variable de entorno que define la lista blanca */
+export const DOS_ALLOWLIST_ENV_VAR = 'DOS_ALLOWLIST_IPS';
+
+/**
+ * Parsea la variable DOS_ALLOWLIST_IPS (CSV) y devuelve el conjunto de IPs
+ * autorizadas a saltar el rate limit y la blacklist del middleware.
+ *
+ * Reglas:
+ *  - Vacía o ausente → Set vacío (comportamiento idéntico al actual).
+ *  - Trim por entrada; descarta cadenas vacías entre comas.
+ *  - Valida cada entrada con `net.isIP` (nativo de Node, sin dependencias).
+ *  - Falla al arrancar con mensaje claro si una entrada no es IPv4/IPv6
+ *    válida (mismo patrón que `requireEnv`: nombra la variable, no imprime
+ *    valores sensibles salvo la IP malformada específica).
+ *
+ * Esta función NO corrige TSK-SEC-01 (ver plan.md:474); solo acompaña al
+ * middleware, que la consume contra `req.socket.remoteAddress` para que la
+ * allowlist no sea falsificable vía X-Forwarded-For.
+ */
+export function parseAllowlistIps(raw: string | undefined): Set<string> {
+  if (raw === undefined || raw.trim() === '') {
+    return new Set<string>();
+  }
+
+  const entries = raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
+  const invalid: string[] = [];
+  const valid = new Set<string>();
+  for (const entry of entries) {
+    if (isIP(entry) === 0) {
+      invalid.push(entry);
+    } else {
+      valid.add(entry);
+    }
+  }
+
+  if (invalid.length > 0) {
+    throw new Error(
+      `[startup] La variable de entorno "${DOS_ALLOWLIST_ENV_VAR}" contiene ` +
+        `entradas que no son IPv4 ni IPv6 válidas: ${invalid.join(', ')}. ` +
+        `Corrige el valor en tu archivo .env antes de arrancar la aplicación.`,
+    );
+  }
+
+  return valid;
 }
