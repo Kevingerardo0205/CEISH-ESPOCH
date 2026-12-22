@@ -1,7 +1,36 @@
+# Dependencies and build output
 node_modules
 dist
-npm-debug.log
-.git
+coverage
+build
+
+# Environment files and secrets
 .env
-Dockerfile
-docker-compose.yml
+.env.*
+
+# Git and development tools
+.git
+.github
+.agents
+.claude
+.vscode
+
+# Database dumps and backups
+*.dump
+*.backup
+*.sql
+backups
+database-backups
+
+# Logs and temporary files
+*.log
+npm-debug.log*
+logs
+tmp
+temp
+
+# Operating system files
+.DS_Store
+Thumbs.db
+# Persistent application files (mounted at runtime)
+uploads/
