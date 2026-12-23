@@ -4,7 +4,9 @@ import { AuditService } from '../../../audit/application/services/audit.service'
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import {
   ACCION_FALLO_CORREO_PRORROGA,
+  ACCION_FALLO_CORREO_VENCIDO_SIN_RENOVACION,
   ACCION_FALLO_CORREO_VENCIMIENTO,
+  ACCION_PROTOCOLO_VENCIDO_SIN_RENOVACION,
   DeliverableExpirationService,
 } from './deliverable-expiration.service';
 
@@ -189,5 +191,196 @@ describe('DeliverableExpirationService', () => {
         recordId: 50,
       }),
     );
+  });
+
+  describe('TSK-016-SG14 — expireProtocolsWithoutRenewal (RF-16.4)', () => {
+    interface ProtocoloFalso {
+      id: number;
+      estado_id: number;
+      /** fecha_vencimiento_aprobacion de la resolución vigente. */
+      vencimiento: string;
+      /** fecha_vencimiento_aprobacion de una solicitud APROBADA, si la hay. */
+      renovacionAprobadaPara?: string;
+    }
+
+    /**
+     * Base en memoria: aplica cada condición del UPDATE solo si está en el SQL, para que quitar un
+     * filtro del servicio cambie el resultado de la prueba.
+     */
+    function baseFalsa(protocolos: ProtocoloFalso[]) {
+      const sqls: string[] = [];
+      dataSource.transaction.mockImplementation(async (cb) =>
+        cb({
+          query: jest.fn(async (sql: string, params: unknown[]) => {
+            sqls.push(sql);
+            const [hoy, estadoVencido, estadoSolicitud] = params as [
+              string,
+              number,
+              string,
+            ];
+            const filtraEstado = sql.includes(
+              'p.estado_id IS DISTINCT FROM $2',
+            );
+            const filtraRenovacion =
+              sql.includes('NOT EXISTS') && sql.includes('sr.estado = $3');
+            const cambiados = protocolos.filter(
+              (p) =>
+                p.vencimiento < hoy &&
+                (!filtraEstado || p.estado_id !== estadoVencido) &&
+                (!filtraRenovacion ||
+                  !(
+                    estadoSolicitud === 'APROBADA' &&
+                    p.renovacionAprobadaPara === p.vencimiento
+                  )),
+            );
+            for (const p of cambiados) p.estado_id = estadoVencido;
+            return [
+              cambiados.map((p) => ({
+                id: p.id,
+                codigo_ceish: `ZZ-TEST-${p.id}`,
+                fecha_vencimiento_aprobacion: p.vencimiento,
+                nombres_completos: 'ZZ_TEST Investigador',
+                email_institucional: `ip${p.id}@e2e-sg14.test`,
+              })),
+              cambiados.length,
+            ];
+          }),
+        }),
+      );
+      return sqls;
+    }
+
+    const auditadosVencidos = () =>
+      audit.createLog.mock.calls.filter(
+        ([log]) => log.action === ACCION_PROTOCOLO_VENCIDO_SIN_RENOVACION,
+      );
+
+    it('SG14-X-01: vencimiento del día anterior sin solicitud APROBADA → pasa a 22, correo al IP y auditoría', async () => {
+      const protocolos: ProtocoloFalso[] = [
+        { id: 1, estado_id: 17, vencimiento: '2026-12-17' },
+      ];
+      const sqls = baseFalsa(protocolos);
+
+      const r = await service.expireProtocolsWithoutRenewal(
+        new Date('2026-12-18T13:00:00.000Z'),
+      );
+
+      expect(r).toEqual({
+        fechaReferencia: '2026-12-18',
+        protocolosVencidos: 1,
+        correosEnviados: 1,
+        correosFallidos: 0,
+      });
+      expect(protocolos[0].estado_id).toBe(22);
+      expect(sqls[0]).toContain('vig.fecha_vencimiento_aprobacion < $1::date');
+      expect(email.sendHtml).toHaveBeenCalledWith(
+        'ip1@e2e-sg14.test',
+        expect.stringContaining('Aprobación vencida sin renovación'),
+        expect.stringContaining('ZZ-TEST-1'),
+      );
+      expect(auditadosVencidos()).toHaveLength(1);
+      expect(audit.createLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: ACCION_PROTOCOLO_VENCIDO_SIN_RENOVACION,
+          table: 'protocolos',
+          recordId: 1,
+        }),
+      );
+    });
+
+    it('SG14-X-02: con solicitud APROBADA para esa fecha de vencimiento → no se toca', async () => {
+      const protocolos: ProtocoloFalso[] = [
+        {
+          id: 2,
+          estado_id: 17,
+          vencimiento: '2026-12-17',
+          renovacionAprobadaPara: '2026-12-17',
+        },
+      ];
+      baseFalsa(protocolos);
+
+      const r = await service.expireProtocolsWithoutRenewal(
+        new Date('2026-12-18T13:00:00.000Z'),
+      );
+
+      expect(r.protocolosVencidos).toBe(0);
+      expect(protocolos[0].estado_id).toBe(17);
+      expect(email.sendHtml).not.toHaveBeenCalled();
+      expect(auditadosVencidos()).toHaveLength(0);
+    });
+
+    it('SG14-X-03: vence hoy (no antes de hoy) → no se toca', async () => {
+      const protocolos: ProtocoloFalso[] = [
+        { id: 3, estado_id: 17, vencimiento: '2026-12-18' },
+      ];
+      baseFalsa(protocolos);
+
+      const r = await service.expireProtocolsWithoutRenewal(
+        new Date('2026-12-18T13:00:00.000Z'),
+      );
+
+      expect(r.protocolosVencidos).toBe(0);
+      expect(protocolos[0].estado_id).toBe(17);
+    });
+
+    it('SG14-X-04: idempotente — ya en 22 (o segunda corrida) no re-notifica ni re-audita', async () => {
+      const protocolos: ProtocoloFalso[] = [
+        { id: 4, estado_id: 22, vencimiento: '2026-12-10' },
+        { id: 5, estado_id: 17, vencimiento: '2026-12-10' },
+      ];
+      baseFalsa(protocolos);
+      const ahora = new Date('2026-12-18T13:00:00.000Z');
+
+      const r1 = await service.expireProtocolsWithoutRenewal(ahora);
+      const r2 = await service.expireProtocolsWithoutRenewal(ahora);
+
+      expect(r1.protocolosVencidos).toBe(1);
+      expect(r2.protocolosVencidos).toBe(0);
+      expect(email.sendHtml).toHaveBeenCalledTimes(1);
+      expect(email.sendHtml).toHaveBeenCalledWith(
+        'ip5@e2e-sg14.test',
+        expect.any(String),
+        expect.any(String),
+      );
+      expect(auditadosVencidos()).toHaveLength(1);
+    });
+
+    it('SG14-X-05: si falla el correo audita PROTOCOL_EXPIRED_NO_RENEWAL_EMAIL_FAILED sin reintento', async () => {
+      baseFalsa([{ id: 6, estado_id: 17, vencimiento: '2026-12-17' }]);
+      email.sendHtml.mockRejectedValueOnce(new Error('SMTP timeout'));
+
+      const r = await service.expireProtocolsWithoutRenewal(
+        new Date('2026-12-18T13:00:00.000Z'),
+      );
+
+      expect(r.correosEnviados).toBe(0);
+      expect(r.correosFallidos).toBe(1);
+      expect(email.sendHtml).toHaveBeenCalledTimes(1);
+      expect(audit.createLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: ACCION_FALLO_CORREO_VENCIDO_SIN_RENOVACION,
+          table: 'protocolos',
+          recordId: 6,
+        }),
+      );
+      expect(auditadosVencidos()).toHaveLength(1);
+    });
+
+    it('SG14-X-06: runDailyCheck corre el vencimiento de protocolos aunque falle el de hitos', async () => {
+      const protocolos: ProtocoloFalso[] = [
+        { id: 7, estado_id: 17, vencimiento: '2026-12-17' },
+      ];
+      jest
+        .spyOn(service, 'checkAndExpire')
+        .mockRejectedValueOnce(new Error('fallo de hitos'));
+      baseFalsa(protocolos);
+      dataSource.query.mockResolvedValueOnce([
+        { ahora: new Date('2026-12-18T13:00:00.000Z') },
+      ]);
+
+      await service.runDailyCheck();
+
+      expect(protocolos[0].estado_id).toBe(22);
+    });
   });
 });

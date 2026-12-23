@@ -9,7 +9,11 @@ import {
   tipoDocumentoDeHito,
   TipoHitoSeguimiento,
 } from '../../domain/agenda-entregable.enums';
-import { SubmitDeliverableUseCase } from './submit-deliverable.use-case';
+import {
+  canUploadInProtocolStage,
+  MENSAJE_PROTOCOLO_VENCIDO_SIN_RENOVACION,
+  SubmitDeliverableUseCase,
+} from './submit-deliverable.use-case';
 import { RequestDeliverableUploadUseCase } from './request-deliverable-upload.use-case';
 
 /** TSK-016-SG07 — spec-003 RF-15.2 (v1.7.34): subida del informe de seguimiento en dos pasos. */
@@ -28,7 +32,10 @@ const MSG_REVISION = 'Ya hay un informe en revisión para este hito.';
 const MSG_CERRADO = 'El hito ya está cerrado.';
 
 interface Escenario {
-  protocolo?: { investigador_principal_id: number | null } | null;
+  protocolo?: {
+    investigador_principal_id: number | null;
+    estado_id?: number | null;
+  } | null;
   hito?: {
     id: number;
     protocolo_id: number;
@@ -418,5 +425,50 @@ describe('SubmitDeliverableUseCase (paso 2)', () => {
     await expect(
       uc.execute(PROTOCOLO, HITO, dto, DUEÑO),
     ).resolves.toMatchObject({ estado: 'PRESENTADO' });
+  });
+});
+
+describe('TSK-016-SG14 — RF-16.4: protocolo VENCIDO_SIN_RENOVACION (22) bloquea la subida', () => {
+  const protocoloVencido = { investigador_principal_id: DUEÑO, estado_id: 22 };
+
+  it('canUploadInProtocolStage: 22 → false; 17, null o undefined → true', () => {
+    expect(canUploadInProtocolStage(22)).toBe(false);
+    expect(canUploadInProtocolStage(17)).toBe(true);
+    expect(canUploadInProtocolStage(null)).toBe(true);
+    expect(canUploadInProtocolStage(undefined)).toBe(true);
+  });
+
+  it('upload-url con hito PENDIENTE y protocolo en 22 → 409 sin firmar URL', async () => {
+    const { ds } = crearDs({ protocolo: protocoloVencido });
+    const storage = crearStorage();
+    const uc = new RequestDeliverableUploadUseCase(ds as any, storage as any);
+    await expect(uc.execute(PROTOCOLO, HITO, DUEÑO)).rejects.toThrow(
+      new ConflictException(MENSAJE_PROTOCOLO_VENCIDO_SIN_RENOVACION),
+    );
+    expect(storage.generateUploadUrl).not.toHaveBeenCalled();
+  });
+
+  it('submit con hito PENDIENTE y protocolo en 22 → 409 sin abrir transacción ni leer el PDF', async () => {
+    const { ds } = crearDs({ protocolo: protocoloVencido });
+    const storage = crearStorage();
+    const uc = new SubmitDeliverableUseCase(ds as any, storage as any);
+    await expect(
+      uc.execute(PROTOCOLO, HITO, { claveArchivo: CLAVE }, DUEÑO),
+    ).rejects.toThrow(
+      new ConflictException(MENSAJE_PROTOCOLO_VENCIDO_SIN_RENOVACION),
+    );
+    expect(ds.createQueryRunner).not.toHaveBeenCalled();
+    expect(storage.getMetadata).not.toHaveBeenCalled();
+  });
+
+  it('otro usuario con protocolo en 22 → sigue siendo 404 (no revela el estado)', async () => {
+    const { ds } = crearDs({ protocolo: protocoloVencido });
+    const uc = new RequestDeliverableUploadUseCase(
+      ds as any,
+      crearStorage() as any,
+    );
+    await expect(uc.execute(PROTOCOLO, HITO, 99)).rejects.toThrow(
+      new NotFoundException(MSG_PROTOCOLO),
+    );
   });
 });

@@ -9,7 +9,10 @@
  *   el pronunciamiento del pleno. Si APROBADO, se inserta una nueva fila en `resolucion.resoluciones`
  *   con `fecha_vencimiento_aprobacion = original + 1 año` y se genera la agenda del nuevo período
  *   (regla D5 v1.7.50). Si RECHAZADO, se registra el motivo.
- * Fase RF-16.4 (cron de vencimiento) queda fuera. Solo ceish_test_db.
+ * - RF-16.4: `DeliverableExpirationService.expireProtocolsWithoutRenewal` pasa a
+ *   VENCIDO_SIN_RENOVACION (22) los protocolos vencidos sin renovación aprobada y bloquea la subida
+ *   de informes de seguimiento (409).
+ * Solo ceish_test_db.
  */
 
 jest.mock('../src/shared/middleware/dos-defense.config', () => ({
@@ -46,6 +49,7 @@ import { ResponseInterceptor } from '../src/shared/interceptors/response.interce
 import { IEmailServicePort } from '../src/modules/notifications/domain/ports/email.service.port';
 import { AuditService } from '../src/modules/audit/application/services/audit.service';
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
+import { DeliverableExpirationService } from '../src/modules/follow-up/application/services/deliverable-expiration.service';
 
 const PREFIX = 'ZZ_TEST_SG14_';
 const EMAIL_DOMAIN = '@e2e-sg14.test';
@@ -640,6 +644,137 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
         [e.solicitudId],
       );
       expect(fila.estado).toBe('EN_PLENO');
+    });
+  });
+
+  /**
+   * RF-16.4 (v1.7.54, decisión 129). El reloj del cron se fija en 1990-01-02 y el vencimiento de
+   * los protocolos de prueba en 1990-01-01: así el UPDATE no puede alcanzar ningún otro protocolo
+   * de ceish_test_db (cualquier aprobación real vence después de 1990).
+   */
+  describe('cron de vencimiento sin renovación (RF-16.4)', () => {
+    const VENCIMIENTO = '1990-01-01';
+    const AHORA_CRON = new Date('1990-01-02T13:00:00.000Z');
+    const CORREO_DUEÑO = `dueño${EMAIL_DOMAIN}`;
+
+    async function protocoloVencido(sufijo: string): Promise<Escenario> {
+      const e = await crearProtocoloYVersion(sufijo, dueñoId, 30);
+      await ds.query(
+        `UPDATE resolucion.resoluciones
+            SET fecha_vencimiento_aprobacion = $2::date
+          WHERE protocolo_id = $1`,
+        [e.protocoloId, VENCIMIENTO],
+      );
+      return e;
+    }
+
+    async function estadoDe(protocoloId: number): Promise<number> {
+      const [p] = await ds.query(
+        `SELECT estado_id FROM public.protocolos WHERE id = $1`,
+        [protocoloId],
+      );
+      return Number(p.estado_id);
+    }
+
+    const auditoriasVencido = (protocoloId: number): unknown[] => {
+      const audit: { createLog: jest.Mock } = app.get(AuditService);
+      return audit.createLog.mock.calls.filter(
+        ([log]: [{ action: string; recordId: number }]) =>
+          log.action === 'PROTOCOL_EXPIRED_NO_RENEWAL' &&
+          log.recordId === protocoloId,
+      );
+    };
+
+    const correosVencidoA = (protocoloId: number): unknown[] => {
+      const email: { sendHtml: jest.Mock } = app.get(IEmailServicePort);
+      return email.sendHtml.mock.calls.filter(
+        ([destino, asunto, html]: [string, string, string]) =>
+          destino === CORREO_DUEÑO &&
+          asunto.includes('Aprobación vencida sin renovación') &&
+          html.includes(`#${protocoloId}`),
+      );
+    };
+
+    it('vencimiento sin renovación aprobada → el cron pasa el protocolo a 22, avisa al IP y audita PROTOCOL_EXPIRED_NO_RENEWAL una sola vez', async () => {
+      const e = await protocoloVencido('cron-vence');
+      const cron = app.get(DeliverableExpirationService);
+
+      const r1 = await cron.expireProtocolsWithoutRenewal(AHORA_CRON);
+      expect(r1.fechaReferencia).toBe('1990-01-02');
+      expect(await estadoDe(e.protocoloId)).toBe(22);
+      expect(auditoriasVencido(e.protocoloId)).toHaveLength(1);
+      expect(correosVencidoA(e.protocoloId)).toHaveLength(1);
+
+      // Segunda corrida: idempotente, sin re-notificar ni re-auditar.
+      await cron.expireProtocolsWithoutRenewal(AHORA_CRON);
+      expect(await estadoDe(e.protocoloId)).toBe(22);
+      expect(auditoriasVencido(e.protocoloId)).toHaveLength(1);
+      expect(correosVencidoA(e.protocoloId)).toHaveLength(1);
+    });
+
+    it('con solicitud APROBADA para esa fecha de vencimiento → el cron no toca el protocolo', async () => {
+      const e = await protocoloVencido('cron-renovado');
+      await ds.query(
+        `INSERT INTO seguimiento.solicitudes_renovacion
+           (protocolo_id, version_id, solicitada_por, archivo_anexo25_clave,
+            estado, fecha_vencimiento_aprobacion)
+         VALUES ($1, $2, $3, $4, 'APROBADA', $5::date)`,
+        [e.protocoloId, e.versionId, dueñoId, e.clave, VENCIMIENTO],
+      );
+
+      await app
+        .get(DeliverableExpirationService)
+        .expireProtocolsWithoutRenewal(AHORA_CRON);
+
+      expect(await estadoDe(e.protocoloId)).toBe(ESTADO_APROBADO);
+      expect(auditoriasVencido(e.protocoloId)).toHaveLength(0);
+    });
+
+    it('protocolo en 22: submit-deliverable y upload-url → 409 sin registrar informe', async () => {
+      const e = await protocoloVencido('cron-bloqueo');
+      const hitoId = await crearHito(
+        e.protocoloId,
+        'INFORME_FINAL',
+        1,
+        'PENDIENTE',
+        30,
+      );
+      await app
+        .get(DeliverableExpirationService)
+        .expireProtocolsWithoutRenewal(AHORA_CRON);
+      expect(await estadoDe(e.protocoloId)).toBe(22);
+
+      const mensajeVencido =
+        'La aprobación del protocolo venció sin renovación aprobada; no admite nuevas entregas. Para continuar debe registrar un protocolo nuevo.';
+      const base = `/api/follow-up/protocols/${e.protocoloId}/deliverables/${hitoId}`;
+
+      const submit = await api()
+        .post(`${base}/submit`)
+        .set('Authorization', `Bearer ${dueñoToken}`)
+        .send({
+          claveArchivo: `protocols/${e.protocoloId}/follow-up/${hitoId}/${randomUUID()}.pdf`,
+        });
+      expect(submit.status).toBe(409);
+      expect(mensaje(submit)).toBe(mensajeVencido);
+
+      const upload = await api()
+        .post(`${base}/upload-url`)
+        .set('Authorization', `Bearer ${dueñoToken}`)
+        .send({});
+      expect(upload.status).toBe(409);
+      expect(mensaje(upload)).toBe(mensajeVencido);
+
+      const [{ n }] = await ds.query(
+        `SELECT count(*)::int AS n FROM seguimiento.informes_entregados
+          WHERE agenda_entregable_id = $1`,
+        [hitoId],
+      );
+      expect(n).toBe(0);
+      const [hito] = await ds.query(
+        `SELECT estado FROM seguimiento.agenda_entregables WHERE id = $1`,
+        [hitoId],
+      );
+      expect(hito.estado).toBe('PENDIENTE');
     });
   });
 });

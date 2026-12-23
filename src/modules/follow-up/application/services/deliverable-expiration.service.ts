@@ -9,7 +9,9 @@ import {
 import { AuditService } from '../../../audit/application/services/audit.service';
 import { escapeHtml } from '../../../evaluations/application/services/omitted-evaluators-notice';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
+import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
 import { etiquetaInformeSeguimiento } from '../../domain/agenda-entregable.enums';
+import { EstadoSolicitudRenovacion } from '../../domain/solicitud-renovacion.enums';
 import {
   decidirAvisosProrroga,
   OffsetTipoProrroga,
@@ -20,6 +22,25 @@ export const ACCION_FALLO_CORREO_VENCIMIENTO =
   'DELIVERABLE_EXPIRED_EMAIL_FAILED';
 export const ACCION_FALLO_CORREO_PRORROGA =
   'DELIVERABLE_EXTENSION_ALERT_EMAIL_FAILED';
+export const ACCION_PROTOCOLO_VENCIDO_SIN_RENOVACION =
+  'PROTOCOL_EXPIRED_NO_RENEWAL';
+export const ACCION_FALLO_CORREO_VENCIDO_SIN_RENOVACION =
+  'PROTOCOL_EXPIRED_NO_RENEWAL_EMAIL_FAILED';
+
+export interface ResultadoVencimientoProtocolos {
+  fechaReferencia: string;
+  protocolosVencidos: number;
+  correosEnviados: number;
+  correosFallidos: number;
+}
+
+interface ProtocoloVencidoRow {
+  id: number;
+  codigo_ceish: string | null;
+  fecha_vencimiento_aprobacion: string;
+  nombres_completos: string | null;
+  email_institucional: string | null;
+}
 
 export interface ResultadoVencimientoHitos {
   fechaReferencia: string;
@@ -61,6 +82,10 @@ interface ProrrogaActivaRow {
  * Cron diario 08:00 America/Guayaquil:
  * 1) Pasa a VENCIDO los hitos PENDIENTE u OBSERVADO con fecha_vencimiento < hoy y notifica a IP y Secretaría.
  * 2) Envía avisos MITAD y 24H para prórrogas activas.
+ * 3) TSK-016-SG14 — RF-16.4 (v1.7.54, decisión 129): pasa a VENCIDO_SIN_RENOVACION los
+ *    protocolos cuya aprobación venció sin renovación aprobada. Es un método aparte que se llama
+ *    en la misma corrida: `checkAndExpire(now)` recibe fechas de prueba lejanas (año 2095) en la
+ *    E2E de SG11, y con el bloque dentro vencería todos los protocolos de `ceish_test_db`.
  */
 @Injectable()
 export class DeliverableExpirationService {
@@ -87,6 +112,96 @@ export class DeliverableExpirationService {
         error,
       );
     }
+    try {
+      const r = await this.expireProtocolsWithoutRenewal();
+      this.logger.log(
+        `TSK-016-SG14: ${r.protocolosVencidos} protocolo(s) vencido(s) sin renovación, ${r.correosEnviados} correo(s) enviado(s), ${r.correosFallidos} fallido(s) (${r.fechaReferencia})`,
+      );
+    } catch (error) {
+      this.logger.error(
+        'TSK-016-SG14: error en el vencimiento de protocolos sin renovación',
+        error,
+      );
+    }
+  }
+
+  /**
+   * RF-16.4: protocolos cuya resolución vigente (la de mayor `fecha_vencimiento_aprobacion`) venció
+   * antes de hoy (America/Guayaquil) y sin solicitud APROBADA para esa fecha pasan a 22. El
+   * `estado_id <> 22` del UPDATE hace la corrida idempotente: solo se notifica y audita lo que
+   * cambió en esta corrida. `now` fija el reloj (pruebas); sin él se usa NOW() de la base.
+   */
+  async expireProtocolsWithoutRenewal(
+    now?: Date,
+  ): Promise<ResultadoVencimientoProtocolos> {
+    const ahora = now ?? (await this.ahoraDeLaBase());
+    const hoy = toCalendarDateString(ahora);
+
+    const vencidos = await this.dataSource.transaction(async (manager) => {
+      const raw = await manager.query<
+        ProtocoloVencidoRow[] | [ProtocoloVencidoRow[], number]
+      >(
+        `UPDATE public.protocolos p
+            SET estado_id = $2,
+                actualizado_en = NOW()
+           FROM (
+             SELECT DISTINCT ON (r.protocolo_id)
+                    r.protocolo_id, r.fecha_vencimiento_aprobacion
+               FROM resolucion.resoluciones r
+              WHERE r.fecha_vencimiento_aprobacion IS NOT NULL
+              ORDER BY r.protocolo_id, r.fecha_vencimiento_aprobacion DESC, r.id DESC
+           ) vig
+          WHERE p.id = vig.protocolo_id
+            AND p.eliminado_en IS NULL
+            AND p.estado_id IS DISTINCT FROM $2
+            AND vig.fecha_vencimiento_aprobacion < $1::date
+            AND NOT EXISTS (
+              SELECT 1 FROM seguimiento.solicitudes_renovacion sr
+               WHERE sr.protocolo_id = p.id
+                 AND sr.estado = $3
+                 AND sr.fecha_vencimiento_aprobacion = vig.fecha_vencimiento_aprobacion
+            )
+         RETURNING p.id, p.codigo_ceish,
+                   to_char(vig.fecha_vencimiento_aprobacion, 'YYYY-MM-DD') AS fecha_vencimiento_aprobacion,
+                   (SELECT u.nombres_completos FROM catalogos.usuarios u
+                     WHERE u.id = p.investigador_principal_id) AS nombres_completos,
+                   (SELECT u.email_institucional FROM catalogos.usuarios u
+                     WHERE u.id = p.investigador_principal_id) AS email_institucional`,
+        [
+          hoy,
+          ProtocolStatus.VENCIDO_SIN_RENOVACION,
+          EstadoSolicitudRenovacion.APROBADA,
+        ],
+      );
+      return Array.isArray(raw[0]) ? raw[0] : (raw as ProtocoloVencidoRow[]);
+    });
+
+    const resultado: ResultadoVencimientoProtocolos = {
+      fechaReferencia: hoy,
+      protocolosVencidos: vencidos.length,
+      correosEnviados: 0,
+      correosFallidos: 0,
+    };
+
+    for (const protocolo of vencidos) {
+      await this.audit.createLog({
+        action: ACCION_PROTOCOLO_VENCIDO_SIN_RENOVACION,
+        table: 'protocolos',
+        recordId: Number(protocolo.id),
+        newData: {
+          estadoId: ProtocolStatus.VENCIDO_SIN_RENOVACION,
+          fechaVencimientoAprobacion: protocolo.fecha_vencimiento_aprobacion,
+          fechaReferencia: hoy,
+        },
+      });
+      if (!protocolo.email_institucional) continue;
+      if (await this.enviarCorreoVencidoSinRenovacion(protocolo)) {
+        resultado.correosEnviados += 1;
+      } else {
+        resultado.correosFallidos += 1;
+      }
+    }
+    return resultado;
   }
 
   /** `now` fija el reloj (pruebas); sin él se usa NOW() de la base. */
@@ -332,6 +447,36 @@ export class DeliverableExpirationService {
           agendaEntregableId: prorroga.agenda_entregable_id,
           offsetTipo,
         },
+      );
+      return false;
+    }
+  }
+
+  private async enviarCorreoVencidoSinRenovacion(
+    protocolo: ProtocoloVencidoRow,
+  ): Promise<boolean> {
+    const codigo = protocolo.codigo_ceish ?? `#${protocolo.id}`;
+    const nombre = protocolo.nombres_completos ?? 'Investigador/a';
+    const fecha =
+      toDayMonthYear(protocolo.fecha_vencimiento_aprobacion) ??
+      protocolo.fecha_vencimiento_aprobacion;
+
+    const subject = `CEISH-ESPOCH — Aprobación vencida sin renovación (${codigo})`;
+    const html = `<p>Estimado/a ${escapeHtml(nombre)},</p>
+<p>Le informamos que la aprobación ética del protocolo <strong>${escapeHtml(codigo)}</strong> venció el <strong>${escapeHtml(fecha)}</strong> sin una renovación aprobada por el pleno del CEISH. El protocolo pasó a estado <strong>VENCIDO SIN RENOVACIÓN</strong>.</p>
+<p>Desde esta fecha el protocolo no admite nuevas entregas ni puede reactivarse. Si necesita continuar la investigación, debe registrar un protocolo nuevo.</p>`;
+
+    try {
+      await this.email.sendHtml(protocolo.email_institucional!, subject, html);
+      return true;
+    } catch (error) {
+      await this.auditarFalloCorreo(
+        ACCION_FALLO_CORREO_VENCIDO_SIN_RENOVACION,
+        'protocolos',
+        Number(protocolo.id),
+        protocolo.email_institucional!,
+        error,
+        { protocoloId: Number(protocolo.id), destinatarioTipo: 'INVESTIGADOR' },
       );
       return false;
     }
