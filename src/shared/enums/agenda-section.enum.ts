@@ -17,9 +17,12 @@ export enum AgendaItemType {
 /**
  * Clase de ítem de una convocatoria: columna `evaluacion.convocatoria_protocolos.item_tipo`
  * (TSK-016-SG08a, spec-003 RF-15.2 v1.7.35). PROTOCOLO lleva version_id; INFORME_SEGUIMIENTO
- * lleva informe_entregado_id. No confundir con AgendaItemType (tipo de punto del orden del día).
+ * lleva informe_entregado_id; SOLICITUD_RENOVACION (TSK-016-SG14, RF-16.2 v1.7.54) se vincula
+ * a `seguimiento.solicitudes_renovacion`. No confundir con AgendaItemType (tipo de punto del
+ * orden del día).
  */
 export enum ConvocatoriaItemTipo {
   PROTOCOLO = 'PROTOCOLO',
   INFORME_SEGUIMIENTO = 'INFORME_SEGUIMIENTO',
+  SOLICITUD_RENOVACION = 'SOLICITUD_RENOVACION',
 }
