@@ -9,6 +9,7 @@ import {
   ACCION_PROTOCOLO_VENCIDO_SIN_RENOVACION,
   DeliverableExpirationService,
 } from './deliverable-expiration.service';
+import { MIN_DURACION_RENOVACION_MESES } from '../../domain/renewal-alert-rules';
 
 describe('DeliverableExpirationService', () => {
   let service: DeliverableExpirationService;
@@ -201,6 +202,8 @@ describe('DeliverableExpirationService', () => {
       vencimiento: string;
       /** fecha_vencimiento_aprobacion de una solicitud APROBADA, si la hay. */
       renovacionAprobadaPara?: string;
+      /** duracion_proyecto_meses de la resolución vigente; por defecto 24 (protocolo largo). */
+      duracion?: number | null;
     }
 
     /**
@@ -213,19 +216,25 @@ describe('DeliverableExpirationService', () => {
         cb({
           query: jest.fn(async (sql: string, params: unknown[]) => {
             sqls.push(sql);
-            const [hoy, estadoVencido, estadoSolicitud] = params as [
-              string,
-              number,
-              string,
-            ];
+            const [hoy, estadoVencido, estadoSolicitud, duracionMinima] =
+              params as [string, number, string, number];
             const filtraEstado = sql.includes(
               'p.estado_id IS DISTINCT FROM $2',
             );
             const filtraRenovacion =
               sql.includes('NOT EXISTS') && sql.includes('sr.estado = $3');
+            const filtraDuracion = sql.includes(
+              'vig.duracion_proyecto_meses > $4',
+            );
+            // En SQL, NULL > 12 no es verdadero: la duración NULL queda fuera.
+            const duracionDe = (p: ProtocoloFalso) =>
+              p.duracion === undefined ? 24 : p.duracion;
             const cambiados = protocolos.filter(
               (p) =>
                 p.vencimiento < hoy &&
+                (!filtraDuracion ||
+                  (duracionDe(p) !== null &&
+                    (duracionDe(p) as number) > duracionMinima)) &&
                 (!filtraEstado || p.estado_id !== estadoVencido) &&
                 (!filtraRenovacion ||
                   !(
@@ -381,6 +390,43 @@ describe('DeliverableExpirationService', () => {
       await service.runDailyCheck();
 
       expect(protocolos[0].estado_id).toBe(22);
+    });
+
+    it('SG14-X-07 (v1.7.55): duración 12, 6 o NULL vencida sin renovación → no pasa a 22, sin correo ni auditoría', async () => {
+      const protocolos: ProtocoloFalso[] = [
+        { id: 8, estado_id: 17, vencimiento: '2026-12-17', duracion: 12 },
+        { id: 9, estado_id: 17, vencimiento: '2026-12-10', duracion: 6 },
+        { id: 10, estado_id: 17, vencimiento: '2026-12-17', duracion: null },
+      ];
+      const sqls = baseFalsa(protocolos);
+
+      const r = await service.expireProtocolsWithoutRenewal(
+        new Date('2026-12-18T13:00:00.000Z'),
+      );
+
+      expect(r.protocolosVencidos).toBe(0);
+      expect(protocolos.map((p) => p.estado_id)).toEqual([17, 17, 17]);
+      expect(email.sendHtml).not.toHaveBeenCalled();
+      expect(auditadosVencidos()).toHaveLength(0);
+      // El filtro está dentro del UPDATE … FROM y usa la constante de SG13.
+      expect(sqls[0]).toContain('vig.duracion_proyecto_meses > $4');
+      expect(MIN_DURACION_RENOVACION_MESES).toBe(12);
+    });
+
+    it('SG14-X-08 (v1.7.55): duración 13 (límite superior a 12) sí pasa a 22; la de 12 no', async () => {
+      const protocolos: ProtocoloFalso[] = [
+        { id: 11, estado_id: 17, vencimiento: '2026-12-17', duracion: 13 },
+        { id: 12, estado_id: 17, vencimiento: '2026-12-17', duracion: 12 },
+      ];
+      baseFalsa(protocolos);
+
+      const r = await service.expireProtocolsWithoutRenewal(
+        new Date('2026-12-18T13:00:00.000Z'),
+      );
+
+      expect(r.protocolosVencidos).toBe(1);
+      expect(protocolos.map((p) => p.estado_id)).toEqual([22, 17]);
+      expect(auditadosVencidos()).toHaveLength(1);
     });
   });
 });

@@ -17,6 +17,7 @@ import {
   OffsetTipoProrroga,
 } from '../../domain/deliverable-expiration-rules';
 import { diasEntreFechas } from '../../domain/follow-up-alert-rules';
+import { MIN_DURACION_RENOVACION_MESES } from '../../domain/renewal-alert-rules';
 
 export const ACCION_FALLO_CORREO_VENCIMIENTO =
   'DELIVERABLE_EXPIRED_EMAIL_FAILED';
@@ -127,7 +128,9 @@ export class DeliverableExpirationService {
 
   /**
    * RF-16.4: protocolos cuya resolución vigente (la de mayor `fecha_vencimiento_aprobacion`) venció
-   * antes de hoy (America/Guayaquil) y sin solicitud APROBADA para esa fecha pasan a 22. El
+   * antes de hoy (America/Guayaquil) y sin solicitud APROBADA para esa fecha pasan a 22. Solo con
+   * `duracion_proyecto_meses > 12` en esa resolución (v1.7.55, decisión 132): el mismo criterio que
+   * las alertas de renovación de SG13; los protocolos cortos (o con duración NULL) no se renuevan. El
    * `estado_id <> 22` del UPDATE hace la corrida idempotente: solo se notifica y audita lo que
    * cambió en esta corrida. `now` fija el reloj (pruebas); sin él se usa NOW() de la base.
    */
@@ -146,7 +149,8 @@ export class DeliverableExpirationService {
                 actualizado_en = NOW()
            FROM (
              SELECT DISTINCT ON (r.protocolo_id)
-                    r.protocolo_id, r.fecha_vencimiento_aprobacion
+                    r.protocolo_id, r.fecha_vencimiento_aprobacion,
+                    r.duracion_proyecto_meses
                FROM resolucion.resoluciones r
               WHERE r.fecha_vencimiento_aprobacion IS NOT NULL
               ORDER BY r.protocolo_id, r.fecha_vencimiento_aprobacion DESC, r.id DESC
@@ -155,6 +159,7 @@ export class DeliverableExpirationService {
             AND p.eliminado_en IS NULL
             AND p.estado_id IS DISTINCT FROM $2
             AND vig.fecha_vencimiento_aprobacion < $1::date
+            AND vig.duracion_proyecto_meses > $4
             AND NOT EXISTS (
               SELECT 1 FROM seguimiento.solicitudes_renovacion sr
                WHERE sr.protocolo_id = p.id
@@ -171,6 +176,7 @@ export class DeliverableExpirationService {
           hoy,
           ProtocolStatus.VENCIDO_SIN_RENOVACION,
           EstadoSolicitudRenovacion.APROBADA,
+          MIN_DURACION_RENOVACION_MESES,
         ],
       );
       return Array.isArray(raw[0]) ? raw[0] : (raw as ProtocoloVencidoRow[]);

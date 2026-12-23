@@ -657,13 +657,18 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
     const AHORA_CRON = new Date('1990-01-02T13:00:00.000Z');
     const CORREO_DUEÑO = `dueño${EMAIL_DOMAIN}`;
 
-    async function protocoloVencido(sufijo: string): Promise<Escenario> {
+    /** `duracionMeses` va a `resoluciones.duracion_proyecto_meses` (criterio > 12 de SG13, v1.7.55). */
+    async function protocoloVencido(
+      sufijo: string,
+      duracionMeses = 24,
+    ): Promise<Escenario> {
       const e = await crearProtocoloYVersion(sufijo, dueñoId, 30);
       await ds.query(
         `UPDATE resolucion.resoluciones
-            SET fecha_vencimiento_aprobacion = $2::date
+            SET fecha_vencimiento_aprobacion = $2::date,
+                duracion_proyecto_meses = $3
           WHERE protocolo_id = $1`,
-        [e.protocoloId, VENCIMIENTO],
+        [e.protocoloId, VENCIMIENTO, duracionMeses],
       );
       return e;
     }
@@ -775,6 +780,66 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
         [hitoId],
       );
       expect(hito.estado).toBe('PENDIENTE');
+    });
+
+    it('v1.7.55: protocolo de 12 meses vencido sin renovación → el cron no lo pasa a 22, no audita y su INFORME_FINAL se sube con normalidad', async () => {
+      const e = await protocoloVencido('cron-corto', 12);
+      const hitoId = await crearHito(
+        e.protocoloId,
+        'INFORME_FINAL',
+        1,
+        'PENDIENTE',
+        30,
+      );
+      const cron = app.get(DeliverableExpirationService);
+
+      // Dos corridas: ninguna puede forzar el paso a 22.
+      await cron.expireProtocolsWithoutRenewal(AHORA_CRON);
+      await cron.expireProtocolsWithoutRenewal(AHORA_CRON);
+      expect(await estadoDe(e.protocoloId)).toBe(ESTADO_APROBADO);
+      expect(auditoriasVencido(e.protocoloId)).toHaveLength(0);
+      expect(correosVencidoA(e.protocoloId)).toHaveLength(0);
+
+      const base = `/api/follow-up/protocols/${e.protocoloId}/deliverables/${hitoId}`;
+      const upload = await api()
+        .post(`${base}/upload-url`)
+        .set('Authorization', `Bearer ${dueñoToken}`)
+        .send({});
+      expect(upload.status).toBe(201);
+      const claveArchivo: string = upload.body.data.claveArchivo;
+
+      const submit = await api()
+        .post(`${base}/submit`)
+        .set('Authorization', `Bearer ${dueñoToken}`)
+        .send({ claveArchivo });
+      expect(submit.status).toBe(201);
+      expect(submit.body.data).toMatchObject({
+        agendaEntregableId: hitoId,
+        estado: 'PRESENTADO',
+      });
+      const [hito] = await ds.query(
+        `SELECT estado FROM seguimiento.agenda_entregables WHERE id = $1`,
+        [hitoId],
+      );
+      expect(hito.estado).toBe('PRESENTADO');
+    });
+
+    it('v1.7.55: protocolo con duración NULL vencido sin renovación → el cron no lo pasa a 22', async () => {
+      const e = await crearProtocoloYVersion('cron-sin-duracion', dueñoId, 30);
+      await ds.query(
+        `UPDATE resolucion.resoluciones
+            SET fecha_vencimiento_aprobacion = $2::date,
+                duracion_proyecto_meses = NULL
+          WHERE protocolo_id = $1`,
+        [e.protocoloId, VENCIMIENTO],
+      );
+
+      await app
+        .get(DeliverableExpirationService)
+        .expireProtocolsWithoutRenewal(AHORA_CRON);
+
+      expect(await estadoDe(e.protocoloId)).toBe(ESTADO_APROBADO);
+      expect(auditoriasVencido(e.protocoloId)).toHaveLength(0);
     });
   });
 });
