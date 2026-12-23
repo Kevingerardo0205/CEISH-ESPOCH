@@ -7,17 +7,29 @@ type Fila = Record<string, unknown>;
 
 interface Escenario {
   agendaExistente?: boolean;
+  /** Fecha del hito simulado cuando `agendaExistente` es true; por defecto, posterior a cualquier vencimiento. */
+  agendaFechaMax?: string;
   tipo?: string;
   periodoResolucion?: number | null;
   periodoTipo?: number | null;
   inicio?: boolean;
   final?: boolean;
+  /** TSK-016-SG14: id de la resolución a devolver cuando el use case filtra por `resolutionId`. */
+  resolucionId?: number;
 }
 
 function queryRunner(e: Escenario) {
-  const query = jest.fn((sql: string): Promise<Fila[]> => {
+  const query = jest.fn((sql: string, params?: unknown[]): Promise<Fila[]> => {
     if (sql.includes('FROM seguimiento.agenda_entregables')) {
-      return Promise.resolve(e.agendaExistente ? [{ '?column?': 1 }] : []);
+      if (!e.agendaExistente) return Promise.resolve([]);
+      // Para el camino de renovación la consulta compara con un vencimiento dado; el mock
+      // responde fila solo cuando la fecha simulada supera el umbral.
+      const threshold = params?.[1] as string | undefined;
+      const fechaMax = e.agendaFechaMax ?? '2999-12-31';
+      if (threshold !== undefined && fechaMax < threshold) {
+        return Promise.resolve([]);
+      }
+      return Promise.resolve([{ '?column?': 1 }]);
     }
     if (sql.includes('FROM public.protocolos p')) {
       return Promise.resolve([
@@ -27,7 +39,7 @@ function queryRunner(e: Escenario) {
           periodicidad_informe_dias: e.periodoTipo ?? 180,
           requiere_informe_inicio: e.inicio ?? true,
           requiere_informe_final: e.final ?? true,
-          resolucion_id: 44,
+          resolucion_id: e.resolucionId ?? 44,
           vigencia_aprobacion_anios: 1,
           periodo_seguimiento_dias:
             e.periodoResolucion === undefined ? 180 : e.periodoResolucion,
@@ -225,6 +237,110 @@ describe('TSK-016-SG03 — GenerateScheduleUseCase', () => {
       const sqls = escrituras(query);
       expect(sqls).toHaveLength(2);
       expect(sqls.join()).not.toContain('public.protocolos');
+    });
+  });
+
+  describe('TSK-016-SG14 — renewal: regla D5 y nuevo criterio de SKIPPED_EXISTING', () => {
+    it('SG14-C-01: agenda post-renovación arranca en aprobacionEfectiva, omite INFORME_INICIO y pone INFORME_FINAL +60 días', async () => {
+      const { qr, query } = queryRunner({
+        agendaExistente: true,
+        agendaFechaMax: '2028-03-15', // INFORME_FINAL del período original (anterior al nuevo vencimiento)
+        resolucionId: 55,
+      });
+
+      const r = await useCase.execute(qr, {
+        protocolId: 5,
+        versionId: 9,
+        resolutionId: 55,
+        renewal: {
+          aprobacionEfectiva: '2028-01-15', // antiguo fecha_vencimiento_aprobacion
+          vigenciaAnios: 1,
+        },
+      });
+
+      expect(r).toEqual({
+        status: 'CREATED',
+        approvalExpiryDate: '2029-01-15',
+        milestones: 2,
+      });
+      const update = query.mock.calls.find(([sql]) =>
+        String(sql).includes('UPDATE resolucion.resoluciones'),
+      ) as unknown as [string, unknown[]];
+      expect(update[1]).toEqual([55, '2029-01-15']);
+
+      const insert = query.mock.calls.find(([sql]) =>
+        String(sql).includes('INSERT INTO seguimiento.agenda_entregables'),
+      ) as unknown as [string, unknown[]];
+      // INFORME_AVANCE a la mitad del año (2028 bisiesto: 366/2 = 183 días desde 2028-01-15)
+      // e INFORME_FINAL 60 días tras el nuevo vencimiento.
+      expect(insert[1]).toEqual([
+        5,
+        'INFORME_AVANCE',
+        1,
+        '2028-07-16',
+        'INFORME_FINAL',
+        1,
+        '2029-03-16',
+      ]);
+      // Filtra la resolución por id cuando viene en el input (y no envía el versionId como
+      // parámetro, para no dejar un $N sin usar que confunda a PostgreSQL).
+      const lectura = query.mock.calls.find(([sql]) =>
+        String(sql).includes('FROM public.protocolos p'),
+      ) as unknown as [string, unknown[]];
+      expect(String(lectura[0])).toContain('r.id = $2');
+      expect(lectura[1]).toEqual([5, 55]);
+    });
+
+    it('SG14-C-02: en renovación, SKIPPED_EXISTING solo si existe agenda con fecha_vencimiento ≥ nuevo vencimiento', async () => {
+      // Una segunda llamada al mismo nuevo período: el INFORME_FINAL del nuevo período ya existe.
+      const { qr, query } = queryRunner({
+        agendaExistente: true,
+        agendaFechaMax: '2029-03-16', // INFORME_FINAL del nuevo período, ≥ 2029-01-15
+        resolucionId: 55,
+      });
+
+      const r = await useCase.execute(qr, {
+        protocolId: 5,
+        versionId: 9,
+        resolutionId: 55,
+        renewal: { aprobacionEfectiva: '2028-01-15', vigenciaAnios: 1 },
+      });
+
+      expect(r).toEqual({ status: 'SKIPPED_EXISTING' });
+      expect(escrituras(query)).toEqual([]);
+    });
+
+    it('SG14-C-03: preview de renovación devuelve los hitos del nuevo período y no escribe nada', async () => {
+      const { qr, query } = queryRunner({
+        agendaExistente: true,
+        agendaFechaMax: '2028-03-15',
+        resolucionId: 55,
+      });
+
+      const r = await useCase.preview(qr, {
+        protocolId: 5,
+        versionId: 9,
+        resolutionId: 55,
+        renewal: { aprobacionEfectiva: '2028-01-15', vigenciaAnios: 1 },
+      });
+
+      expect(r).toEqual({
+        status: 'PREVIEW',
+        approvalExpiryDate: '2029-01-15',
+        milestones: [
+          {
+            tipoHito: 'INFORME_AVANCE',
+            numeroSecuencia: 1,
+            fechaVencimiento: '2028-07-16',
+          },
+          {
+            tipoHito: 'INFORME_FINAL',
+            numeroSecuencia: 1,
+            fechaVencimiento: '2029-03-16',
+          },
+        ],
+      });
+      expect(escrituras(query)).toEqual([]);
     });
   });
 });

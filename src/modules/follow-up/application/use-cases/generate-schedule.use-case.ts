@@ -9,13 +9,33 @@ import {
 
 export interface GenerateScheduleInput {
   protocolId: number;
-  /** Versión aprobada: identifica la fila de `resolucion.resoluciones` (una por versión). */
+  /** Versión aprobada: identifica la fila de `resolucion.resoluciones` (una por versión,
+   *  o la primera encontrada; con renovación el llamador debe pasar `resolutionId`). */
   versionId: number;
   /**
    * TSK-016-SG03b: fecha base (`YYYY-MM-DD`) de los informes de inicio y avance. Sin ella se usa
    * `protocolos.fecha_aprobacion`. No mueve el vencimiento ni el informe final.
    */
   baseDate?: string;
+  /**
+   * TSK-016-SG14: id específico de la resolución a usar cuando el protocolo tiene varias filas en
+   * `resolucion.resoluciones` (la original más una por renovación). Sin él se sigue el camino de
+   * SG03, que filtra por `version_id`.
+   */
+  resolutionId?: number;
+  /**
+   * TSK-016-SG14 (RF-16.3, regla D5 v1.7.50): agenda del nuevo período tras la renovación aprobada.
+   * `aprobacionEfectiva` es la fecha base del nuevo período (por decisión 127, el antiguo
+   * `fecha_vencimiento_aprobacion`). `vigenciaAnios` es la extensión del aval (1 año por defecto
+   * normativo). En este camino no se repite `INFORME_INICIO`, `INFORME_AVANCE` cae a la mitad del
+   * nuevo período e `INFORME_FINAL` 60 días tras el nuevo vencimiento.
+   */
+  renewal?: RenewalScheduleContext;
+}
+
+export interface RenewalScheduleContext {
+  aprobacionEfectiva: string;
+  vigenciaAnios: number;
 }
 
 type SkippedSchedule =
@@ -49,11 +69,18 @@ interface ScheduleSource {
  * APROBADO_DEFINITIVO. Corre dentro de la transacción del registro (recibe su QueryRunner): si
  * falla, se revierte todo. No importa nada del módulo de resoluciones (evita ciclos).
  *
- * - Si el protocolo ya tiene agenda (reemplazo de la carta), no hace nada.
+ * - Si el protocolo ya tiene agenda para esta resolución (reemplazo de la carta, o el camino de
+ *   renovación TSK-016-SG14 llamándose dos veces), no hace nada.
  * - EX no recibe agenda.
  * - Guarda `resoluciones.fecha_vencimiento_aprobacion` e inserta los hitos calculados por
  *   `computeFollowUpSchedule`.
  * - `preview()` (TSK-016-SG03b) devuelve lo que `execute()` escribiría, sin ningún INSERT ni UPDATE.
+ *
+ * TSK-016-SG14 (RF-16.3 v1.7.54): con `input.renewal`, el cómputo arranca en `aprobacionEfectiva`
+ * (el antiguo `fecha_vencimiento_aprobacion`) y omite `INFORME_INICIO`. En ese camino la salvaguarda
+ * `SKIPPED_EXISTING` ya no mira «cualquier agenda existente» sino «agenda para esta misma
+ * resolución», detectada como un hito cuya `fecha_vencimiento` es mayor o igual al vencimiento
+ * recién calculado (el `INFORME_FINAL` del nuevo período).
  */
 @Injectable()
 export class GenerateScheduleUseCase {
@@ -94,22 +121,37 @@ export class GenerateScheduleUseCase {
     qr: QueryRunner,
     input: GenerateScheduleInput,
   ): Promise<SchedulePlan> {
-    const existing = (await qr.query(
-      `SELECT 1 FROM seguimiento.agenda_entregables WHERE protocolo_id = $1 LIMIT 1`,
-      [input.protocolId],
-    )) as unknown[];
-    if (existing.length > 0) return { status: 'SKIPPED_EXISTING' };
+    // Camino de SG03 (sin `renewal`): mantiene la salvaguarda original «cualquier agenda» para no
+    // tocar el reemplazo de la carta. TSK-016-SG14 agrega el camino de renovación debajo.
+    if (!input.renewal) {
+      const existing = (await qr.query(
+        `SELECT 1 FROM seguimiento.agenda_entregables WHERE protocolo_id = $1 LIMIT 1`,
+        [input.protocolId],
+      )) as unknown[];
+      if (existing.length > 0) return { status: 'SKIPPED_EXISTING' };
+    }
 
     const [source] = (await qr.query(
-      `SELECT to_char(p.fecha_aprobacion, 'YYYY-MM-DD') AS fecha_aprobacion,
-              te.codigo AS tipo_codigo, te.periodicidad_informe_dias,
-              te.requiere_informe_inicio, te.requiere_informe_final,
-              r.id AS resolucion_id, r.vigencia_aprobacion_anios, r.periodo_seguimiento_dias, r.duracion_proyecto_meses
-         FROM public.protocolos p
-         LEFT JOIN catalogos.tipos_estudio te ON te.id = p.tipo_estudio_id
-         LEFT JOIN resolucion.resoluciones r ON r.version_id = $2
-        WHERE p.id = $1`,
-      [input.protocolId, input.versionId],
+      input.resolutionId !== undefined
+        ? `SELECT to_char(p.fecha_aprobacion, 'YYYY-MM-DD') AS fecha_aprobacion,
+                  te.codigo AS tipo_codigo, te.periodicidad_informe_dias,
+                  te.requiere_informe_inicio, te.requiere_informe_final,
+                  r.id AS resolucion_id, r.vigencia_aprobacion_anios, r.periodo_seguimiento_dias, r.duracion_proyecto_meses
+             FROM public.protocolos p
+             LEFT JOIN catalogos.tipos_estudio te ON te.id = p.tipo_estudio_id
+             LEFT JOIN resolucion.resoluciones r ON r.id = $2
+            WHERE p.id = $1`
+        : `SELECT to_char(p.fecha_aprobacion, 'YYYY-MM-DD') AS fecha_aprobacion,
+                  te.codigo AS tipo_codigo, te.periodicidad_informe_dias,
+                  te.requiere_informe_inicio, te.requiere_informe_final,
+                  r.id AS resolucion_id, r.vigencia_aprobacion_anios, r.periodo_seguimiento_dias, r.duracion_proyecto_meses
+             FROM public.protocolos p
+             LEFT JOIN catalogos.tipos_estudio te ON te.id = p.tipo_estudio_id
+             LEFT JOIN resolucion.resoluciones r ON r.version_id = $2
+            WHERE p.id = $1`,
+      input.resolutionId !== undefined
+        ? [input.protocolId, input.resolutionId]
+        : [input.protocolId, input.versionId],
     )) as ScheduleSource[];
     if (!source) {
       throw new Error(
@@ -125,17 +167,40 @@ export class GenerateScheduleUseCase {
       );
     }
 
-    const schedule = computeFollowUpSchedule({
-      approvalDate: source.fecha_aprobacion,
-      reportBaseDate: input.baseDate,
-      // NOT NULL en resolucion.resoluciones; solo es nullable aquí por el LEFT JOIN.
-      validityYears: source.vigencia_aprobacion_anios as number,
-      resolutionPeriodDays: source.periodo_seguimiento_dias,
-      projectDurationMonths: source.duracion_proyecto_meses,
-      studyTypePeriodDays: source.periodicidad_informe_dias,
-      requiresStartReport: source.requiere_informe_inicio === true,
-      requiresFinalReport: source.requiere_informe_final === true,
-    });
+    const schedule = input.renewal
+      ? computeFollowUpSchedule({
+          approvalDate: input.renewal.aprobacionEfectiva,
+          reportBaseDate: input.baseDate ?? input.renewal.aprobacionEfectiva,
+          validityYears: input.renewal.vigenciaAnios,
+          // Regla D5: INFORME_AVANCE a la mitad; INFORME_FINAL 60 días tras el nuevo vencimiento.
+          resolutionPeriodDays: null,
+          projectDurationMonths: 12 * input.renewal.vigenciaAnios,
+          studyTypePeriodDays: source.periodicidad_informe_dias,
+          requiresStartReport: false,
+          requiresFinalReport: source.requiere_informe_final === true,
+        })
+      : computeFollowUpSchedule({
+          approvalDate: source.fecha_aprobacion,
+          reportBaseDate: input.baseDate,
+          // NOT NULL en resolucion.resoluciones; solo es nullable aquí por el LEFT JOIN.
+          validityYears: source.vigencia_aprobacion_anios as number,
+          resolutionPeriodDays: source.periodo_seguimiento_dias,
+          projectDurationMonths: source.duracion_proyecto_meses,
+          studyTypePeriodDays: source.periodicidad_informe_dias,
+          requiresStartReport: source.requiere_informe_inicio === true,
+          requiresFinalReport: source.requiere_informe_final === true,
+        });
+
+    // Camino de renovación: la salvaguarda detecta agenda del nuevo período (p. ej. un
+    // `INFORME_FINAL` cuya `fecha_vencimiento` cae sobre o después del nuevo vencimiento).
+    if (input.renewal) {
+      const existing = (await qr.query(
+        `SELECT 1 FROM seguimiento.agenda_entregables
+          WHERE protocolo_id = $1 AND fecha_vencimiento >= $2::date LIMIT 1`,
+        [input.protocolId, schedule.approvalExpiryDate],
+      )) as unknown[];
+      if (existing.length > 0) return { status: 'SKIPPED_EXISTING' };
+    }
 
     return {
       status: 'PLANNED',

@@ -1,12 +1,15 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return */
 
 /**
- * TSK-016-SG14 (spec-003 RF-16.1 v1.7.54, decisiones 124 a 128).
- * POST /api/follow-up/protocols/:id/renewal-request — el investigador principal registra la
- * solicitud de renovación subiendo la clave del Anexo 25 ya almacenado. Esta suite cubre solo los
- * casos listados para la primera fase de SG14: ventana, informes al día y guardia de rol/token.
- * Fases 2c/2d (pronunciamiento del pleno y cron de vencimiento) irán en archivos aparte. Solo
- * ceish_test_db.
+ * TSK-016-SG14 (spec-003 RF-16.1/RF-16.3 v1.7.54, decisiones 124 a 131).
+ * - POST /api/follow-up/protocols/:id/renewal-request — el investigador principal registra la
+ *   solicitud de renovación subiendo la clave del Anexo 25 ya almacenado. Casos de ventana,
+ *   informes al día y guardia de rol/token.
+ * - PATCH /api/follow-up/protocols/:id/renewal-request/pronunciamiento — la Secretaría registra
+ *   el pronunciamiento del pleno. Si APROBADO, se inserta una nueva fila en `resolucion.resoluciones`
+ *   con `fecha_vencimiento_aprobacion = original + 1 año` y se genera la agenda del nuevo período
+ *   (regla D5 v1.7.50). Si RECHAZADO, se registra el motivo.
+ * Fase RF-16.4 (cron de vencimiento) queda fuera. Solo ceish_test_db.
  */
 
 jest.mock('../src/shared/middleware/dos-defense.config', () => ({
@@ -406,5 +409,237 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
     expect(await solicitudesDe(e.protocoloId)).toHaveLength(0);
     // Sanity: otro investigador existe
     expect(otroInvId).toBeGreaterThan(0);
+  });
+
+  describe('PATCH pronunciamiento (RF-16.3)', () => {
+    const rutaPron = (protocolId: number) =>
+      `/api/follow-up/protocols/${protocolId}/renewal-request/pronunciamiento`;
+
+    /**
+     * Prepara el escenario completo para el pronunciamiento: protocolo, versión, resolución con
+     * `fecha_vencimiento_aprobacion = CURRENT_DATE + offsetDias`, solicitud EN_PLENO del IP.
+     */
+    async function escenarioEnPleno(
+      sufijo: string,
+      offsetDias: number,
+    ): Promise<
+      Escenario & { solicitudId: number; vencimientoOriginal: string }
+    > {
+      const e = await crearProtocoloYVersion(sufijo, dueñoId, offsetDias);
+      const [{ fecha_vencimiento_aprobacion }] = await ds.query(
+        `SELECT to_char(fecha_vencimiento_aprobacion, 'YYYY-MM-DD') AS fecha_vencimiento_aprobacion
+           FROM resolucion.resoluciones WHERE protocolo_id = $1`,
+        [e.protocoloId],
+      );
+      const [{ id }] = await ds.query(
+        `INSERT INTO seguimiento.solicitudes_renovacion
+           (protocolo_id, version_id, solicitada_por, archivo_anexo25_clave,
+            estado, fecha_vencimiento_aprobacion)
+         VALUES ($1, $2, $3, $4, 'EN_PLENO', $5::date) RETURNING id`,
+        [
+          e.protocoloId,
+          e.versionId,
+          dueñoId,
+          e.clave,
+          fecha_vencimiento_aprobacion,
+        ],
+      );
+      return {
+        ...e,
+        solicitudId: Number(id),
+        vencimientoOriginal: fecha_vencimiento_aprobacion,
+      };
+    }
+
+    async function resolucionesDe(
+      protocoloId: number,
+    ): Promise<
+      Array<{ id: number; fecha_vencimiento_aprobacion: string | null }>
+    > {
+      return ds.query(
+        `SELECT id, to_char(fecha_vencimiento_aprobacion, 'YYYY-MM-DD') AS fecha_vencimiento_aprobacion
+           FROM resolucion.resoluciones WHERE protocolo_id = $1 ORDER BY id`,
+        [protocoloId],
+      );
+    }
+
+    async function agendaDe(
+      protocoloId: number,
+    ): Promise<Array<{ tipo_hito: string; fecha_vencimiento: string }>> {
+      return ds.query(
+        `SELECT tipo_hito, to_char(fecha_vencimiento, 'YYYY-MM-DD') AS fecha_vencimiento
+           FROM seguimiento.agenda_entregables
+          WHERE protocolo_id = $1 ORDER BY fecha_vencimiento, tipo_hito`,
+        [protocoloId],
+      );
+    }
+
+    it('APROBADO extiende el vencimiento 1 año y genera la agenda del nuevo período (regla D5)', async () => {
+      const e = await escenarioEnPleno('pron-aprob', 30);
+
+      const res = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ pronunciamiento: 'APROBADO' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        protocoloId: e.protocoloId,
+        versionId: e.versionId,
+        estado: 'APROBADA',
+        pronunciamiento: 'APROBADO',
+      });
+      expect(typeof res.body.data.nuevaResolucionId).toBe('number');
+      expect(typeof res.body.data.nuevaFechaVencimientoAprobacion).toBe(
+        'string',
+      );
+
+      const [fila] = await ds.query(
+        `SELECT estado,
+                to_char(fecha_pronunciamiento, 'YYYY-MM-DD') AS fecha_pronunciamiento,
+                pronunciada_por, pronunciamiento_motivo
+           FROM seguimiento.solicitudes_renovacion WHERE id = $1`,
+        [e.solicitudId],
+      );
+      expect(fila.estado).toBe('APROBADA');
+      expect(fila.fecha_pronunciamiento).toBeTruthy();
+      expect(fila.pronunciamiento_motivo).toBeNull();
+
+      const resoluciones = await resolucionesDe(e.protocoloId);
+      expect(resoluciones).toHaveLength(2);
+      const original = resoluciones[0];
+      const nueva = resoluciones[1];
+      expect(original.fecha_vencimiento_aprobacion).toBe(e.vencimientoOriginal);
+      // La nueva fila nace con `fecha_vencimiento_aprobacion = original + 1 año`
+      // (ajustado para 29/02 por `addCalendarYears`).
+      const [{ calculada }] = await ds.query(
+        `SELECT to_char(
+            CASE
+              WHEN to_char($1::date, 'MM-DD') = '02-29'
+                   AND NOT (EXTRACT(YEAR FROM $1::date) + 1)::int % 4 = 0
+              THEN ($1::date + INTERVAL '1 year' - INTERVAL '1 day')::date
+              ELSE ($1::date + INTERVAL '1 year')::date
+            END, 'YYYY-MM-DD') AS calculada`,
+        [e.vencimientoOriginal],
+      );
+      expect(nueva.fecha_vencimiento_aprobacion).toBe(calculada);
+      expect(res.body.data.nuevaFechaVencimientoAprobacion).toBe(calculada);
+
+      const agenda = await agendaDe(e.protocoloId);
+      // Regla D5: no se repite INFORME_INICIO; hay INFORME_AVANCE y INFORME_FINAL.
+      const tipos = agenda.map((r) => r.tipo_hito);
+      expect(tipos).not.toContain('INFORME_INICIO');
+      expect(tipos).toContain('INFORME_FINAL');
+      expect(
+        tipos.filter((t) => t === 'INFORME_AVANCE').length,
+      ).toBeGreaterThanOrEqual(1);
+      const final = agenda.find((r) => r.tipo_hito === 'INFORME_FINAL');
+      // INFORME_FINAL 60 días tras el nuevo vencimiento.
+      const [{ esperado_final }] = await ds.query(
+        `SELECT to_char(($1::date + INTERVAL '60 days')::date, 'YYYY-MM-DD') AS esperado_final`,
+        [calculada],
+      );
+      expect(final?.fecha_vencimiento).toBe(esperado_final);
+    });
+
+    it('RECHAZADO con motivo marca RECHAZADA y no crea agenda nueva', async () => {
+      const e = await escenarioEnPleno('pron-rech', 30);
+
+      const res = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({
+          pronunciamiento: 'RECHAZADO',
+          motivo: 'El plan de trabajo no justifica la extensión.',
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.estado).toBe('RECHAZADA');
+      expect(res.body.data.pronunciamiento).toBe('RECHAZADO');
+      expect(res.body.data.pronunciamientoMotivo).toBe(
+        'El plan de trabajo no justifica la extensión.',
+      );
+      // Al rechazar no hay nueva resolución ni nueva agenda: la clave queda undefined (y se
+      // omite al serializar JSON).
+      expect(res.body.data.nuevaResolucionId ?? null).toBeNull();
+      expect(res.body.data.nuevaFechaVencimientoAprobacion ?? null).toBeNull();
+
+      const [fila] = await ds.query(
+        `SELECT estado, pronunciamiento_motivo
+           FROM seguimiento.solicitudes_renovacion WHERE id = $1`,
+        [e.solicitudId],
+      );
+      expect(fila.estado).toBe('RECHAZADA');
+      expect(fila.pronunciamiento_motivo).toBe(
+        'El plan de trabajo no justifica la extensión.',
+      );
+      expect(await resolucionesDe(e.protocoloId)).toHaveLength(1);
+      expect(await agendaDe(e.protocoloId)).toHaveLength(0);
+    });
+
+    it('RECHAZADO sin motivo → 400 por validación del DTO', async () => {
+      const e = await escenarioEnPleno('pron-rech-sin-motivo', 30);
+
+      const res = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ pronunciamiento: 'RECHAZADO' });
+
+      expect(res.status).toBe(400);
+      const [fila] = await ds.query(
+        `SELECT estado FROM seguimiento.solicitudes_renovacion WHERE id = $1`,
+        [e.solicitudId],
+      );
+      expect(fila.estado).toBe('EN_PLENO');
+    });
+
+    it('pronunciamiento repetido → 409 sin modificar la solicitud ya APROBADA', async () => {
+      const e = await escenarioEnPleno('pron-repetido', 30);
+
+      const ok = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ pronunciamiento: 'APROBADO' });
+      expect(ok.status).toBe(200);
+
+      const dup = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ pronunciamiento: 'APROBADO' });
+      expect(dup.status).toBe(409);
+      expect(mensaje(dup)).toBe(
+        'Esta solicitud de renovación ya tiene un pronunciamiento registrado.',
+      );
+
+      // Sigue habiendo exactamente dos resoluciones (original + la de la primera aprobación).
+      expect(await resolucionesDe(e.protocoloId)).toHaveLength(2);
+    });
+
+    it('rol INVESTIGADOR → 403 sin modificar la solicitud', async () => {
+      const e = await escenarioEnPleno('pron-403', 30);
+      const res = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${dueñoToken}`)
+        .send({ pronunciamiento: 'APROBADO' });
+      expect(res.status).toBe(403);
+      const [fila] = await ds.query(
+        `SELECT estado FROM seguimiento.solicitudes_renovacion WHERE id = $1`,
+        [e.solicitudId],
+      );
+      expect(fila.estado).toBe('EN_PLENO');
+    });
+
+    it('sin token → 401', async () => {
+      const e = await escenarioEnPleno('pron-401', 30);
+      const res = await api()
+        .patch(rutaPron(e.protocoloId))
+        .send({ pronunciamiento: 'APROBADO' });
+      expect(res.status).toBe(401);
+      const [fila] = await ds.query(
+        `SELECT estado FROM seguimiento.solicitudes_renovacion WHERE id = $1`,
+        [e.solicitudId],
+      );
+      expect(fila.estado).toBe('EN_PLENO');
+    });
   });
 });
