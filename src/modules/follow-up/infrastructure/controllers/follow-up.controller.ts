@@ -23,9 +23,11 @@ import { GetScheduleUseCase } from '../../application/use-cases/get-schedule.use
 import { GrantDeliverableExtensionUseCase } from '../../application/use-cases/grant-deliverable-extension.use-case';
 import { RecordDeliverableVerdictUseCase } from '../../application/use-cases/record-deliverable-verdict.use-case';
 import { RequestDeliverableUploadUseCase } from '../../application/use-cases/request-deliverable-upload.use-case';
+import { RequestRenewalUseCase } from '../../application/use-cases/request-renewal.use-case';
 import { SubmitDeliverableUseCase } from '../../application/use-cases/submit-deliverable.use-case';
 import { GrantDeliverableExtensionDto } from '../../application/dtos/grant-deliverable-extension.dto';
 import { RecordDeliverableVerdictDto } from '../../application/dtos/record-deliverable-verdict.dto';
+import { RequestRenewalDto } from '../../application/dtos/request-renewal.dto';
 import {
   RequestDeliverableUploadDto,
   SubmitDeliverableDto,
@@ -58,6 +60,7 @@ export class FollowUpController {
     private readonly submitDeliverableUseCase: SubmitDeliverableUseCase,
     private readonly recordDeliverableVerdictUseCase: RecordDeliverableVerdictUseCase,
     private readonly grantDeliverableExtensionUseCase: GrantDeliverableExtensionUseCase,
+    private readonly requestRenewalUseCase: RequestRenewalUseCase,
   ) {}
 
   @Get('protocols/:id/schedule')
@@ -136,5 +139,33 @@ export class FollowUpController {
       dto,
       req.user.id,
     );
+  }
+
+  /**
+   * TSK-016-SG14 — spec-003 RF-16.1 (v1.7.54, decisiones 124 a 128). El investigador principal
+   * registra la solicitud de renovación del aval ético subiendo la clave del Anexo 25 ya almacenado.
+   * El caso de uso verifica ventana, informes al día y propiedad (IP) y traduce los conflictos a 409.
+   */
+  @Post('protocols/:id/renewal-request')
+  @Roles(RoleCode.INVESTIGADOR)
+  @Permissions(Permission.SEGUIMIENTO_RENOVACIONES)
+  @Audit('RENEWAL_REQUEST_CREATED')
+  async requestRenewal(
+    @Param('id', PROTOCOL_ID_PIPE) protocolId: number,
+    @Body() dto: RequestRenewalDto,
+    @Request() req: FollowUpRequestWithUser,
+  ) {
+    const result = await this.requestRenewalUseCase.execute(
+      protocolId,
+      dto,
+      req.user,
+    );
+    req.auditDetails = {
+      protocoloId: result.protocoloId,
+      versionId: result.versionId,
+      fechaVencimientoAprobacion: result.fechaVencimientoAprobacion,
+      estado: result.estado,
+    };
+    return result;
   }
 }

@@ -16,7 +16,8 @@ export type StorageKeyRule =
   | 'ANEXO9'
   | 'CARTA_FIRMADA'
   | 'INFORME_SEGUIMIENTO'
-  | 'REVISION_INFORME';
+  | 'REVISION_INFORME'
+  | 'ANEXO_25';
 
 export interface ParsedStorageKey {
   rule: StorageKeyRule | null;
@@ -125,6 +126,19 @@ export function parseStorageKey(key: string): ParsedStorageKey {
         convocatoriaProtocoloId: segmentos[3],
         cartaVersion,
       };
+    }
+    // TSK-016-SG14 (RF-16.1 v1.7.54): Anexo 25 de la solicitud de renovación,
+    // protocols/{id}/renewal/{uuid}.pdf.
+    if (tercero === 'renewal') {
+      const [, , , archivoRenovacion] = segmentos;
+      if (
+        segmentos.length !== 4 ||
+        !archivoRenovacion.toLowerCase().endsWith('.pdf') ||
+        !UUID_RE.test(archivoRenovacion.slice(0, -4))
+      ) {
+        throw new BadRequestException(KEY_INVALIDA);
+      }
+      return { rule: 'ANEXO_25', protocolId };
     }
     // TSK-016-SG07 (RF-15.2 v1.7.34): informe de seguimiento, protocols/{id}/follow-up/{hito}/{uuid}.pdf.
     if (tercero === 'follow-up') {

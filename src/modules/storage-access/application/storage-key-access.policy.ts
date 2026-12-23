@@ -150,6 +150,20 @@ export class StorageKeyAccessPolicy {
         }
         throw noEncontrado;
       }
+      case 'ANEXO_25': {
+        // TSK-016-SG14 (RF-16.1 v1.7.54): clave del Anexo 25 de la solicitud de renovación;
+        // solo el investigador principal del protocolo o RESOLUCION_HISTORIAL (historial del pleno).
+        const protocol = await this.protocolRepository.findById(
+          parsed.protocolId as number,
+        );
+        if (
+          !protocol ||
+          !canReadResolution(protocol.principalInvestigatorId, reader)
+        ) {
+          throw noEncontrado;
+        }
+        return;
+      }
       case 'REQUISITO':
         if (
           !(await this.puedeVerProtocolo(parsed.protocolId as number, reader))
@@ -263,6 +277,18 @@ export class StorageKeyAccessPolicy {
         if (!hito) throw noEncontrado;
         const rechazo = rechazoEntregaInforme(hito.estado);
         if (rechazo) throw new ConflictException(rechazo);
+        return;
+      }
+      case 'ANEXO_25': {
+        // TSK-016-SG14 (RF-16.1 v1.7.54): solo el investigador principal del protocolo puede
+        // subir el Anexo 25. El caso de uso de renovación valida después la ventana y los
+        // informes al día.
+        const protocol = await this.protocolRepository.findById(
+          parsed.protocolId as number,
+        );
+        if (!protocol || protocol.principalInvestigatorId !== writer.id) {
+          throw noEncontrado;
+        }
         return;
       }
       case 'REVISION_INFORME': {
