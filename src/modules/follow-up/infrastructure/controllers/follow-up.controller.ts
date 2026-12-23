@@ -22,10 +22,12 @@ import { RoleCode } from '../../../auth/domain/enums/role.enum';
 import { GetScheduleUseCase } from '../../application/use-cases/get-schedule.use-case';
 import { GrantDeliverableExtensionUseCase } from '../../application/use-cases/grant-deliverable-extension.use-case';
 import { RecordDeliverableVerdictUseCase } from '../../application/use-cases/record-deliverable-verdict.use-case';
+import { ProcessRenewalVerdictUseCase } from '../../application/use-cases/process-renewal-verdict.use-case';
 import { RequestDeliverableUploadUseCase } from '../../application/use-cases/request-deliverable-upload.use-case';
 import { RequestRenewalUseCase } from '../../application/use-cases/request-renewal.use-case';
 import { SubmitDeliverableUseCase } from '../../application/use-cases/submit-deliverable.use-case';
 import { GrantDeliverableExtensionDto } from '../../application/dtos/grant-deliverable-extension.dto';
+import { ProcessRenewalVerdictDto } from '../../application/dtos/process-renewal-verdict.dto';
 import { RecordDeliverableVerdictDto } from '../../application/dtos/record-deliverable-verdict.dto';
 import { RequestRenewalDto } from '../../application/dtos/request-renewal.dto';
 import {
@@ -61,6 +63,7 @@ export class FollowUpController {
     private readonly recordDeliverableVerdictUseCase: RecordDeliverableVerdictUseCase,
     private readonly grantDeliverableExtensionUseCase: GrantDeliverableExtensionUseCase,
     private readonly requestRenewalUseCase: RequestRenewalUseCase,
+    private readonly processRenewalVerdictUseCase: ProcessRenewalVerdictUseCase,
   ) {}
 
   @Get('protocols/:id/schedule')
@@ -165,6 +168,40 @@ export class FollowUpController {
       versionId: result.versionId,
       fechaVencimientoAprobacion: result.fechaVencimientoAprobacion,
       estado: result.estado,
+    };
+    return result;
+  }
+
+  /**
+   * TSK-016-SG14 — spec-003 RF-16.3 (v1.7.54, decisiones 124 a 131). La Secretaría registra el
+   * pronunciamiento del pleno sobre la solicitud de renovación. Si APROBADO, en la misma
+   * transacción se inserta una nueva fila en `resolucion.resoluciones` con
+   * `fecha_vencimiento_aprobacion = original + 1 año` y se crea la agenda del nuevo período
+   * (regla D5 v1.7.50). Si RECHAZADO, se registra el motivo. El cambio de estado del protocolo a
+   * `VENCIDO_SIN_RENOVACION` queda a cargo del cron de RF-16.4 (fase posterior).
+   */
+  @Patch('protocols/:id/renewal-request/pronunciamiento')
+  @Roles(RoleCode.SECRETARIA)
+  @Permissions(Permission.PLENO_RESULTADO_REGISTRAR)
+  @Audit('RENEWAL_VERDICT_RECORDED')
+  async processRenewalVerdict(
+    @Param('id', PROTOCOL_ID_PIPE) protocolId: number,
+    @Body() dto: ProcessRenewalVerdictDto,
+    @Request() req: FollowUpRequestWithUser,
+  ) {
+    const result = await this.processRenewalVerdictUseCase.execute(
+      protocolId,
+      dto,
+      req.user,
+    );
+    req.auditDetails = {
+      protocoloId: result.protocoloId,
+      versionId: result.versionId,
+      estado: result.estado,
+      pronunciamiento: result.pronunciamiento,
+      nuevaResolucionId: result.nuevaResolucionId ?? null,
+      nuevaFechaVencimientoAprobacion:
+        result.nuevaFechaVencimientoAprobacion ?? null,
     };
     return result;
   }

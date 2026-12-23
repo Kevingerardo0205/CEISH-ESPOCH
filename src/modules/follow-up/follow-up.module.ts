@@ -6,6 +6,7 @@ import { RenewalAlertService } from './application/services/renewal-alert.servic
 import { GenerateScheduleUseCase } from './application/use-cases/generate-schedule.use-case';
 import { GetScheduleUseCase } from './application/use-cases/get-schedule.use-case';
 import { GrantDeliverableExtensionUseCase } from './application/use-cases/grant-deliverable-extension.use-case';
+import { ProcessRenewalVerdictUseCase } from './application/use-cases/process-renewal-verdict.use-case';
 import { RecordDeliverableVerdictUseCase } from './application/use-cases/record-deliverable-verdict.use-case';
 import { RequestDeliverableUploadUseCase } from './application/use-cases/request-deliverable-upload.use-case';
 import { RequestRenewalUseCase } from './application/use-cases/request-renewal.use-case';
@@ -29,6 +30,7 @@ import { FollowUpController } from './infrastructure/controllers/follow-up.contr
     GenerateScheduleUseCase,
     GetScheduleUseCase,
     GrantDeliverableExtensionUseCase,
+    ProcessRenewalVerdictUseCase,
     RecordDeliverableVerdictUseCase,
     RequestDeliverableUploadUseCase,
     RequestRenewalUseCase,
