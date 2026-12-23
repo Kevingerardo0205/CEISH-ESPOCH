@@ -2581,17 +2581,75 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 
 ---
 
-### TSK-016-SG14: Flujo de renovación — solicitud, evaluación y extensión de vigencia
+### TSK-016-SG14: Flujo de renovación — solicitud, evaluación y extensión de vigencia (ampliada v1.7.54)
 - **Estado**: PENDIENTE
-- **Prerequisito**: SG09, SG13
-- **Descripción**: Implementar el flujo completo de RF-16: (1) El investigador solicita renovación (Anexo 25) entre 90 y 60 días antes del vencimiento, con validación de informes; (2) La Secretaría lleva la solicitud a Sección III; (3) El Pleno pronuncia APROBADO o RECHAZADO; si APROBADO, la vigencia se extiende 1 año y se genera nueva agenda; (4) Si llega el vencimiento sin renovación aprobada, el protocolo pasa a VENCIDO.
-- **Requisito**: RF-16.1 a RF-16.4 (Criterios EARS RF-16.1 y RF-16.4)
+- **Prerequisito**: SG09 (pronunciamiento del pleno), SG13 (alertas de renovación)
+- **Descripción**: Implementar el flujo completo de RF-16 según las decisiones 124 a 131 (spec v1.7.54):
+  1. **RF-16.1** El investigador sube el Anexo 25 y registra la solicitud dentro de la ventana de 60 días calendario previos a `fecha_vencimiento_aprobacion` (se abre 60 días antes, se cierra en la fecha de vencimiento; decisión 124 corrige la ventana vieja de 90–60). La solicitud exige que todos los informes de seguimiento debidos estén en estado `APROBADO` o `PRESENTADO`; con un informe en `VENCIDO`, 409.
+  2. **RF-16.2** La Secretaría incorpora la solicitud a la Sección III de la convocatoria al pleno como ítem de tipo `SOLICITUD_RENOVACION` (decisión 126).
+  3. **RF-16.3** El pleno pronuncia `APROBADO` o `RECHAZADO`. Si `APROBADO`: se escribe nueva fila en `resolucion.resoluciones` con `fecha_vencimiento_aprobacion` extendida 1 año desde la original y se genera la nueva agenda de entregables con `GenerateScheduleUseCase` (regla D5 de v1.7.50: no se repite `INFORME_INICIO`; `INFORME_AVANCE` a la mitad de los meses restantes; `INFORME_FINAL` 60 días tras `fin_proyecto`). Si `RECHAZADO`: no se toca el estado hasta que llegue `fecha_vencimiento_aprobacion`.
+  4. **RF-16.4** El cron de vencimiento (extensión de `DeliverableExpirationService`, decisión 129) pasa a `VENCIDO_SIN_RENOVACION` todo protocolo con `fecha_vencimiento_aprobacion < hoy` sin solicitud `APROBADA`; bloquea subida y envía correo al IP.
+- **Requisito**: RF-16.1 a RF-16.4 (criterios EARS RF-16.1 y RF-16.4, corregidos en v1.7.54)
 - **Archivos afectados**:
-  - Acción CREAR: `src/modules/follow-up/application/use-cases/request-renewal.use-case.ts`
-  - Acción CREAR: `src/modules/follow-up/application/use-cases/process-renewal-verdict.use-case.ts`
-  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`
-- **Tests**: E2E: solicitud con informes al día y 70 días antes → 201; solicitud con informe VENCIDO → 409; solicitud a 55 días → 409 (fuera de ventana); renovación APROBADA extiende 1 año y crea nueva agenda; vencimiento sin renovación pasa protocolo a VENCIDO
-- **Hecho cuando**: `npx tsc --noEmit` sin errores; E2E pasa
+  - **Migraciones (todas aditivas y reversibles; `down()` aborta si hay filas en las tablas nuevas)**
+    - Acción CREAR: `src/migrations/2000000000020-AddSolicitudRenovacionConvocatoriaItemTipo.ts` — añade el valor `SOLICITUD_RENOVACION` al tipo PostgreSQL `convocatoria_item_tipo` de la migración `2000000000010`. Decisión 126.
+    - Acción CREAR: `src/migrations/2000000000021-SeedEstadoVencidoSinRenovacion.ts` — inserta la fila `(22, 'VENCIDO SIN RENOVACION', 'RENOVACION', 'VENCIDO_SIN_RENOVACION')` en `catalogos.estados` con `ON CONFLICT (id) DO UPDATE` y `setval` de la secuencia. Decisión 125.
+    - Acción CREAR: `src/migrations/2000000000022-SeedTipoDocumentoAnexo25.ts` — inserta el tipo de documento `ANEXO_25` en `catalogos.tipos_documento`. Decisión 128.
+    - Acción CREAR: `src/migrations/2000000000023-CreateSolicitudesRenovacion.ts` — crea `seguimiento.solicitudes_renovacion` con `id bigserial PK`, `protocolo_id FK public.protocolos(id)`, `version_id FK evaluacion.protocolo_versiones(id)`, `fecha_vencimiento_aprobacion date NOT NULL` (copia de la resolución al momento de solicitar), `fecha_solicitud timestamptz NOT NULL DEFAULT NOW()`, `estado enum solicitud_renovacion_estado ('SOLICITADA','EN_PLENO','APROBADA','RECHAZADA') NOT NULL DEFAULT 'SOLICITADA'`, `convocatoria_id uuid NULL FK evaluacion.convocatorias(id)`, `convocatoria_protocolo_id uuid NULL FK evaluacion.convocatoria_protocolos(id)`, `observaciones text NULL`, `archivo_anexo25_clave varchar(500) NOT NULL`, `solicitada_por integer NOT NULL FK catalogos.usuarios(id)`, `pronunciada_por integer NULL FK catalogos.usuarios(id)`, `pronunciamiento_motivo text NULL`, `fecha_pronunciamiento timestamptz NULL`, `created_at`, `updated_at`. Índice `UNIQUE (protocolo_id, fecha_vencimiento_aprobacion) WHERE estado IN ('SOLICITADA','EN_PLENO','APROBADA')` para impedir solicitudes duplicadas vivas por ventana. Decisión 127.
+  - **Dominio**
+    - Acción EDITAR: `src/modules/protocols/domain/enums/protocol-status.enum.ts` — añadir `VENCIDO_SIN_RENOVACION = 22`.
+    - Acción EDITAR: `src/shared/enums/agenda-section.enum.ts` — añadir `SOLICITUD_RENOVACION = 'SOLICITUD_RENOVACION'` al enum `ConvocatoriaItemTipo`.
+    - Acción CREAR: `src/modules/follow-up/domain/solicitud-renovacion.enums.ts` — `EstadoSolicitudRenovacion` (SOLICITADA/EN_PLENO/APROBADA/RECHAZADA), mensajes de 409 y la regla pura `estaDentroDeVentanaRenovacion(fechaHoy, fechaVencimiento, diasVentana = 60)` (decisión 124).
+    - Acción CREAR: `src/modules/follow-up/domain/solicitud-renovacion.enums.spec.ts`.
+  - **Infrastructure**
+    - Acción CREAR: `src/modules/follow-up/infrastructure/database/entities/solicitud-renovacion.orm-entity.ts`.
+  - **DTOs**
+    - Acción CREAR: `src/modules/follow-up/application/dtos/request-renewal.dto.ts` — `{ archivoClave: string }` + validadores `@IsString`, `@MaxLength(500)`.
+    - Acción CREAR: `src/modules/follow-up/application/dtos/process-renewal-verdict.dto.ts` — `{ pronunciamiento: 'APROBADO' | 'RECHAZADO', motivo?: string }` + validadores (motivo obligatorio con RECHAZADO).
+  - **Casos de uso**
+    - Acción CREAR: `src/modules/follow-up/application/use-cases/request-renewal.use-case.ts` — `RequestRenewalUseCase`. Flujo: `SELECT … FOR UPDATE` del protocolo + resolución vigente; `estaDentroDeVentanaRenovacion` con `NOW()` de la base; verificación de informes debidos en estado válido (patrón del GET schedule); `INSERT` de la solicitud con `archivo_anexo25_clave` validada por `StorageKeyAccessPolicy`; auditoría `RENEWAL_REQUEST_CREATED`. 409 en cada violación con mensaje en español.
+    - Acción CREAR: `src/modules/follow-up/application/use-cases/process-renewal-verdict.use-case.ts` — `ProcessRenewalVerdictUseCase`. Flujo: `SELECT … FOR UPDATE` de la solicitud en estado `EN_PLENO`; valida ventana del pleno (patrón de `record-deliverable-verdict`); si `APROBADO`, en la misma transacción llama a `GenerateScheduleUseCase.execute` con la nueva `fecha_vencimiento_aprobacion` y marca la solicitud `APROBADA`; si `RECHAZADO`, marca `RECHAZADA` con `pronunciamiento_motivo`. Correo al IP tras el commit (patrón SG09). Auditoría `RENEWAL_VERDICT_RECORDED`. Debe permitir a `GenerateScheduleUseCase` crear una segunda agenda para el mismo protocolo (ajuste: parametrizar la guarda `SKIPPED_EXISTING` por ventana `fecha_vencimiento_aprobacion`).
+    - Acción EDITAR: `src/modules/follow-up/application/use-cases/generate-schedule.use-case.ts` — levantar `SKIPPED_EXISTING` cuando ya hay agenda **de la misma resolución**; si la resolución es nueva (renovación), se genera agenda igual. Mantener compatibilidad con el camino actual de SG03.
+  - **Servicio de vencimiento (RF-16.4)**
+    - Acción EDITAR: `src/modules/follow-up/application/services/deliverable-expiration.service.ts` — tras el bloque de hitos, añadir un segundo bloque transaccional: `UPDATE public.protocolos SET estado_id = 22, updated_at = NOW() WHERE estado_id <> 22 AND id IN ( SELECT r.protocolo_id FROM resolucion.resoluciones r WHERE r.fecha_vencimiento_aprobacion < $1::date AND NOT EXISTS ( SELECT 1 FROM seguimiento.solicitudes_renovacion sr WHERE sr.protocolo_id = r.protocolo_id AND sr.estado = 'APROBADA' AND sr.fecha_vencimiento_aprobacion = r.fecha_vencimiento_aprobacion ) ) RETURNING …`. Correo al IP y auditoría `PROTOCOL_EXPIRED_NO_RENEWAL`. Decisión 129.
+  - **Bloqueos de subida tras `VENCIDO_SIN_RENOVACION`**
+    - Acción EDITAR: `src/modules/protocols/domain/services/can-submit-protocol.ts` — no-op (opera sobre recepción); añadir helper paralelo `canUploadInProtocolStage(protocolStatusId)` que rechaza 22 para subidas de seguimiento/subsanación.
+    - Acción EDITAR: `src/modules/follow-up/application/use-cases/submit-deliverable.use-case.ts` y `request-deliverable-upload.use-case.ts` — guard adicional: si el protocolo está en 22, 409 con mensaje en español.
+  - **Agenda del pleno (Sección III)**
+    - Acción EDITAR: `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` — las consultas de Sección III (hoy `cp.item_tipo = 'INFORME_SEGUIMIENTO'`) incluyen `cp.item_tipo IN ('INFORME_SEGUIMIENTO','SOLICITUD_RENOVACION')`; al agendar una solicitud de renovación, escribe `cp.item_tipo = 'SOLICITUD_RENOVACION'` y vincula `solicitudes_renovacion.convocatoria_id/convocatoria_protocolo_id`.
+    - Acción EDITAR: `src/modules/evaluations/infrastructure/adapters/meeting-pdf-generator.adapter.ts` — la Sección III del PDF lista también los ítems `SOLICITUD_RENOVACION` con rótulo "Solicitud de renovación del aval (Anexo 25)".
+    - Acción EDITAR: `src/modules/evaluations/domain/entities/meeting.entity.ts` + `src/modules/evaluations/application/mappers/meeting.mapper.ts` — soportar el tercer tipo de ítem (mapeo sin cambio de forma de respuesta para `PROTOCOLO`/`INFORME_SEGUIMIENTO`).
+  - **Controller**
+    - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`:
+      - `POST /follow-up/protocols/:id/renewal-request` — `@Roles(INVESTIGADOR)` + `@Permissions(SEGUIMIENTO_RENOVACIONES)`; el use case valida que el solicitante sea el IP. RF-16.1.
+      - `PATCH /follow-up/protocols/:id/renewal-request/pronunciamiento` — `@Roles(SECRETARIA)` + `@Permissions(PLENO_RESULTADO_REGISTRAR)` (reutiliza el permiso del pleno). RF-16.3.
+      - Opcional: `GET /follow-up/protocols/:id/renewal-request` para el frontend (lectura de la solicitud vigente; patrón del schedule).
+  - **Módulo**
+    - Acción EDITAR: `src/modules/follow-up/follow-up.module.ts` — registrar los dos use cases y la entidad ORM si usa `TypeOrmModule.forFeature`.
+  - **Pruebas**
+    - Acción CREAR: `src/modules/follow-up/application/use-cases/request-renewal.use-case.spec.ts`.
+    - Acción CREAR: `src/modules/follow-up/application/use-cases/process-renewal-verdict.use-case.spec.ts`.
+    - Acción CREAR: `test/follow-up-renewal.e2e-spec.ts` — todos los E2E listados abajo.
+- **Reutiliza sin cambios**: `GenerateScheduleUseCase` (requiere el ajuste del `SKIPPED_EXISTING`), `StorageKeyAccessPolicy`, `AuditService`, `SystemParamsService`, `IEmailServicePort`, `BusinessDayCalculator` (no aplica a esta tarea: ventana en días calendario), `canSubmitProtocol`, `RECEPCION_CERRADA`, patrón de correos de SG09 y SG11, `Permission.SEGUIMIENTO_RENOVACIONES` y `Permission.PLENO_RESULTADO_REGISTRAR`.
+- **Tests**
+  - Unitarios (rotación de reloj con `jest.useFakeTimers`):
+    - `estaDentroDeVentanaRenovacion`: día −61 → false; día −60 (inicio) → true; día −1 → true; día 0 (vencimiento) → true; día +1 → false.
+    - `RequestRenewalUseCase`: informes al día dentro de ventana → inserta `SOLICITADA`; informe `VENCIDO` → 409 sin inserción; fuera de ventana (61 días antes y 1 día después del vencimiento) → 409; solicitud duplicada viva para la misma `fecha_vencimiento_aprobacion` → 409 por el UNIQUE parcial; no-IP → 403.
+    - `ProcessRenewalVerdictUseCase`: APROBADO → nueva fila en `resoluciones` con `fecha_vencimiento_aprobacion` +1 año y nueva agenda; RECHAZADO + motivo → `RECHAZADA`; RECHAZADO sin motivo → 400; pronunciamiento repetido → 409; ventana del pleno inválida → 409.
+    - Extensión de `DeliverableExpirationService`: protocolo con `fecha_vencimiento_aprobacion` del día anterior sin solicitud APROBADA → estado 22; protocolo con solicitud APROBADA cubre la ventana → no toca; idempotente (segunda corrida no re-notifica).
+  - E2E (dos corridas seguidas, limpiando datos de prueba):
+    - solicitud con informes al día y día −30 (dentro de ventana) → 201 con `estado = 'SOLICITADA'`;
+    - solicitud con informe `VENCIDO` → 409 sin inserción;
+    - solicitud a día −61 → 409 (fuera de ventana, antes);
+    - solicitud a día +1 → 409 (fuera de ventana, después);
+    - renovación `APROBADA` extiende la vigencia 1 año, crea nueva agenda con regla D5 (sin `INFORME_INICIO`) y envía correo al IP;
+    - renovación `RECHAZADA` registra motivo y correo al IP, sin cambio de estado;
+    - vencimiento llega sin renovación aprobada → cron pasa el protocolo a 22, bloquea `submit-deliverable` con 409 y audita `PROTOCOL_EXPIRED_NO_RENEWAL`;
+    - la Sección III del PDF de la convocatoria lista la solicitud con su rótulo;
+    - `GET /evaluations/meetings/:id` devuelve el ítem con `itemTipo = 'SOLICITUD_RENOVACION'`;
+    - sin token → 401; rol no autorizado → 403.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias, E2E `follow-up-renewal` (dos corridas) y los E2E ya existentes afectados (`follow-up-schedule`, `follow-up-alertas-hitos`, `follow-up-pronunciamiento-informe`, `meetings-*`, `cartas-firmadas`) pasan sin regresión; mutaciones de la ventana (−1 día del inicio y +1 día del fin), del cron de vencimiento (saltarse el filtro de solicitudes APROBADAS) y del guard de subida detectadas; `npx eslint` sin errores en los archivos tocados; residuos de prueba en `ceish_test_db` = 0; migraciones `up → down → up` en `ceish_test_db`.
+- **No alcanza esta tarea (dejar para una tarea aparte)**: (a) reactivación de un protocolo `VENCIDO_SIN_RENOVACION` (el spec lo prohíbe: hay que registrar uno nuevo); (b) pantalla del frontend (TSK-016-SG14-F).
 
 ---
 
