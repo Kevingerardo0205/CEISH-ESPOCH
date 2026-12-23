@@ -22,6 +22,7 @@ function buildReq(opts: {
   method?: string;
   socketIp?: string | undefined;
   forwardedFor?: string | undefined;
+  cfConnectingIp?: string | undefined;
 }): Request {
   const req = {
     path: opts.path ?? '/api/auth/login',
@@ -33,6 +34,10 @@ function buildReq(opts: {
   if (opts.forwardedFor !== undefined) {
     (req.headers as Record<string, string>)['x-forwarded-for'] =
       opts.forwardedFor;
+  }
+  if (opts.cfConnectingIp !== undefined) {
+    (req.headers as Record<string, string>)['cf-connecting-ip'] =
+      opts.cfConnectingIp;
   }
   return req;
 }
@@ -279,6 +284,141 @@ describe('DosDefenseMiddleware — allowlist', () => {
 
         expect(next).toHaveBeenCalledTimes(1);
         expect((res as unknown as { statusCode: number }).statusCode).toBe(200);
+      });
+    });
+  });
+
+  describe('detrás de Cloudflare Tunnel (header CF-Connecting-IP)', () => {
+    const TUNNEL_INTERNAL_IP = '172.19.0.3';
+
+    it('CF-Connecting-IP=10.0.0.5 con socket=172.19.0.3 → exento (allowlist por IP real del cliente)', () => {
+      runWithAllowlist(ALLOW_IP, () => {
+        const audit = makeAudit();
+        const mw = new DosDefenseMiddleware(audit as unknown as AuditService);
+
+        let non2xx = 0;
+        let nextCount = 0;
+        for (let i = 0; i < 200; i += 1) {
+          const req = buildReq({
+            socketIp: TUNNEL_INTERNAL_IP,
+            cfConnectingIp: ALLOW_IP,
+          });
+          const res = buildRes();
+          const next = jest.fn(() => {
+            nextCount += 1;
+          });
+          mw.use(req, res, next);
+          const code = (res as unknown as { statusCode: number }).statusCode;
+          if (code === 429 || code === 403) non2xx += 1;
+        }
+        expect(non2xx).toBe(0);
+        expect(nextCount).toBe(200);
+      });
+    });
+
+    it('CF-Connecting-IP=203.0.113.9 (cliente real distinto) detrás del túnel → limitado al 11º request', () => {
+      runWithAllowlist(ALLOW_IP, () => {
+        const audit = makeAudit();
+        const mw = new DosDefenseMiddleware(audit as unknown as AuditService);
+
+        let blocked429 = false;
+        for (
+          let i = 0;
+          i < DOS_DEFENSE_CONFIG.MAX_PETICIONES_AUTH + 1;
+          i += 1
+        ) {
+          const req = buildReq({
+            socketIp: TUNNEL_INTERNAL_IP,
+            cfConnectingIp: OTHER_IP,
+          });
+          const res = buildRes();
+          mw.use(req, res, jest.fn());
+          if ((res as unknown as { statusCode: number }).statusCode === 429) {
+            blocked429 = true;
+            break;
+          }
+        }
+        expect(blocked429).toBe(true);
+      });
+    });
+
+    it('sin CF-Connecting-IP y socket=10.0.0.5 → exento (fallback a remoteAddress intacto)', () => {
+      runWithAllowlist(ALLOW_IP, () => {
+        const audit = makeAudit();
+        const mw = new DosDefenseMiddleware(audit as unknown as AuditService);
+
+        const req = buildReq({ socketIp: ALLOW_IP });
+        const res = buildRes();
+        const next = jest.fn();
+        mw.use(req, res, next);
+
+        expect(next).toHaveBeenCalledTimes(1);
+        expect((res as unknown as { statusCode: number }).statusCode).toBe(200);
+      });
+    });
+
+    it('CF-Connecting-IP inválido (no es IP) y socket=10.0.0.5 → exento por fallback al socket y audita con la IP del socket', () => {
+      runWithAllowlist(ALLOW_IP, () => {
+        const audit = makeAudit();
+        const mw = new DosDefenseMiddleware(audit as unknown as AuditService);
+
+        const req = buildReq({
+          socketIp: ALLOW_IP,
+          cfConnectingIp: 'no-es-una-ip',
+        });
+        const res = buildRes();
+        const next = jest.fn();
+        mw.use(req, res, next);
+
+        expect(next).toHaveBeenCalledTimes(1);
+        expect((res as unknown as { statusCode: number }).statusCode).toBe(200);
+        // La validación con net.isIP debe descartar la basura y caer al
+        // socket, que SÍ está en la allowlist → se audita con la IP del
+        // socket, no con la cadena del header.
+        expect(audit.createLog).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'IP_ALLOWLISTED',
+            ipAddress: ALLOW_IP,
+          }),
+        );
+      });
+    });
+
+    it('CF-Connecting-IP=10.0.0.5 con socket IPv4-mapped-IPv6 (::ffff:X) → exento; el header manda y no depende del socket', () => {
+      runWithAllowlist(ALLOW_IP, () => {
+        const audit = makeAudit();
+        const mw = new DosDefenseMiddleware(audit as unknown as AuditService);
+
+        const req = buildReq({
+          socketIp: `::ffff:${TUNNEL_INTERNAL_IP}`,
+          cfConnectingIp: ALLOW_IP,
+        });
+        const res = buildRes();
+        const next = jest.fn();
+        mw.use(req, res, next);
+
+        expect(next).toHaveBeenCalledTimes(1);
+        expect((res as unknown as { statusCode: number }).statusCode).toBe(200);
+      });
+    });
+
+    it('audita IP_ALLOWLISTED con la IP del header (no la del socket) cuando ambos existen', () => {
+      runWithAllowlist(ALLOW_IP, () => {
+        const audit = makeAudit();
+        const mw = new DosDefenseMiddleware(audit as unknown as AuditService);
+
+        const req = buildReq({
+          socketIp: TUNNEL_INTERNAL_IP,
+          cfConnectingIp: ALLOW_IP,
+        });
+        mw.use(req, buildRes(), jest.fn());
+
+        expect(audit.createLog).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'IP_ALLOWLISTED',
+            ipAddress: ALLOW_IP,
+          }),
+        );
       });
     });
   });

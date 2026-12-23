@@ -792,3 +792,31 @@ Resultados finales: `npm test` 290 tests, 49 suites ✓ — E2E 93 tests, 7 suit
   `DosDefenseMiddleware.extractIp` confía en `X-Forwarded-For` sin validar que el proxy emisor sea de confianza: un cliente externo puede evadir el rate limit y la lista negra rotando ese header libremente. Adicionalmente, `requestHistory` y `blacklist` son `Map` en memoria sin tope máximo de entradas ni TTL de expiración por inactividad; bajo un ataque con IPs inventadas el mapa crece sin límite. Correcciones a implementar en PR aparte (`fix/dos-defense-forwarded-for`): (a) configurar trust proxy explícito en `main.ts`/Express y usar `req.ip` en lugar de leer `X-Forwarded-For` directamente; (b) añadir tope de tamaño al mapa o expiración activa de entradas inactivas. Descubierto durante PR-M2 (workaround de tests: `x-forwarded-for: 10.0.0.1`); no tocado aquí.
 - **Archivos Afectados**: `src/shared/middleware/dos-defense.middleware.ts` (MODIFICAR), `src/main.ts` (MODIFICAR)
 - **Dependencias**: ninguna
+
+### Task TSK-SEC-02 - [x] HECHO (rama `feat/dos-allowlist-cf-connecting-ip`, commit `be084cb`)
+- **ID Único**: `TSK-SEC-02`
+- **Requisito Relacionado**: ISO/IEC 25010 — soporte a pruebas de carga detrás de Cloudflare Tunnel (complementa `DOS_ALLOWLIST_IPS` de PR #164).
+- **Descripción**:
+  La allowlist introducida en PR #164 compara contra `req.socket.remoteAddress` para no heredar la debilidad de `extractIp` (TSK-SEC-01). En producción la API corre solo detrás de Cloudflare Tunnel (contenedor `cloudflared`, red docker `edge`) sin puerto publicado al host: el socket siempre muestra la IP interna del túnel (p. ej. `172.19.0.3`), nunca la IP pública real del cliente — la allowlist así configurada no es utilizable sin reabrir un hueco grave. Se añade una fuente adicional segura para la allowlist: el header `CF-Connecting-IP`, que Cloudflare pone en el borde y que un cliente externo no puede inyectar antes de ese borde porque no existe otro camino de entrada al servicio. El PASO 0 del middleware ahora usa `extractCloudflareIp(req) ?? extractSocketIp(req)` solo para la comparación de la allowlist; `extractIp()`, blacklist y rate limit siguen intactos. TSK-SEC-01 **no se cierra**.
+- **Archivos Afectados**:
+  - `src/shared/middleware/dos-defense.middleware.ts` (MODIFICAR)
+  - `src/shared/middleware/dos-defense.middleware.spec.ts` (MODIFICAR)
+- **Dependencias**: ninguna
+- **Hecho cuando**: `npx jest src/shared/middleware/dos-defense.middleware.spec.ts` verde, al menos una E2E sanity que use `x-forwarded-for` como workaround de TSK-SEC-01 no regresa, mutaciones detectables.
+- **Resultados medidos**:
+  - **Unitarias (`dos-defense.middleware.spec.ts`)**: `Tests: 19 passed, 19 total` (13 previas + 6 nuevas de Cloudflare Tunnel, reforzada la de "CF inválido" con `audit.createLog`).
+  - **Unitarias totales del repo**: `Test Suites: 105 passed, 105 total | Tests: 1802 passed, 1802 total` (antes 1796, +6 nuevas).
+  - **E2E sanity (`test/active-assignments.e2e-spec.ts`, `--runInBand --forceExit`)**: `Tests: 15 passed, 15 total` (12.08 s). Esta suite usa `x-forwarded-for: TEST_AA_IP` activamente — sin regresión.
+  - **Mutaciones**:
+
+    | # | Mutación aplicada | Prueba(s) que falló(aron) | Resultado jest |
+    |---|---|---|---|
+    | A | Comentar lookup de `cf-connecting-ip` en PASO 0 (solo socket) | `CF-Connecting-IP=10.0.0.5 con socket=172.19.0.3 → exento` + `audita IP_ALLOWLISTED con la IP del header…` | 2 failed, 17 passed |
+    | B | `extractCloudflareIp`: aceptar cualquier string sin `net.isIP` | `CF-Connecting-IP inválido (no es IP) y socket=10.0.0.5 → exento por fallback al socket y audita con la IP del socket` | 1 failed, 18 passed |
+    | C | PASO 0 usa `extractIp()` en vez de `extractCloudflareIp ?? extractSocketIp` | `atacante con X-Forwarded-For=10.0.0.5 pero remoteAddress distinto NO evade` + `CF=10.0.0.5 con socket=172.19.0.3 → exento` + `audita IP_ALLOWLISTED con la IP del header` | 3 failed, 16 passed |
+
+    Las tres se revirtieron editando. Base post-reversión: `Tests: 19 passed, 19 total`.
+  - **Verificación final**: `npx tsc --noEmit` solo arrastra 2 errores preexistentes en `test/reception-checklist-version.e2e-spec.ts:328` (idénticos en `dev`, ajenos al cambio). `npx prettier --write` sobre los 2 archivos tocados. `npx eslint` sobre los mismos: `exit 0`.
+- **Notas**:
+  - Esta tarea **no corrige** TSK-SEC-01: `extractIp()` sigue leyendo `x-forwarded-for`. Es una mitigación acotada a la allowlist.
+  - Con la rama mergeada: definir en el `.env` del VPS `DOS_ALLOWLIST_IPS=<IP pública real>` y JMeter/K6 desde esa IP saltará el rate limit detrás del túnel; cualquier otra IP sigue limitada.

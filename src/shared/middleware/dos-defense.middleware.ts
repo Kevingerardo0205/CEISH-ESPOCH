@@ -16,6 +16,7 @@
 
 import { Injectable, NestMiddleware, Logger } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
+import { isIP } from 'net';
 import { AuditService } from '../../modules/audit/application/services/audit.service';
 import {
   DOS_DEFENSE_CONFIG,
@@ -78,14 +79,26 @@ export class DosDefenseMiddleware implements NestMiddleware {
     const now = Date.now();
 
     // ── PASO 0: Allowlist (ISO/IEC 25010 — soporte a pruebas de carga) ───
-    // Se usa remoteAddress (no extractIp) para que la allowlist no pueda
-    // evadirse con X-Forwarded-For falsificado — ver TSK-SEC-01
-    // (plan.md:474) sobre la debilidad de extractIp en el resto del
-    // middleware.
+    // Fuentes de verdad para la IP del cliente, en este orden:
+    //   1. cf-connecting-ip: lo pone Cloudflare en el borde de su red. En
+    //      este despliegue, la API corre solo detrás de Cloudflare Tunnel
+    //      (contenedor cloudflared, red docker "edge"), sin puerto publicado
+    //      al host. Al no existir otro camino de entrada, un cliente externo
+    //      no puede inyectar ese header antes del borde — llega siempre con
+    //      la IP pública real. Por eso aquí SÍ es de fiar.
+    //   2. remoteAddress (socket TCP) como respaldo, para entornos sin
+    //      Cloudflare (E2E locales, un futuro despliegue sin túnel). Detrás
+    //      del túnel el socket siempre es la IP interna del contenedor
+    //      cloudflared (p. ej. 172.19.0.3), así que no sirve como allowlist
+    //      de IPs reales — por eso el respaldo queda después del header.
+    // No se usa cf-connecting-ip en extractIp() general (blacklist/rate
+    // limit) porque ese endurecimiento es TSK-SEC-01 (plan.md:474), tarea
+    // aparte y fuera de alcance aquí.
     if (this.allowlist.size > 0) {
-      const socketIp = this.extractSocketIp(req);
-      if (socketIp !== null && this.allowlist.has(socketIp)) {
-        this.handleAllowlisted(socketIp, now, req);
+      const ipForAllowlist =
+        this.extractCloudflareIp(req) ?? this.extractSocketIp(req);
+      if (ipForAllowlist !== null && this.allowlist.has(ipForAllowlist)) {
+        this.handleAllowlisted(ipForAllowlist, now, req);
         next();
         return;
       }
@@ -107,6 +120,24 @@ export class DosDefenseMiddleware implements NestMiddleware {
   // ──────────────────────────────────────────────────────────────────────────
   // PASO 0 — Allowlist (fuente de verdad: socket, no headers)
   // ──────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Devuelve la IP pública del cliente según el header `cf-connecting-ip`
+   * que agrega Cloudflare en el borde de su red. Solo aceptable cuando la
+   * API corre exclusivamente detrás de Cloudflare Tunnel; aquí se usa SOLO
+   * para la comparación de la allowlist (PASO 0) — no para el rate limit
+   * general, que tiene su propia tarea de endurecimiento (TSK-SEC-01).
+   * Valida con `net.isIP` para rechazar valores inválidos o falsificados.
+   */
+  private extractCloudflareIp(req: Request): string | null {
+    const raw = req.headers['cf-connecting-ip'];
+    if (!raw) return null;
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || isIP(trimmed) === 0) return null;
+    return trimmed;
+  }
 
   /**
    * Devuelve la IP real de la conexión TCP (socket), nunca tomada de headers.
