@@ -22,12 +22,28 @@ import {
   tipoDocumentoDeHito,
   TipoHitoSeguimiento,
 } from '../../domain/agenda-entregable.enums';
+import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
 import { SubmitDeliverableDto } from '../dtos/submit-deliverable.dto';
 
 export const MENSAJE_PROTOCOLO_NO_ENCONTRADO = 'Protocolo no encontrado.';
 export const MENSAJE_HITO_NO_ENCONTRADO = 'Hito no encontrado.';
 export const MENSAJE_CLAVE_AJENA =
   'La clave del archivo no corresponde a este hito.';
+export const MENSAJE_PROTOCOLO_VENCIDO_SIN_RENOVACION =
+  'La aprobación del protocolo venció sin renovación aprobada; no admite nuevas entregas. Para continuar debe registrar un protocolo nuevo.';
+
+/**
+ * TSK-016-SG14 — spec-003 RF-16.4 (v1.7.54, decisión 129). Paralelo de `canSubmitProtocol`
+ * (que opera sobre Recepción): las subidas de seguimiento se rechazan con el protocolo en
+ * VENCIDO_SIN_RENOVACION (22).
+ */
+export function canUploadInProtocolStage(
+  protocolStatusId: number | null | undefined,
+): boolean {
+  return (
+    Number(protocolStatusId) !== Number(ProtocolStatus.VENCIDO_SIN_RENOVACION)
+  );
+}
 
 /** Solo lo que necesitan los casos de uso: DataSource o QueryRunner. */
 interface SqlExecutor {
@@ -39,6 +55,7 @@ export interface HitoParaEntrega {
   protocoloId: number;
   tipoHito: TipoHitoSeguimiento;
   estado: string;
+  protocoloEstadoId: number | null;
 }
 
 /**
@@ -54,9 +71,12 @@ export async function cargarHitoParaEntrega(
   bloquear: boolean,
 ): Promise<HitoParaEntrega> {
   const protocolos = (await executor.query(
-    `SELECT investigador_principal_id FROM public.protocolos WHERE id = $1`,
+    `SELECT investigador_principal_id, estado_id FROM public.protocolos WHERE id = $1`,
     [protocolId],
-  )) as Array<{ investigador_principal_id: number | null }>;
+  )) as Array<{
+    investigador_principal_id: number | null;
+    estado_id?: number | null;
+  }>;
   const [protocolo] = protocolos;
   if (
     !protocolo ||
@@ -83,11 +103,21 @@ export async function cargarHitoParaEntrega(
     protocoloId: Number(hito.protocolo_id),
     tipoHito: hito.tipo_hito,
     estado: hito.estado,
+    protocoloEstadoId:
+      protocolo.estado_id === null || protocolo.estado_id === undefined
+        ? null
+        : Number(protocolo.estado_id),
   };
 }
 
-/** 409 si el estado del hito no admite un informe (RF-15.2 v1.7.34). */
+/**
+ * 409 si el protocolo venció sin renovación (RF-16.4 v1.7.54) o si el estado del hito no admite
+ * un informe (RF-15.2 v1.7.34).
+ */
 export function assertHitoAdmiteEntrega(hito: HitoParaEntrega): void {
+  if (!canUploadInProtocolStage(hito.protocoloEstadoId)) {
+    throw new ConflictException(MENSAJE_PROTOCOLO_VENCIDO_SIN_RENOVACION);
+  }
   const rechazo = rechazoEntregaInforme(hito.estado);
   if (rechazo) throw new ConflictException(rechazo);
 }
