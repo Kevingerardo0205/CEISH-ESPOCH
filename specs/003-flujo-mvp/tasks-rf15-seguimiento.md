@@ -2656,7 +2656,7 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 ---
 
 ### TSK-016-SG14b: Agendar la solicitud de renovación en el pleno, veredicto APLAZADO y prórroga de vencimiento (v1.7.57)
-- **Estado**: EN CURSO
+- **Estado**: HECHA (código `c90799b`; falta aplicar 025 a 027 en `ceish_db`, y confirmar `fecha_plazo_normativo` y la E2E 28/28 fuera de la franja 00–05 UTC; ver resultados)
 - **Prerequisito**: TSK-016-SG14 (v1.7.56)
 - **Descripción**: decisiones 134 a 140 (spec v1.7.57).
   - **Parte A — RF-16.2 enganche (134 a 137)**: `renewalRequestIds?: number[]` en `POST /evaluations/meetings`; solicitudes `SOLICITADA` o `APLAZADA`; validación y escritura dentro de la transacción de `saveMeetingWithAtomicNumber` con `SELECT … FOR UPDATE` (404 `SOLICITUD_RENOVACION_NO_ENCONTRADA`, 409 `SOLICITUD_RENOVACION_NO_AGENDABLE`, 409 `SOLICITUD_RENOVACION_INFORMES_VENCIDOS`, 409 `SESION_POSTERIOR_AL_VENCIMIENTO`); 400 `SOLICITUDES_DUPLICADAS` en el caso de uso; ítem `SOLICITUD_RENOVACION` con `solicitud_renovacion_id`; solicitud a `EN_PLENO` con `convocatoria_id` y `convocatoria_protocolo_id`; `GET /evaluations/meetings/pending-renewal-requests`.
@@ -2675,10 +2675,42 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
   - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`, `src/modules/follow-up/follow-up.module.ts`.
   - Acción EDITAR: `src/modules/sistema/application/services/system-params.service.ts`, `src/modules/sistema/domain/parametros-metadata.ts`.
   - Acción EDITAR: `src/modules/evaluations/application/dtos/create-meeting.dto.ts`, `src/modules/evaluations/domain/ports/meeting-repository.port.ts`, `src/modules/evaluations/domain/entities/meeting.entity.ts`, `src/modules/evaluations/application/services/create-meeting.use-case.ts` (+ spec), `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` (+ spec), `src/modules/evaluations/infrastructure/database/entities/convocatoria-protocolo.orm-entity.ts`, `src/modules/evaluations/application/dtos/response/pending-protocol.dto.ts`, `src/modules/evaluations/application/mappers/meeting.mapper.ts`, `src/modules/evaluations/infrastructure/controllers/meetings.controller.ts`.
-  - Acción EDITAR (mocks del puerto): `test/meetings.e2e-spec.ts`, `test/meetings-concurrency.e2e-spec.ts`, `test/meetings-pdf.e2e-spec.ts`.
-  - Acción EDITAR: `test/follow-up-renewal.e2e-spec.ts` (ciclo completo y cron con prórroga), `test/system-params-admin.e2e-spec.ts` (13 → 14 parámetros).
+  - Acción EDITAR (mocks del puerto): `test/meetings.e2e-spec.ts`, `test/meetings-concurrency.e2e-spec.ts`, `test/meetings-pdf.e2e-spec.ts`, `src/modules/evaluations/infrastructure/controllers/meetings.controller.spec.ts`.
+  - Acción EDITAR: `test/follow-up-renewal.e2e-spec.ts` (ciclo completo y cron con prórroga), `test/system-params-admin.e2e-spec.ts` (13 → 15 parámetros; ver nota de resultados).
 - **Tests**: unitarias de los casos de uso nuevos y editados; X-09 a X-12 del cron (prórroga vigente protege, vencida no, solicitud `APLAZADA` sin prórroga no protege, prórroga de solicitud `RECHAZADA` no protege, prórroga con la solicitud re-agendada en `EN_PLENO` protege); E2E: agendar → aplazar → prórroga → re-agendar → aprobar o rechazar; 409 de sesión posterior al vencimiento; cron respetando y no respetando la prórroga; regresión de la E2E de RF-16.4 dos veces.
 - **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E `follow-up-renewal` (dos corridas), `system-params-admin`, `meetings-*` pasan; X-01 a X-08 sin cambios en sus asertos; mutaciones detectadas; eslint sin errores nuevos en los archivos tocados; migraciones `up → down → up` en `ceish_test_db`; residuos de prueba = 0.
+- **Resultados (23/12/2026, commit `c90799b`)**:
+  - `npx tsc --noEmit`: solo los 2 errores previos de `test/reception-checklist-version.e2e-spec.ts(328)` (TS18048), iguales a la línea base.
+  - Unitarias: 109 suites, 1881 pruebas pasan (línea base 108 / 1846).
+  - E2E `follow-up-renewal`, dos corridas: 27 de 28 pasan en cada una. Falla `fuera de ventana (vencimiento el día anterior) → 409 sin inserción` (RF-16.1, SG14), que falla igual en `dev` (`df687be`, corrida en un worktree aparte a las 01:41 UTC): el escenario usa `CURRENT_DATE` de la base (UTC) y la regla usa la fecha de Guayaquil, así que entre las 00:00 y las 05:00 UTC «ayer» en UTC es «hoy» en Guayaquil. No es de esta tarea; confirmar 28/28 fuera de esa franja.
+  - Las 7 pruebas nuevas de la E2E pasan: ciclo agendar → APLAZADO → dos prórrogas → re-agendar → APROBADO; variante con RECHAZADO; errores al agendar con rollback; guardas de la prórroga; cron con prórroga vigente (APLAZADA y EN_PLENO) y con prórroga vencida o de solicitud RECHAZADA. Las 5 pruebas previas de RF-16.4 pasan en las dos corridas.
+  - E2E `system-params-admin`: 28/28, dos corridas. `meetings.e2e` 16/16, `meetings-concurrency` 3/3, `meetings-pdf` 3/3, `meetings-con-informes` 23/23.
+  - Migraciones 025 a 027 en `ceish_test_db`: `up → down ×3 → up` sin errores. **Pendientes en `ceish_db`** (las aplica la usuaria con `MIGRATION_CONFIRM_DB`); el ORM ya mapea `solicitud_renovacion_id`, así que las consultas de convocatorias fallan hasta aplicar la 027.
+  - Residuos en `ceish_test_db`: protocolos, usuarios, convocatorias de 2097, secuencia de 2097, prórrogas e ítems con `solicitud_renovacion_id` = 0; convocatorias huérfanas = 57 (las históricas; 0 creadas en las últimas 3 horas).
+  - eslint en los 33 archivos tocados: 0 errores; 1 aviso `no-unsafe-argument` en `meetings.controller.spec.ts`, idéntico en `dev`.
+- **Mutaciones** (revertidas editando; cada archivo quedó idéntico byte a byte y `git diff --stat` igual antes y después):
+
+  | Mutación | Qué se rompió | Pruebas que fallan | Resultado |
+  |---|---|---|---|
+  | M1 | cron sin el `NOT EXISTS` de prórrogas (código anterior) | SG14b-X-09 | 1 failed, 15 passed |
+  | M1-E2E | M1 fiel (sin el bloque y sin `$5`) contra `ceish_test_db` | «prórroga vigente de la solicitud APLAZADA…», «…re-agendada (EN_PLENO) también protege» | 2 failed, 1 passed (la de prórroga vencida → 22 sigue pasando, como debe) |
+  | M2 | cron sin `pr.fecha_fin >= hoy` | SG14b-X-09, SG14b-X-10 | 2 failed, 14 passed |
+  | M3 | cron sin el filtro de estado de la solicitud | SG14b-X-11 | 1 failed, 15 passed |
+  | M4 | cron sin la condición de misma ventana | SG14b-X-12 | 1 failed, 15 passed |
+  | M5 | `EN_PLENO` fuera de los estados protegidos | SG14b-X-09, SG14b-X-11 | 2 failed, 14 passed |
+  | M6 | `EN_PLENO` agendable | SG14b-R-03 (EN_PLENO), lista de pendientes | 2 failed, 41 passed |
+  | M7 | agendar sin validar la fecha de la sesión | SG14b-R-06 | 1 failed, 42 passed |
+  | M8 | agendar sin validar informes vencidos | SG14b-R-05 | 1 failed, 42 passed |
+  | M9 | ítem sin `solicitud_renovacion_id` | SG14b-R-01 | 1 failed, 42 passed |
+  | M10 | prórroga sin exigir `APLAZADA` | SG14b-P-04 ×3 | 3 failed, 5 passed |
+  | M11 | prórroga contada desde hoy | SG14b-P-01, SG14b-P-02 | 2 failed, 6 passed |
+  | M12 | prórroga sobre fecha efectiva vencida | SG14b-P-06 | 1 failed, 7 passed |
+  | M13 | pronunciamiento: búsqueda sin `APLAZADA` (lista anterior) | SG14b-V-15 | 1 failed, 14 passed |
+- **Notas**:
+  - `system-params-admin` esperaba 13 claves, pero `ceish_test_db` ya tenía 14 antes de esta tarea: SG11 (`908765f`, migración 019, `plazo_prorroga_hito_dias`) agregó una sin actualizar la prueba. Con `plazo_prorroga_renovacion_dias` son 15; solo se cambiaron los dos `toHaveLength`. Los títulos de esas pruebas siguen diciendo «13 claves».
+  - `convocatoria_protocolos.fecha_plazo_normativo` es NOT NULL: el ítem `SOLICITUD_RENOVACION` guarda la fecha de entrega de la sesión, igual que `INFORME_SEGUIMIENTO`. El spec no lo fija; **por confirmar**. La E2E lo detectó (500 con `null`).
+  - La E2E del ciclo sustituye `MeetingPdfGeneratorAdapter.generateAgendaPdf` por un doble mientras dura su `describe`, para no escribir en `uploads/` ni competir con la limpieza.
+  - La limpieza borra las convocatorias antes que las solicitudes (FK `RESTRICT` de la 027).
 
 ---
 
