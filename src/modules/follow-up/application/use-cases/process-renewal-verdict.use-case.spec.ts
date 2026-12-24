@@ -332,6 +332,115 @@ describe('ProcessRenewalVerdictUseCase (TSK-016-SG14)', () => {
     );
     expect(resultado.estado).toBe(EstadoSolicitudRenovacion.APROBADA);
   });
+
+  describe('TSK-016-SG14b (v1.7.57, decisión 138): veredicto APLAZADO', () => {
+    const lector = {
+      id: 42,
+      permissions: [Permission.PLENO_RESULTADO_REGISTRAR],
+    };
+
+    it('SG14b-V-12: APLAZADO con motivo marca APLAZADA con pronunciada_por y motivo, sin resolución ni agenda, y avisa al IP', async () => {
+      const h = armar();
+      const resultado = await h.useCase.execute(
+        3,
+        {
+          pronunciamiento: PronunciamientoSolicitudRenovacion.APLAZADO,
+          motivo: '  Falta el informe del monitor.  ',
+        },
+        lector,
+      );
+
+      expect(resultado.estado).toBe(EstadoSolicitudRenovacion.APLAZADA);
+      expect(resultado.pronunciamiento).toBe(
+        PronunciamientoSolicitudRenovacion.APLAZADO,
+      );
+      expect(resultado.pronunciamientoMotivo).toBe(
+        'Falta el informe del monitor.',
+      );
+      expect(resultado.nuevaResolucionId).toBeUndefined();
+      expect(h.generateSchedule.execute).not.toHaveBeenCalled();
+      expect(
+        h.updates.find((u) =>
+          u.sql.includes('INSERT INTO resolucion.resoluciones'),
+        ),
+      ).toBeUndefined();
+      const update = h.updates.find((u) =>
+        u.sql.includes('UPDATE seguimiento.solicitudes_renovacion'),
+      )!;
+      expect(update.params).toEqual([
+        '77',
+        EstadoSolicitudRenovacion.APLAZADA,
+        42,
+        'Falta el informe del monitor.',
+      ]);
+      expect(h.qr.commitTransaction).toHaveBeenCalled();
+      expect(h.email.sendHtml).toHaveBeenCalledWith(
+        'ip@e2e-sg14.test',
+        expect.any(String),
+        expect.stringContaining('<b>Pronunciamiento:</b> Aplazado'),
+      );
+      expect(h.audit.createLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: ACCION_RENEWAL_VERDICT_RECORDED,
+          newData: expect.objectContaining({
+            estado: EstadoSolicitudRenovacion.APLAZADA,
+            pronunciamiento: PronunciamientoSolicitudRenovacion.APLAZADO,
+          }) as unknown,
+        }),
+      );
+    });
+
+    it('SG14b-V-13: APLAZADO sin motivo → 409 con su propio mensaje, sin transacción', async () => {
+      const h = armar();
+      await expect(
+        h.useCase.execute(
+          3,
+          {
+            pronunciamiento: PronunciamientoSolicitudRenovacion.APLAZADO,
+            motivo: '  ',
+          },
+          lector,
+        ),
+      ).rejects.toMatchObject({
+        message:
+          'El motivo es obligatorio cuando el pronunciamiento es APLAZADO.',
+      });
+      expect(h.qr.startTransaction).not.toHaveBeenCalled();
+    });
+
+    it('SG14b-V-14: RECHAZADO sin motivo conserva su mensaje de siempre', async () => {
+      const h = armar();
+      await expect(
+        h.useCase.execute(
+          3,
+          { pronunciamiento: PronunciamientoSolicitudRenovacion.RECHAZADO },
+          lector,
+        ),
+      ).rejects.toMatchObject({
+        message:
+          'El motivo es obligatorio cuando el pronunciamiento es RECHAZADO.',
+      });
+    });
+
+    it('SG14b-V-15: la búsqueda incluye APLAZADA; un PATCH sobre una solicitud APLAZADA → 409 no está en el pleno', async () => {
+      const h = armar({
+        solicitud: { estado: EstadoSolicitudRenovacion.APLAZADA },
+      });
+      await expect(
+        h.useCase.execute(
+          3,
+          { pronunciamiento: PronunciamientoSolicitudRenovacion.APROBADO },
+          lector,
+        ),
+      ).rejects.toMatchObject({ message: MENSAJE_SOLICITUD_NO_EN_PLENO });
+      const [, params] = (h.qr.query as jest.Mock).mock.calls.find(
+        ([sql]: [string]) =>
+          sql.includes('FROM seguimiento.solicitudes_renovacion'),
+      ) as [string, unknown[]];
+      expect(params[1]).toContain(EstadoSolicitudRenovacion.APLAZADA);
+      expect(h.generateSchedule.execute).not.toHaveBeenCalled();
+    });
+  });
 });
 
 // Evita el aviso de referencia cruzada con NotFoundException al re-exportar.

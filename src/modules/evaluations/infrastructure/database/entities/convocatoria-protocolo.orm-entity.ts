@@ -55,6 +55,13 @@ export class ConvocatoriaProtocoloOrmEntity {
   @Column({ name: 'informe_entregado_id', type: 'integer', nullable: true })
   informeEntregadoId?: number | null;
 
+  /**
+   * TSK-016-SG14b (v1.7.57, decisión 137): FK a seguimiento.solicitudes_renovacion.id; solo en
+   * ítems SOLICITUD_RENOVACION (CHECK en la base). bigint: TypeORM lo devuelve como texto.
+   */
+  @Column({ name: 'solicitud_renovacion_id', type: 'bigint', nullable: true })
+  solicitudRenovacionId?: string | null;
+
   @Column({ name: 'orden', type: 'integer' })
   orden: number;
 

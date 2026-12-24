@@ -92,4 +92,11 @@ export const PARAMETROS_METADATA: Record<SystemParamKey, ParamMetadata> = {
     maximo: 90,
     alcance: 'FUTURO',
   },
+  // TSK-016-SG14b (v1.7.57, decisión 139).
+  plazo_prorroga_renovacion_dias: {
+    unidad: 'días',
+    minimo: 1,
+    maximo: 90,
+    alcance: 'FUTURO',
+  },
 };

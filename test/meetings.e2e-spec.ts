@@ -140,6 +140,7 @@ describe('Meetings E2E Suite - [TSK-009-010 / RF-09 / RF-15]', () => {
     findAssignedEvaluatorsForVersions: jest.fn().mockResolvedValue([]),
     findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
     findPendingFollowUpReports: jest.fn().mockResolvedValue([]),
+    findPendingRenewalRequests: jest.fn().mockResolvedValue([]),
     findFollowUpReportsForScheduling: jest.fn().mockResolvedValue([]),
     findFollowUpReviewerSources: jest.fn().mockResolvedValue([]),
   };

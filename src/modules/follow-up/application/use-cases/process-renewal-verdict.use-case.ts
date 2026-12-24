@@ -14,11 +14,13 @@ import { escapeHtml } from '../../../evaluations/application/services/omitted-ev
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import {
   EstadoSolicitudRenovacion,
+  MENSAJE_RENOVACION_MOTIVO_APLAZADO_REQUERIDO,
   MENSAJE_RENOVACION_MOTIVO_REQUERIDO,
   MENSAJE_RENOVACION_PRONUNCIAMIENTO_REPETIDO,
 } from '../../domain/solicitud-renovacion.enums';
 import {
   ProcessRenewalVerdictDto,
+  PRONUNCIAMIENTOS_CON_MOTIVO,
   PronunciamientoSolicitudRenovacion,
 } from '../dtos/process-renewal-verdict.dto';
 import { GenerateScheduleUseCase } from './generate-schedule.use-case';
@@ -38,12 +40,29 @@ export interface ProcessRenewalVerdictReader {
   permissions?: string[];
 }
 
+/** Estados que deja un pronunciamiento (TSK-016-SG14b: también APLAZADA). */
+type EstadoPronunciado =
+  | EstadoSolicitudRenovacion.APROBADA
+  | EstadoSolicitudRenovacion.RECHAZADA
+  | EstadoSolicitudRenovacion.APLAZADA;
+
+const PRONUNCIAMIENTO_POR_ESTADO: Record<
+  EstadoPronunciado,
+  PronunciamientoSolicitudRenovacion
+> = {
+  [EstadoSolicitudRenovacion.APROBADA]:
+    PronunciamientoSolicitudRenovacion.APROBADO,
+  [EstadoSolicitudRenovacion.RECHAZADA]:
+    PronunciamientoSolicitudRenovacion.RECHAZADO,
+  [EstadoSolicitudRenovacion.APLAZADA]:
+    PronunciamientoSolicitudRenovacion.APLAZADO,
+};
+
 export interface ProcessRenewalVerdictResult {
   id: number;
   protocoloId: number;
   versionId: number;
-  estado:
-    EstadoSolicitudRenovacion.APROBADA | EstadoSolicitudRenovacion.RECHAZADA;
+  estado: EstadoPronunciado;
   pronunciamiento: PronunciamientoSolicitudRenovacion;
   pronunciadaPor: number;
   fechaPronunciamiento: Date;
@@ -107,17 +126,18 @@ export class ProcessRenewalVerdictUseCase {
   ): Promise<ProcessRenewalVerdictResult> {
     this.assertPermisoPleno(reader);
     // El motivo es exigido por el DTO (class-validator) con 400 si falta.
-    if (
-      dto.pronunciamiento === PronunciamientoSolicitudRenovacion.RECHAZADO &&
-      !dto.motivo?.trim()
-    ) {
-      throw new ConflictException(MENSAJE_RENOVACION_MOTIVO_REQUERIDO);
+    const exigeMotivo = PRONUNCIAMIENTOS_CON_MOTIVO.includes(
+      dto.pronunciamiento,
+    );
+    if (exigeMotivo && !dto.motivo?.trim()) {
+      throw new ConflictException(
+        dto.pronunciamiento === PronunciamientoSolicitudRenovacion.APLAZADO
+          ? MENSAJE_RENOVACION_MOTIVO_APLAZADO_REQUERIDO
+          : MENSAJE_RENOVACION_MOTIVO_REQUERIDO,
+      );
     }
 
-    const motivo =
-      dto.pronunciamiento === PronunciamientoSolicitudRenovacion.RECHAZADO
-        ? (dto.motivo as string).trim()
-        : null;
+    const motivo = exigeMotivo ? (dto.motivo as string).trim() : null;
 
     const qr = this.dataSource.createQueryRunner();
     await qr.connect();
@@ -138,10 +158,13 @@ export class ProcessRenewalVerdictUseCase {
           { nuevaResolucionId, nuevaFechaVencimientoAprobacion },
         );
       } else {
+        // RECHAZADO o (TSK-016-SG14b, decisión 138) APLAZADO: no tocan vigencia ni protocolo.
         respuesta = await this.marcarSolicitud(
           qr,
           solicitud,
-          EstadoSolicitudRenovacion.RECHAZADA,
+          dto.pronunciamiento === PronunciamientoSolicitudRenovacion.APLAZADO
+            ? EstadoSolicitudRenovacion.APLAZADA
+            : EstadoSolicitudRenovacion.RECHAZADA,
           reader.id,
           motivo,
         );
@@ -193,7 +216,8 @@ export class ProcessRenewalVerdictUseCase {
     protocolId: number,
   ): Promise<SolicitudBloqueadaRow> {
     // Hay como máximo una solicitud viva por protocolo (índice único parcial de SG14 Paso 2a); si
-    // hay varias ya cerradas, se toma la más reciente en EN_PLENO.
+    // hay varias ya cerradas, se toma la más reciente en EN_PLENO. TSK-016-SG14b: APLAZADA también
+    // es viva; un PATCH sobre ella responde 409 (no está en el pleno), no 404.
     const [fila] = (await qr.query(
       `SELECT sr.id::text AS id,
               sr.protocolo_id,
@@ -212,6 +236,7 @@ export class ProcessRenewalVerdictUseCase {
           EstadoSolicitudRenovacion.SOLICITADA,
           EstadoSolicitudRenovacion.EN_PLENO,
           EstadoSolicitudRenovacion.APROBADA,
+          EstadoSolicitudRenovacion.APLAZADA,
         ],
       ],
     )) as SolicitudBloqueadaRow[];
@@ -221,7 +246,8 @@ export class ProcessRenewalVerdictUseCase {
     }
     const estado = fila.estado as EstadoSolicitudRenovacion;
     if (estado !== EstadoSolicitudRenovacion.EN_PLENO) {
-      // APROBADA o SOLICITADA caen aquí → 409 con mensaje específico cuando ya fue pronunciada.
+      // APROBADA, SOLICITADA o APLAZADA caen aquí → 409 con mensaje específico cuando ya fue
+      // aprobada.
       if (estado === EstadoSolicitudRenovacion.APROBADA) {
         throw new ConflictException(
           MENSAJE_RENOVACION_PRONUNCIAMIENTO_REPETIDO,
@@ -299,8 +325,7 @@ export class ProcessRenewalVerdictUseCase {
   private async marcarSolicitud(
     qr: QueryRunner,
     solicitud: SolicitudBloqueadaRow,
-    estado:
-      EstadoSolicitudRenovacion.APROBADA | EstadoSolicitudRenovacion.RECHAZADA,
+    estado: EstadoPronunciado,
     pronunciadaPor: number,
     motivo: string | null,
     extra?: {
@@ -325,10 +350,7 @@ export class ProcessRenewalVerdictUseCase {
       protocoloId: Number(solicitud.protocolo_id),
       versionId: Number(solicitud.version_id),
       estado,
-      pronunciamiento:
-        estado === EstadoSolicitudRenovacion.APROBADA
-          ? PronunciamientoSolicitudRenovacion.APROBADO
-          : PronunciamientoSolicitudRenovacion.RECHAZADO,
+      pronunciamiento: PRONUNCIAMIENTO_POR_ESTADO[estado],
       pronunciadaPor,
       fechaPronunciamiento: actualizada.fecha_pronunciamiento,
       pronunciamientoMotivo: motivo,
@@ -371,10 +393,16 @@ export class ProcessRenewalVerdictUseCase {
           `<b>Nueva fecha de vencimiento del aval:</b> ${escapeHtml(nuevaFecha)}</p>`,
       );
     } else {
+      const aplazada = respuesta.estado === EstadoSolicitudRenovacion.APLAZADA;
       partes.push(
         `<p><b>Protocolo:</b> ${escapeHtml(codigo)}<br>` +
-          `<b>Pronunciamiento:</b> Rechazado</p>`,
+          `<b>Pronunciamiento:</b> ${aplazada ? 'Aplazado' : 'Rechazado'}</p>`,
       );
+      if (aplazada) {
+        partes.push(
+          '<p>La solicitud volverá a tratarse en una próxima sesión del pleno. La Secretaría le informará si se otorga una prórroga del vencimiento del aval.</p>',
+        );
+      }
       if (respuesta.pronunciamientoMotivo) {
         partes.push(
           `<p><b>Motivo:</b><br>${escapeHtml(respuesta.pronunciamientoMotivo).replace(/\r?\n/g, '<br>')}</p>`,

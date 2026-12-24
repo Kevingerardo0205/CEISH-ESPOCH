@@ -76,6 +76,7 @@ const meetingRepositoryMock: IMeetingRepositoryPort = {
   findAssignedEvaluatorsForVersions: jest.fn().mockResolvedValue([]),
   findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
   findPendingFollowUpReports: jest.fn().mockResolvedValue([]),
+  findPendingRenewalRequests: jest.fn().mockResolvedValue([]),
   findFollowUpReportsForScheduling: jest.fn().mockResolvedValue([]),
   findFollowUpReviewerSources: jest.fn().mockResolvedValue([]),
 };

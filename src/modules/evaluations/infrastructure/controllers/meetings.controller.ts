@@ -36,6 +36,7 @@ import {
 import {
   PendingProtocolListResponseDto,
   PendingFollowUpReportListResponseDto,
+  PendingRenewalRequestListResponseDto,
 } from '../../application/dtos/response/pending-protocol.dto';
 import {
   MeetingPlaceDto,
@@ -49,6 +50,7 @@ import {
   toSummary,
   toPendingProtocol,
   toPendingFollowUpReport,
+  toPendingRenewalRequest,
   toNextMeeting,
 } from '../../application/mappers/meeting.mapper';
 import * as fs from 'fs';
@@ -267,6 +269,24 @@ export class MeetingsController {
     };
   }
 
+  /** TSK-016-SG14b (v1.7.57, decisión 136): candidatas para `renewalRequestIds`. */
+  @Get('pending-renewal-requests')
+  @Roles(RoleCode.SECRETARIA, RoleCode.PRESIDENTE)
+  @ApiOperation({
+    summary: 'Obtener solicitudes de renovación pendientes de agendar',
+    description:
+      'Lista las solicitudes de renovación SOLICITADA o APLAZADA con su fecha efectiva de vencimiento (la mayor entre el vencimiento del aval y el fin de sus prórrogas).',
+  })
+  @ApiOkResponse({ type: PendingRenewalRequestListResponseDto })
+  async getPendingRenewalRequests() {
+    const models = await this.meetingRepository.findPendingRenewalRequests();
+    return {
+      statusCode: HttpStatus.OK,
+      message: 'Solicitudes de renovación pendientes obtenidas exitosamente',
+      data: models.map(toPendingRenewalRequest),
+    };
+  }
+
   // ==========================================
   // MEETINGS CRUD
   // ==========================================
@@ -372,6 +392,7 @@ export class MeetingsController {
       locationId: dto.locationId,
       protocolVersionIds: dto.protocolVersionIds,
       followUpReportIds: dto.followUpReportIds,
+      renewalRequestIds: dto.renewalRequestIds,
     };
 
     const result = await this.createMeetingUseCase.execute(params);

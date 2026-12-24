@@ -76,3 +76,50 @@ export class PendingFollowUpReportListResponseDto {
   @ApiProperty({ type: () => [PendingFollowUpReportDto] })
   data!: PendingFollowUpReportDto[];
 }
+
+/** TSK-016-SG14b (v1.7.57, decisión 136) */
+export class PendingRenewalRequestDto {
+  @ApiProperty({ example: 12 })
+  solicitudRenovacionId!: number;
+
+  @ApiProperty({ example: 42 })
+  protocolId!: number;
+
+  @ApiProperty({ example: 'CEISH-042-2026', nullable: true })
+  ceishCode!: string | null;
+
+  @ApiProperty({ example: 'Estudio clínico fase II', nullable: true })
+  title!: string | null;
+
+  @ApiProperty({ example: 'Juan Pérez Torres', nullable: true })
+  investigatorName!: string | null;
+
+  @ApiProperty({ example: 'SOLICITADA', enum: ['SOLICITADA', 'APLAZADA'] })
+  estado!: string;
+
+  @ApiProperty({ example: '2026-11-15T14:00:00.000Z', nullable: true })
+  fechaSolicitud!: string | null;
+
+  @ApiProperty({ example: '2027-01-20' })
+  fechaVencimientoAprobacion!: string;
+
+  @ApiProperty({
+    example: '2027-02-04',
+    description:
+      'La mayor entre fechaVencimientoAprobacion y el fin de sus prórrogas.',
+  })
+  fechaVencimientoEfectiva!: string;
+}
+
+export class PendingRenewalRequestListResponseDto {
+  @ApiProperty({ example: 200 })
+  statusCode!: number;
+
+  @ApiProperty({
+    example: 'Solicitudes de renovación pendientes obtenidas exitosamente',
+  })
+  message!: string;
+
+  @ApiProperty({ type: () => [PendingRenewalRequestDto] })
+  data!: PendingRenewalRequestDto[];
+}

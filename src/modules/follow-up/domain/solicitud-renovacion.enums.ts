@@ -10,7 +10,23 @@ export enum EstadoSolicitudRenovacion {
   EN_PLENO = 'EN_PLENO',
   APROBADA = 'APROBADA',
   RECHAZADA = 'RECHAZADA',
+  /** TSK-016-SG14b (v1.7.57, decisión 138): el pleno aplazó el pronunciamiento. */
+  APLAZADA = 'APLAZADA',
 }
+
+/**
+ * TSK-016-SG14b (v1.7.57, decisión 134): estados desde los que la Secretaría puede llevar la
+ * solicitud a una convocatoria (pasa a EN_PLENO).
+ */
+export const ESTADOS_SOLICITUD_AGENDABLES: readonly EstadoSolicitudRenovacion[] =
+  [EstadoSolicitudRenovacion.SOLICITADA, EstadoSolicitudRenovacion.APLAZADA];
+
+/**
+ * TSK-016-SG14b (v1.7.57, decisión 140): estados en los que una prórroga vigente protege al
+ * protocolo del cron de RF-16.4 (la solicitud aplazada, también una vez re-agendada).
+ */
+export const ESTADOS_SOLICITUD_PROTEGIDOS_POR_PRORROGA: readonly EstadoSolicitudRenovacion[] =
+  [EstadoSolicitudRenovacion.APLAZADA, EstadoSolicitudRenovacion.EN_PLENO];
 
 /** Días calendario de la ventana de renovación por defecto (RF-16.1, decisión 124). */
 export const RENOVACION_VENTANA_DIAS = 60 as const;
@@ -30,6 +46,30 @@ export const MENSAJE_RENOVACION_VENTANA_PLENO_INVALIDA =
   'El pronunciamiento del pleno sobre la solicitud de renovación está fuera de la ventana permitida.';
 export const MENSAJE_RENOVACION_MOTIVO_REQUERIDO =
   'El motivo es obligatorio cuando el pronunciamiento es RECHAZADO.';
+/** TSK-016-SG14b (decisión 138). */
+export const MENSAJE_RENOVACION_MOTIVO_APLAZADO_REQUERIDO =
+  'El motivo es obligatorio cuando el pronunciamiento es APLAZADO.';
+/** TSK-016-SG14b (decisión 139): mensajes de 409 de la prórroga de vencimiento. */
+export const MENSAJE_PRORROGA_RENOVACION_NO_APLAZADA =
+  'Solo se puede otorgar una prórroga a una solicitud de renovación aplazada por el pleno.';
+export const MENSAJE_PRORROGA_RENOVACION_PROTOCOLO_VENCIDO =
+  'El protocolo ya está vencido sin renovación; no se puede otorgar una prórroga.';
+export const MENSAJE_PRORROGA_RENOVACION_FECHA_PASADA =
+  'La fecha de vencimiento vigente de la solicitud ya pasó; no se puede otorgar una prórroga.';
+
+/**
+ * TSK-016-SG14b (v1.7.57, decisiones 135 y 139): expresión SQL de la fecha efectiva de vencimiento
+ * de la solicitud `sr` = la mayor entre su `fecha_vencimiento_aprobacion` y el `fecha_fin` de sus
+ * prórrogas. Una sola fuente para la agenda del pleno, la prórroga y la lista de pendientes.
+ */
+export const SQL_FECHA_VENCIMIENTO_EFECTIVA = `GREATEST(
+  sr.fecha_vencimiento_aprobacion,
+  COALESCE(
+    (SELECT MAX(pr.fecha_fin) FROM seguimiento.prorrogas_renovacion pr
+      WHERE pr.solicitud_renovacion_id = sr.id),
+    sr.fecha_vencimiento_aprobacion
+  )
+)`;
 
 /**
  * Rótulo del ítem SOLICITUD_RENOVACION en la Sección III del PDF de la convocatoria

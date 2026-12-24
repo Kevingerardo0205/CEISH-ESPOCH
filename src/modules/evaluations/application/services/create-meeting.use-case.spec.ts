@@ -59,6 +59,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       findAssignedEvaluatorsForVersions: jest.fn().mockResolvedValue([]),
       findEvaluatorGroupsForVersions: jest.fn().mockResolvedValue([]),
       findPendingFollowUpReports: jest.fn().mockResolvedValue([]),
+      findPendingRenewalRequests: jest.fn().mockResolvedValue([]),
       findFollowUpReportsForScheduling: jest.fn().mockResolvedValue([]),
       findFollowUpReviewerSources: jest.fn().mockResolvedValue([]),
     };
@@ -522,6 +523,79 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
 
     await expect(useCase.execute(params)).rejects.toThrow(BadRequestException);
     expect(repositoryMock.saveMeetingWithAtomicNumber).not.toHaveBeenCalled();
+  });
+
+  describe('TSK-016-SG14b (v1.7.57, decisión 134): renewalRequestIds', () => {
+    const meetingDate = new Date('2026-10-15T09:00:00.000Z');
+    const savedEntity: MeetingEntity = {
+      id: 'meet-sg14b',
+      numeroConvocatoria: '003-2026',
+      anioLectivo: 2026,
+      tipoSession: SessionType.ORDINARIA,
+      fechaReunion: meetingDate,
+      fechaEntregaEvaluacion: new Date('2026-10-19T17:00:00.000Z'),
+      estado: ConvocatoriaStatus.PROGRAMADA,
+    };
+
+    it('(SG14b-U-01) ids repetidos → 400 SOLICITUDES_DUPLICADAS sin tocar el repositorio', async () => {
+      const error = await useCase
+        .execute({
+          sessionType: SessionType.ORDINARIA,
+          meetingDate,
+          renewalRequestIds: [5, 6, 5],
+        })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).message).toBe(
+        'SOLICITUDES_DUPLICADAS: Los siguientes IDs de solicitud de renovación están repetidos en el Orden del Día: 5.',
+      );
+      expect(repositoryMock.saveMeetingWithAtomicNumber).not.toHaveBeenCalled();
+    });
+
+    it('(SG14b-U-02) solo solicitudes de renovación → no es ORDEN_DEL_DIA_VACIO; el repositorio las recibe y no se validan protocolos', async () => {
+      repositoryMock.saveMeetingWithAtomicNumber.mockResolvedValue(savedEntity);
+
+      const result = await useCase.execute({
+        sessionType: SessionType.ORDINARIA,
+        meetingDate,
+        renewalRequestIds: [5, 6],
+      });
+
+      expect(result.meetingNumber).toBe('003-2026');
+      expect(repositoryMock.saveMeetingWithAtomicNumber).toHaveBeenCalledWith(
+        expect.objectContaining({ renewalRequestIds: [5, 6] }),
+        '2026',
+        expect.any(Date),
+      );
+      expect(
+        repositoryMock.findVersionsWithReviewDeadlinePending,
+      ).not.toHaveBeenCalled();
+      expect(
+        repositoryMock.findFollowUpReportsForScheduling,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('(SG14b-U-03) las tres listas vacías → 400 ORDEN_DEL_DIA_VACIO que menciona la solicitud de renovación', async () => {
+      const error = await useCase
+        .execute({
+          sessionType: SessionType.ORDINARIA,
+          meetingDate,
+          protocolVersionIds: [],
+          followUpReportIds: [],
+          renewalRequestIds: [],
+        })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).message).toContain(
+        'ORDEN_DEL_DIA_VACIO',
+      );
+      expect((error as BadRequestException).message).toContain(
+        'solicitud de renovación',
+      );
+      expect(repositoryMock.saveMeetingWithAtomicNumber).not.toHaveBeenCalled();
+    });
   });
 
   it('should throw BadRequestException when hard precedence constraint (evalDate <= meetingDate) is violated', async () => {

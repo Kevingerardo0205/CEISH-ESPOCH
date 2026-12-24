@@ -3,7 +3,7 @@
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, type QueryRunner } from 'typeorm';
 import {
   IMeetingRepositoryPort,
   CreateMeetingParams,
@@ -23,6 +23,7 @@ import {
   MeetingSummaryEntity,
   PendingProtocolEntity,
   PendingFollowUpReportEntity,
+  PendingRenewalRequestEntity,
   MeetingPlaceModel,
   MeetingPlaceFullModel,
   AgendaProtocolModel,
@@ -48,7 +49,10 @@ import {
   ACTIVE_ASSIGNMENT_STATES,
   AssignmentStatus,
 } from '../../domain/enums/assignment-status.enum';
-import { toCalendarDateString } from '../../../../shared/services/deadline-calculator.service';
+import {
+  toCalendarDateString,
+  toDayMonthYear,
+} from '../../../../shared/services/deadline-calculator.service';
 import {
   ENTREGA_EVALUACION_DIAS_HABILES_TRAS_REUNION,
   ENTREGA_EVALUACION_HORA_CORTE,
@@ -60,6 +64,17 @@ import {
   EstadoHitoSeguimiento,
   PronunciamientoInformeSeguimiento,
 } from '../../../follow-up/domain/agenda-entregable.enums';
+import {
+  EstadoSolicitudRenovacion,
+  ESTADOS_SOLICITUD_AGENDABLES,
+  SQL_FECHA_VENCIMIENTO_EFECTIVA,
+} from '../../../follow-up/domain/solicitud-renovacion.enums';
+
+/** TSK-016-SG14b (decisión 134): hitos que deben estar al día para agendar una renovación (RF-16.1). */
+const HITOS_INFORMES_AL_DIA = [
+  TipoHitoSeguimiento.INFORME_INICIO,
+  TipoHitoSeguimiento.INFORME_AVANCE,
+];
 
 /** Asignaciones activas de una versión (RF-12.7 c.2), movidas a dominio en TSK-015-N27-3. */
 const ACTIVE_ASSIGNMENT_STATES_SQL = ACTIVE_ASSIGNMENT_STATES.join(', ');
@@ -274,9 +289,13 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       itemTipo,
       informeEntregadoId: cp.informeEntregadoId ?? null,
       // TSK-016-SG14 (decisión 133): solo los ítems SOLICITUD_RENOVACION; los otros dos, null.
+      // TSK-016-SG14b (decisión 137): primero la columna del ítem (estable al re-agendar); si es
+      // NULL (filas de v1.7.56), el JOIN por convocatoria_protocolo_id.
       solicitudRenovacionId:
         itemTipo === ConvocatoriaItemTipo.SOLICITUD_RENOVACION
-          ? (solicitudes?.get(cp.id) ?? null)
+          ? cp.solicitudRenovacionId != null
+            ? Number(cp.solicitudRenovacionId)
+            : (solicitudes?.get(cp.id) ?? null)
           : null,
       tipoHito,
       numeroSecuencia: data?.numeroSecuencia ?? null,
@@ -469,6 +488,20 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
               );
             }
           }
+        }
+
+        // 4c. TSK-016-SG14b (v1.7.57, decisiones 134, 135 y 137): solicitudes de renovación
+        // (Sección III). Validación y escritura dentro de esta transacción, con FOR UPDATE sobre la
+        // solicitud; cualquier 404/409 revierte la convocatoria completa.
+        if (params.renewalRequestIds && params.renewalRequestIds.length > 0) {
+          await this.scheduleRenewalRequests(
+            queryRunner,
+            params.renewalRequestIds,
+            savedMeeting.id,
+            toCalendarDateString(params.meetingDate),
+            evalSubmissionDeadline,
+            order,
+          );
         }
 
         // 5. Propagar fecha_limite y fecha_limite_ts a las asignaciones ASSIGNED de los protocolos agendados
@@ -1240,5 +1273,154 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       fechaEntrega: toSafeDate(r.fecha_entrega as Date | null),
       investigatorName: r.investigator_name,
     }));
+  }
+
+  /**
+   * TSK-016-SG14b (v1.7.57, decisión 136): solicitudes de renovación SOLICITADA o APLAZADA de
+   * protocolos no eliminados, con la fecha efectiva de vencimiento (decisión 135).
+   */
+  async findPendingRenewalRequests(): Promise<PendingRenewalRequestEntity[]> {
+    const rows = await this.dataSource.query<
+      Array<{
+        solicitud_id: number;
+        protocolo_id: number;
+        ceish_code: string | null;
+        title: string | null;
+        investigator_name: string | null;
+        estado: string;
+        fecha_solicitud: Date | string | null;
+        fecha_vencimiento_aprobacion: string;
+        fecha_vencimiento_efectiva: string;
+      }>
+    >(
+      `SELECT sr.id::int                    AS solicitud_id,
+              sr.protocolo_id               AS protocolo_id,
+              p.codigo_ceish                AS ceish_code,
+              p.titulo                      AS title,
+              u.nombres_completos           AS investigator_name,
+              sr.estado                     AS estado,
+              sr.fecha_solicitud            AS fecha_solicitud,
+              to_char(sr.fecha_vencimiento_aprobacion, 'YYYY-MM-DD') AS fecha_vencimiento_aprobacion,
+              to_char(${SQL_FECHA_VENCIMIENTO_EFECTIVA}, 'YYYY-MM-DD') AS fecha_vencimiento_efectiva
+         FROM seguimiento.solicitudes_renovacion sr
+         JOIN public.protocolos p       ON p.id = sr.protocolo_id AND p.eliminado_en IS NULL
+         LEFT JOIN catalogos.usuarios u ON u.id = p.investigador_principal_id
+        WHERE sr.estado = ANY($1::text[])
+        ORDER BY fecha_vencimiento_efectiva ASC, sr.id ASC`,
+      [ESTADOS_SOLICITUD_AGENDABLES],
+    );
+    return rows.map((r) => ({
+      solicitudRenovacionId: Number(r.solicitud_id),
+      protocolId: Number(r.protocolo_id),
+      ceishCode: r.ceish_code,
+      title: r.title,
+      investigatorName: r.investigator_name,
+      estado: r.estado,
+      fechaSolicitud: toSafeDate(r.fecha_solicitud as Date | null),
+      fechaVencimientoAprobacion: r.fecha_vencimiento_aprobacion,
+      fechaVencimientoEfectiva: r.fecha_vencimiento_efectiva,
+    }));
+  }
+
+  /**
+   * TSK-016-SG14b (v1.7.57, decisiones 134, 135 y 137): agenda cada solicitud de renovación en la
+   * convocatoria, dentro de la transacción de `saveMeetingWithAtomicNumber`. Por solicitud:
+   * `SELECT … FOR UPDATE`; 404 si no existe; 409 si no está SOLICITADA o APLAZADA, si el protocolo
+   * tiene informes de inicio o avance VENCIDO (RF-16.2, misma regla que RF-16.1) o si la sesión es
+   * posterior a la fecha efectiva de vencimiento. Inserta el ítem SOLICITUD_RENOVACION con
+   * `solicitud_renovacion_id` y pasa la solicitud a EN_PLENO vinculándola al ítem.
+   * `fecha_plazo_normativo` (NOT NULL) recibe la fecha de entrega de la sesión, igual que los
+   * ítems INFORME_SEGUIMIENTO de la misma Sección III.
+   */
+  private async scheduleRenewalRequests(
+    queryRunner: QueryRunner,
+    solicitudIds: number[],
+    convocatoriaId: string,
+    fechaSesion: string,
+    evalSubmissionDeadline: Date,
+    primerOrden: number,
+  ): Promise<void> {
+    let order = primerOrden;
+    for (const solicitudId of solicitudIds) {
+      const [solicitud] = (await queryRunner.query(
+        `SELECT sr.id::text AS id,
+                sr.protocolo_id,
+                sr.estado,
+                to_char(${SQL_FECHA_VENCIMIENTO_EFECTIVA}, 'YYYY-MM-DD') AS fecha_efectiva
+           FROM seguimiento.solicitudes_renovacion sr
+          WHERE sr.id = $1
+            FOR UPDATE OF sr`,
+        [solicitudId],
+      )) as Array<{
+        id: string;
+        protocolo_id: number;
+        estado: string;
+        fecha_efectiva: string;
+      }>;
+      if (!solicitud) {
+        throw new NotFoundException(
+          `SOLICITUD_RENOVACION_NO_ENCONTRADA: La solicitud de renovación con ID ${solicitudId} no fue encontrada.`,
+        );
+      }
+      if (
+        !ESTADOS_SOLICITUD_AGENDABLES.includes(
+          solicitud.estado as EstadoSolicitudRenovacion,
+        )
+      ) {
+        throw new ConflictException(
+          `SOLICITUD_RENOVACION_NO_AGENDABLE: La solicitud de renovación con ID ${solicitudId} está en estado ${solicitud.estado}; solo se agendan solicitudes SOLICITADA o APLAZADA.`,
+        );
+      }
+      const vencidos = (await queryRunner.query(
+        `SELECT 1
+           FROM seguimiento.agenda_entregables
+          WHERE protocolo_id = $1
+            AND estado = $2
+            AND tipo_hito = ANY($3::text[])
+          LIMIT 1`,
+        [
+          solicitud.protocolo_id,
+          EstadoHitoSeguimiento.VENCIDO,
+          HITOS_INFORMES_AL_DIA,
+        ],
+      )) as unknown[];
+      if (vencidos.length > 0) {
+        throw new ConflictException(
+          `SOLICITUD_RENOVACION_INFORMES_VENCIDOS: El protocolo de la solicitud de renovación con ID ${solicitudId} tiene informes de seguimiento vencidos; no se puede agendar.`,
+        );
+      }
+      if (fechaSesion > solicitud.fecha_efectiva) {
+        throw new ConflictException(
+          `SESION_POSTERIOR_AL_VENCIMIENTO: La sesión del ${toDayMonthYear(fechaSesion)} es posterior al vencimiento del aval (${toDayMonthYear(solicitud.fecha_efectiva)}) de la solicitud de renovación con ID ${solicitudId}; elija una fecha de sesión anterior.`,
+        );
+      }
+
+      const cp = new ConvocatoriaProtocoloOrmEntity();
+      cp.convocatoriaId = convocatoriaId;
+      cp.itemTipo = ConvocatoriaItemTipo.SOLICITUD_RENOVACION;
+      cp.protocoloId = Number(solicitud.protocolo_id);
+      cp.solicitudRenovacionId = solicitud.id;
+      cp.fechaPlazoNormativo = evalSubmissionDeadline;
+      cp.orden = order++;
+      const savedCp = await queryRunner.manager.save(
+        ConvocatoriaProtocoloOrmEntity,
+        cp,
+      );
+
+      await queryRunner.query(
+        `UPDATE seguimiento.solicitudes_renovacion
+            SET estado = $2,
+                convocatoria_id = $3,
+                convocatoria_protocolo_id = $4,
+                updated_at = NOW()
+          WHERE id = $1`,
+        [
+          solicitud.id,
+          EstadoSolicitudRenovacion.EN_PLENO,
+          convocatoriaId,
+          savedCp.id,
+        ],
+      );
+    }
   }
 }
