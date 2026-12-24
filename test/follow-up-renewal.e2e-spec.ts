@@ -12,6 +12,8 @@
  * - RF-16.4: `DeliverableExpirationService.expireProtocolsWithoutRenewal` pasa a
  *   VENCIDO_SIN_RENOVACION (22) los protocolos vencidos sin renovación aprobada y bloquea la subida
  *   de informes de seguimiento (409).
+ * - RF-16.2 (v1.7.56, decisión 133): Sección III de la agenda del pleno — GET de la convocatoria y
+ *   PDF con el ítem SOLICITUD_RENOVACION (fila insertada por SQL: el enganche aún no existe).
  * Solo ceish_test_db.
  */
 
@@ -38,6 +40,8 @@ if (process.env.TEST_DB_PASSWORD)
   process.env.DB_PASSWORD = process.env.TEST_DB_PASSWORD;
 
 import { randomBytes, randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import * as bcrypt from 'bcrypt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
@@ -50,11 +54,14 @@ import { IEmailServicePort } from '../src/modules/notifications/domain/ports/ema
 import { AuditService } from '../src/modules/audit/application/services/audit.service';
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
 import { DeliverableExpirationService } from '../src/modules/follow-up/application/services/deliverable-expiration.service';
+import { PdfGeneratorService } from '../src/shared/utils/pdf-generator.service';
 
 const PREFIX = 'ZZ_TEST_SG14_';
 const EMAIL_DOMAIN = '@e2e-sg14.test';
 const TIPO_IO = 5;
 const ESTADO_APROBADO = 17;
+/** v1.7.56: prefijo de numero_convocatoria (varchar 20) de las convocatorias de prueba. */
+const NUM_PREFIX = 'ZZS14R';
 
 interface Escenario {
   protocoloId: number;
@@ -83,6 +90,14 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
     await ds.query(
       `DELETE FROM seguimiento.solicitudes_renovacion WHERE ${porProtocolo}`,
       [`${PREFIX}%`],
+    );
+    // v1.7.56: convocatorias de la Sección III (sus filas de convocatoria_protocolos caen en
+    // cascada), por prefijo de número o por contener protocolos de prueba.
+    await ds.query(
+      `DELETE FROM evaluacion.convocatorias WHERE numero_convocatoria LIKE $2
+          OR id IN (SELECT cp.convocatoria_id FROM evaluacion.convocatoria_protocolos cp
+                     WHERE cp.${porProtocolo})`,
+      [`${PREFIX}%`, `${NUM_PREFIX}%`],
     );
     await ds.query(
       `DELETE FROM seguimiento.informes_entregados WHERE ${porProtocolo}`,
@@ -296,10 +311,17 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
            (SELECT count(*)::int FROM public.protocolos WHERE titulo LIKE $1) AS protocolos,
            (SELECT count(*)::int FROM catalogos.usuarios WHERE email_institucional LIKE $2) AS usuarios,
            (SELECT count(*)::int FROM seguimiento.solicitudes_renovacion sr
-              JOIN public.protocolos p ON p.id = sr.protocolo_id WHERE p.titulo LIKE $1) AS solicitudes`,
-        [`${PREFIX}%`, `%${EMAIL_DOMAIN}`],
+              JOIN public.protocolos p ON p.id = sr.protocolo_id WHERE p.titulo LIKE $1) AS solicitudes,
+           (SELECT count(*)::int FROM evaluacion.convocatorias
+              WHERE numero_convocatoria LIKE $3) AS convocatorias`,
+        [`${PREFIX}%`, `%${EMAIL_DOMAIN}`, `${NUM_PREFIX}%`],
       );
-      expect(r).toEqual({ protocolos: 0, usuarios: 0, solicitudes: 0 });
+      expect(r).toEqual({
+        protocolos: 0,
+        usuarios: 0,
+        solicitudes: 0,
+        convocatorias: 0,
+      });
     }
     await app?.close();
   });
@@ -840,6 +862,235 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
 
       expect(await estadoDe(e.protocoloId)).toBe(ESTADO_APROBADO);
       expect(auditoriasVencido(e.protocoloId)).toHaveLength(0);
+    });
+  });
+
+  /**
+   * v1.7.56 (decisión 133): Sección III de la agenda del pleno. El enganche de RF-16.2 que agenda
+   * la solicitud todavía no existe, así que la convocatoria y sus tres ítems (PROTOCOLO,
+   * INFORME_SEGUIMIENTO y SOLICITUD_RENOVACION) se insertan por SQL. Fecha de reunión en 2096
+   * para no ser «la próxima reunión» de otras suites.
+   */
+  describe('Sección III de la agenda del pleno (RF-16.2, v1.7.56)', () => {
+    let convocatoriaId: string;
+    let numero: string;
+    let solicitudId: number;
+    let informeId: number;
+    let cpSolicitudId: string;
+    let protocolo: Escenario;
+    let informe: Escenario;
+    let renovacion: Escenario;
+
+    const rutaPdf = (): string =>
+      path.resolve(
+        process.cwd(),
+        'uploads',
+        'convocatorias',
+        `convocatoria-${numero}-orden-del-dia.pdf`,
+      );
+    const borrarPdf = (): void => {
+      if (numero && fs.existsSync(rutaPdf())) fs.unlinkSync(rutaPdf());
+    };
+
+    async function insertarItem(fila: {
+      itemTipo: string;
+      protocoloId: number;
+      versionId: number | null;
+      informeEntregadoId: number | null;
+      orden: number;
+    }): Promise<string> {
+      const [row] = await ds.query(
+        `INSERT INTO evaluacion.convocatoria_protocolos
+           (convocatoria_id, item_tipo, protocolo_id, version_id, informe_entregado_id,
+            orden, fecha_plazo_normativo)
+         VALUES ($1, $2, $3, $4, $5, $6, NOW()) RETURNING id`,
+        [
+          convocatoriaId,
+          fila.itemTipo,
+          fila.protocoloId,
+          fila.versionId,
+          fila.informeEntregadoId,
+          fila.orden,
+        ],
+      );
+      return row.id as string;
+    }
+
+    beforeAll(async () => {
+      numero = `${NUM_PREFIX}${randomBytes(4).toString('hex')}`;
+      const [c] = await ds.query(
+        `INSERT INTO evaluacion.convocatorias (numero_convocatoria, fecha_reunion)
+         VALUES ($1, '2096-03-10T15:00:00Z') RETURNING id`,
+        [numero],
+      );
+      convocatoriaId = c.id as string;
+
+      protocolo = await crearProtocoloYVersion('agenda-prot', dueñoId, 30);
+      informe = await crearProtocoloYVersion('agenda-inf', dueñoId, 30);
+      renovacion = await crearProtocoloYVersion('agenda-ren', dueñoId, 30);
+
+      const hitoId = await crearHito(
+        informe.protocoloId,
+        'INFORME_AVANCE',
+        1,
+        'PRESENTADO',
+      );
+      const [ie] = await ds.query(
+        `INSERT INTO seguimiento.informes_entregados
+           (agenda_entregable_id, protocolo_id, subido_por, ruta_archivo)
+         VALUES ($1, $2, $3, $4) RETURNING id`,
+        [
+          hitoId,
+          informe.protocoloId,
+          dueñoId,
+          `protocols/${informe.protocoloId}/follow-up/${hitoId}/informe.pdf`,
+        ],
+      );
+      informeId = Number(ie.id);
+
+      await insertarItem({
+        itemTipo: 'PROTOCOLO',
+        protocoloId: protocolo.protocoloId,
+        versionId: protocolo.versionId,
+        informeEntregadoId: null,
+        orden: 1,
+      });
+      await insertarItem({
+        itemTipo: 'INFORME_SEGUIMIENTO',
+        protocoloId: informe.protocoloId,
+        versionId: null,
+        informeEntregadoId: informeId,
+        orden: 2,
+      });
+      cpSolicitudId = await insertarItem({
+        itemTipo: 'SOLICITUD_RENOVACION',
+        protocoloId: renovacion.protocoloId,
+        versionId: null,
+        informeEntregadoId: null,
+        orden: 3,
+      });
+
+      const [{ fecha }] = await ds.query(
+        `SELECT to_char(fecha_vencimiento_aprobacion, 'YYYY-MM-DD') AS fecha
+           FROM resolucion.resoluciones WHERE protocolo_id = $1`,
+        [renovacion.protocoloId],
+      );
+      const [sr] = await ds.query(
+        `INSERT INTO seguimiento.solicitudes_renovacion
+           (protocolo_id, version_id, solicitada_por, archivo_anexo25_clave, estado,
+            fecha_vencimiento_aprobacion, convocatoria_id, convocatoria_protocolo_id)
+         VALUES ($1, $2, $3, $4, 'EN_PLENO', $5::date, $6, $7) RETURNING id`,
+        [
+          renovacion.protocoloId,
+          renovacion.versionId,
+          dueñoId,
+          renovacion.clave,
+          fecha,
+          convocatoriaId,
+          cpSolicitudId,
+        ],
+      );
+      solicitudId = Number(sr.id);
+      borrarPdf();
+    });
+
+    afterAll(() => {
+      borrarPdf();
+    });
+
+    it('GET /evaluations/meetings/:id devuelve el ítem SOLICITUD_RENOVACION con su solicitudRenovacionId; PROTOCOLO e INFORME_SEGUIMIENTO sin cambios', async () => {
+      const res = await api()
+        .get(`/api/evaluations/meetings/${convocatoriaId}`)
+        .set('Authorization', `Bearer ${secretariaToken}`);
+      expect(res.status).toBe(200);
+      const data = res.body?.data?.data ?? res.body?.data;
+      expect(data.protocolCount).toBe(1);
+      expect(data.informesCount).toBe(1);
+      const items: Array<Record<string, unknown>> = data.protocols;
+      expect(items.map((i) => i.itemTipo)).toEqual([
+        'PROTOCOLO',
+        'INFORME_SEGUIMIENTO',
+        'SOLICITUD_RENOVACION',
+      ]);
+      expect(items[0]).toMatchObject({
+        protocolId: protocolo.protocoloId,
+        versionId: protocolo.versionId,
+        informeEntregadoId: null,
+        solicitudRenovacionId: null,
+      });
+      expect(items[1]).toMatchObject({
+        protocolId: informe.protocoloId,
+        versionId: null,
+        informeEntregadoId: informeId,
+        tipoHito: 'INFORME_AVANCE',
+        numeroSecuencia: 1,
+        solicitudRenovacionId: null,
+      });
+      expect(items[2]).toMatchObject({
+        convocatoriaProtocoloId: cpSolicitudId,
+        protocolId: renovacion.protocoloId,
+        versionId: null,
+        informeEntregadoId: null,
+        solicitudRenovacionId: solicitudId,
+        title: `${PREFIX}agenda-ren`,
+        investigatorName: `${PREFIX}DUEÑO`,
+        tipoHito: null,
+      });
+    });
+
+    it('el PDF de la convocatoria lista la solicitud en la Sección III con su propio rótulo; protocolos e informes sin cambios', async () => {
+      borrarPdf();
+      const spy = jest.spyOn(PdfGeneratorService.prototype, 'generateCallPdf');
+      try {
+        const res = await api()
+          .get(`/api/evaluations/meetings/${convocatoriaId}/pdf`)
+          .set('Authorization', `Bearer ${secretariaToken}`)
+          .buffer(true)
+          .parse((r, cb) => {
+            const partes: Buffer[] = [];
+            r.on('data', (d: Buffer) => partes.push(d));
+            r.on('end', () => cb(null, Buffer.concat(partes)));
+          });
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toMatch(/application\/pdf/);
+        expect((res.body as Buffer).subarray(0, 5).toString('ascii')).toBe(
+          '%PDF-',
+        );
+        expect(spy).toHaveBeenCalledTimes(1);
+        const arg = spy.mock.calls[0][0];
+        expect(arg.protocols.map((p) => p.title)).toEqual([
+          `${PREFIX}agenda-prot`,
+        ]);
+        expect(arg.informes).toEqual([
+          {
+            ceishCode: `PROT-${informe.protocoloId}`,
+            title: `${PREFIX}agenda-inf`,
+            investigatorName: `${PREFIX}DUEÑO`,
+            informeLabel: 'Informe periódico de avance n.º 1',
+          },
+          {
+            ceishCode: `PROT-${renovacion.protocoloId}`,
+            title: `${PREFIX}agenda-ren`,
+            investigatorName: `${PREFIX}DUEÑO`,
+            informeLabel: 'Solicitud de renovación del aval (Anexo 25)',
+          },
+        ]);
+      } finally {
+        spy.mockRestore();
+        borrarPdf();
+      }
+    });
+
+    it('ck_cp_item_coherencia (migración 024): SOLICITUD_RENOVACION con version_id → rechazado', async () => {
+      await expect(
+        insertarItem({
+          itemTipo: 'SOLICITUD_RENOVACION',
+          protocoloId: renovacion.protocoloId,
+          versionId: renovacion.versionId,
+          informeEntregadoId: null,
+          orden: 4,
+        }),
+      ).rejects.toThrow(/ck_cp_item_coherencia/);
     });
   });
 });

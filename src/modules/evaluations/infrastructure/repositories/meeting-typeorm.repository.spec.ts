@@ -228,6 +228,134 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
           'CIERRE_DEFINITIVO',
         ]);
       });
+
+      it('TSK-016-SG14: sin ítems SOLICITUD_RENOVACION no consulta solicitudes_renovacion y solicitudRenovacionId queda en null', async () => {
+        const { ds, query } = crearDs();
+        const result = await new MeetingTypeOrmRepository(ds).findById(
+          MEETING_ID,
+        );
+        expect(result!.protocols.map((p) => p.solicitudRenovacionId)).toEqual([
+          null,
+          null,
+          null,
+          null,
+        ]);
+        expect(
+          query.mock.calls.some(([sql]) =>
+            sql.includes('solicitudes_renovacion'),
+          ),
+        ).toBe(false);
+      });
+    });
+
+    describe('TSK-016-SG14 (v1.7.56, decisión 133): ítem SOLICITUD_RENOVACION', () => {
+      const MEETING_ID = 'aabbccdd-0000-0000-0000-0000000014a1';
+      const items = [
+        {
+          id: 'cp-p',
+          orden: 1,
+          itemTipo: 'PROTOCOLO',
+          protocoloId: 1,
+          versionId: 11,
+        },
+        {
+          id: 'cp-i',
+          orden: 2,
+          itemTipo: 'INFORME_SEGUIMIENTO',
+          protocoloId: 2,
+          informeEntregadoId: 70,
+        },
+        {
+          id: 'cp-r1',
+          orden: 3,
+          itemTipo: 'SOLICITUD_RENOVACION',
+          protocoloId: 3,
+          protocolo: {
+            ceishCode: 'CEISH-2026-003',
+            title: 'Renovación',
+            principalInvestigator: { fullName: 'Investigador R' },
+          },
+        },
+        {
+          id: 'cp-r2',
+          orden: 4,
+          itemTipo: 'SOLICITUD_RENOVACION',
+          protocoloId: 4,
+        },
+      ];
+      const crearDs = () => {
+        const query = jest
+          .fn<Promise<unknown[]>, [string, unknown[]]>()
+          .mockImplementation((sql: string) =>
+            Promise.resolve(
+              sql.includes('solicitudes_renovacion')
+                ? [{ convocatoria_protocolo_id: 'cp-r1', solicitud_id: 9 }]
+                : [],
+            ),
+          );
+        const ds = {
+          getRepository: jest.fn().mockReturnValue({
+            findOne: jest.fn().mockResolvedValue({
+              id: MEETING_ID,
+              numeroConvocatoria: '001-2096',
+              tipoSession: 'ORDINARIA',
+              fechaReunion: null,
+              fechaEntregaEvaluacion: null,
+              estado: 'PROGRAMADA',
+              lugar: null,
+              convocatoriaProtocolos: items,
+            }),
+          }),
+          query,
+        } as unknown as DataSource;
+        return { ds, query };
+      };
+
+      it('trae solicitudRenovacionId por JOIN con convocatoria_protocolo_id; los otros dos tipos quedan en null', async () => {
+        const { ds, query } = crearDs();
+        const result = await new MeetingTypeOrmRepository(ds).findById(
+          MEETING_ID,
+        );
+        expect(result!.protocols.map((p) => p.itemTipo)).toEqual([
+          ConvocatoriaItemTipo.PROTOCOLO,
+          ConvocatoriaItemTipo.INFORME_SEGUIMIENTO,
+          ConvocatoriaItemTipo.SOLICITUD_RENOVACION,
+          ConvocatoriaItemTipo.SOLICITUD_RENOVACION,
+        ]);
+        // cp-r2 no tiene solicitud vinculada → null.
+        expect(result!.protocols.map((p) => p.solicitudRenovacionId)).toEqual([
+          null,
+          null,
+          9,
+          null,
+        ]);
+        expect(result!.protocols[2]).toMatchObject({
+          protocolId: 3,
+          ceishCode: 'CEISH-2026-003',
+          investigatorName: 'Investigador R',
+          informeEntregadoId: null,
+          versionId: null,
+        });
+        const [sql, params] = query.mock.calls.find(([s]) =>
+          s.includes('solicitudes_renovacion'),
+        )!;
+        expect(sql).toContain(
+          'JOIN seguimiento.solicitudes_renovacion sr ON sr.convocatoria_protocolo_id = cp.id',
+        );
+        expect(params).toEqual([
+          ['cp-r1', 'cp-r2'],
+          ConvocatoriaItemTipo.SOLICITUD_RENOVACION,
+        ]);
+      });
+
+      it('los conteos de PROTOCOLO e INFORME_SEGUIMIENTO no incluyen las solicitudes', async () => {
+        const { ds } = crearDs();
+        const result = await new MeetingTypeOrmRepository(ds).findById(
+          MEETING_ID,
+        );
+        expect(result!.protocolCount).toBe(1);
+        expect(result!.informesCount).toBe(1);
+      });
     });
   });
 

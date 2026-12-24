@@ -32,6 +32,7 @@ function toAgendaItem(item: AgendaProtocolModel): AgendaProtocolDto {
     normativeDeadline: item.normativeDeadline?.toISOString() ?? null,
     itemTipo: item.itemTipo ?? null,
     informeEntregadoId: item.informeEntregadoId ?? null,
+    solicitudRenovacionId: item.solicitudRenovacionId ?? null,
     tipoHito: item.tipoHito ?? null,
     numeroSecuencia: item.numeroSecuencia ?? null,
     tipoPuntoAgenda: item.tipoPuntoAgenda ?? null,

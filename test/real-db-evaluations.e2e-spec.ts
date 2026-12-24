@@ -1612,6 +1612,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
           // y tipoPuntoAgenda a cada ítem (spec v1.7.36, decisión 44).
           // TSK-016-SG09b: convocatoriaProtocoloId (spec v1.7.45, decisión 84).
           // TSK-016-SG09c: pronunciamiento, fechaPronunciamiento, observacionesPleno (v1.7.46, decisión 85).
+          // TSK-016-SG14: solicitudRenovacionId (v1.7.56, decisión 133; null en PROTOCOLO).
           expect(protoKeys).toEqual([
             'ceishCode',
             'convocatoriaProtocoloId',
@@ -1626,6 +1627,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
             'pronunciamiento',
             'protocolId',
             'revisionesResumen',
+            'solicitudRenovacionId',
             'studyType',
             'tipoHito',
             'tipoPuntoAgenda',
@@ -1633,6 +1635,7 @@ describe('Real Database Production E2E Tests (ceish_test_db on localhost:3100)',
             'versionId',
             'versionNumber',
           ]);
+          expect(proto.solicitudRenovacionId).toBeNull();
 
           // versionId === 991 (el que se agendó)
           expect(proto.versionId).toBe(991);

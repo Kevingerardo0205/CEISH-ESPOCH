@@ -68,6 +68,13 @@ export class AgendaProtocolDto {
   @ApiProperty({ example: 7, nullable: true })
   informeEntregadoId!: number | null;
 
+  /**
+   * TSK-016-SG14 (v1.7.56, decisión 133): id de seguimiento.solicitudes_renovacion de un ítem
+   * SOLICITUD_RENOVACION; null para PROTOCOLO e INFORME_SEGUIMIENTO.
+   */
+  @ApiProperty({ example: 3, nullable: true })
+  solicitudRenovacionId!: number | null;
+
   @ApiProperty({ example: 'INFORME_AVANCE', nullable: true })
   tipoHito!: string | null;
 

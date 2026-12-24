@@ -51,10 +51,15 @@ export interface AgendaProtocolModel {
   studyType: string | null;
   investigatorName: string | null;
   normativeDeadline: Date | null;
-  /** TSK-016-SG08b: clase de ítem (PROTOCOLO | INFORME_SEGUIMIENTO). */
+  /** TSK-016-SG08b: clase de ítem (PROTOCOLO | INFORME_SEGUIMIENTO | SOLICITUD_RENOVACION). */
   itemTipo: ConvocatoriaItemTipo;
   /** TSK-016-SG08b: id de informes_entregados; null para ítems PROTOCOLO. */
   informeEntregadoId: number | null;
+  /**
+   * TSK-016-SG14 (v1.7.56, decisión 133): id de seguimiento.solicitudes_renovacion vinculada al
+   * ítem por convocatoria_protocolo_id; null para PROTOCOLO e INFORME_SEGUIMIENTO.
+   */
+  solicitudRenovacionId: number | null;
   /** TSK-016-SG08b: INFORME_INICIO | INFORME_AVANCE | INFORME_FINAL; null para PROTOCOLO. */
   tipoHito: string | null;
   /** TSK-016-SG08b: número de secuencia del hito; null para PROTOCOLO. */

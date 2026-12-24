@@ -248,6 +248,7 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
     cp: ConvocatoriaProtocoloOrmEntity,
     informeData?: Map<number, InformeHito>,
     revisiones?: Map<number, RevisionesResumenModel>,
+    solicitudes?: Map<string, number>,
   ): AgendaProtocolModel {
     const itemTipo = cp.itemTipo ?? ConvocatoriaItemTipo.PROTOCOLO;
     const data =
@@ -272,6 +273,11 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       normativeDeadline: toSafeDate(cp.fechaPlazoNormativo),
       itemTipo,
       informeEntregadoId: cp.informeEntregadoId ?? null,
+      // TSK-016-SG14 (decisión 133): solo los ítems SOLICITUD_RENOVACION; los otros dos, null.
+      solicitudRenovacionId:
+        itemTipo === ConvocatoriaItemTipo.SOLICITUD_RENOVACION
+          ? (solicitudes?.get(cp.id) ?? null)
+          : null,
       tipoHito,
       numeroSecuencia: data?.numeroSecuencia ?? null,
       tipoPuntoAgenda: tipoPuntoAgenda ?? null,
@@ -694,6 +700,9 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
     const revisiones = options?.withReviewSummary
       ? await this.findRevisionesResumen(orm.id)
       : undefined;
+    const solicitudes = await this.findSolicitudesRenovacionForAgenda(
+      orm.convocatoriaProtocolos ?? [],
+    );
     return {
       id: orm.id,
       meetingNumber: orm.numeroConvocatoria,
@@ -712,7 +721,7 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
         ConvocatoriaItemTipo.INFORME_SEGUIMIENTO,
       ),
       protocols: (orm.convocatoriaProtocolos ?? []).map((cp) =>
-        this.mapAgendaItem(cp, informeData, revisiones),
+        this.mapAgendaItem(cp, informeData, revisiones, solicitudes),
       ),
     };
   }
@@ -779,6 +788,35 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
       items
         .map((cp) => cp.informeEntregadoId)
         .filter((id): id is number => id != null),
+    );
+  }
+
+  /**
+   * TSK-016-SG14 (v1.7.56, decisión 133): solicitud de renovación de cada ítem
+   * SOLICITUD_RENOVACION, por convocatoria_protocolo_id, en una sola consulta. Sin ítems de ese
+   * tipo no consulta. Si hubiera más de una solicitud por ítem, toma la de id mayor.
+   */
+  private async findSolicitudesRenovacionForAgenda(
+    items: ConvocatoriaProtocoloOrmEntity[],
+  ): Promise<Map<string, number>> {
+    const ids = items
+      .filter((cp) => cp.itemTipo === ConvocatoriaItemTipo.SOLICITUD_RENOVACION)
+      .map((cp) => cp.id);
+    if (!ids.length) return new Map();
+    const rows = await this.dataSource.query<
+      Array<{ convocatoria_protocolo_id: string; solicitud_id: number }>
+    >(
+      `SELECT DISTINCT ON (cp.id)
+              cp.id AS convocatoria_protocolo_id, sr.id::int AS solicitud_id
+         FROM evaluacion.convocatoria_protocolos cp
+         JOIN seguimiento.solicitudes_renovacion sr ON sr.convocatoria_protocolo_id = cp.id
+        WHERE cp.id = ANY($1::uuid[])
+          AND cp.item_tipo = $2
+        ORDER BY cp.id, sr.id DESC`,
+      [ids, ConvocatoriaItemTipo.SOLICITUD_RENOVACION],
+    );
+    return new Map(
+      rows.map((r) => [r.convocatoria_protocolo_id, Number(r.solicitud_id)]),
     );
   }
 

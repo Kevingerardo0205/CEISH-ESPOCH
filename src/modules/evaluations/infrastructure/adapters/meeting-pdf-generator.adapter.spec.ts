@@ -199,6 +199,78 @@ describe('MeetingPdfGeneratorAdapter (TSK-009-007)', () => {
     ]);
   });
 
+  it('TSK-016-SG14: SOLICITUD_RENOVACION va a la Sección III con su propio rótulo, en el orden del día, sin tocar informes ni protocolos', async () => {
+    convocatoriaRepoMock.findOne.mockResolvedValue({
+      id: 'meet-006',
+      numeroConvocatoria: '006-2026',
+      tipoSession: 'ORDINARIA',
+      fechaReunion: new Date('2026-09-10T14:00:00.000Z'),
+      lugar: null,
+      ordenDiaPdfPath: null,
+    });
+    itemsRepoMock.find.mockResolvedValue([
+      {
+        id: 'item-p',
+        protocoloId: 101,
+        itemTipo: 'PROTOCOLO',
+        orden: 1,
+        protocolo: { ceishCode: 'CEISH-2026-101', title: 'P' },
+      },
+      {
+        id: 'item-i',
+        protocoloId: 302,
+        itemTipo: 'INFORME_SEGUIMIENTO',
+        informeEntregadoId: 81,
+        orden: 2,
+        protocolo: {
+          ceishCode: 'CEISH-2026-302',
+          title: 'Seguimiento',
+          principalInvestigator: { fullName: 'Investigador A' },
+        },
+      },
+      {
+        id: 'item-r',
+        protocoloId: 403,
+        itemTipo: 'SOLICITUD_RENOVACION',
+        orden: 3,
+        protocolo: {
+          ceishCode: 'CEISH-2026-403',
+          title: 'Renovación',
+          principalInvestigator: { fullName: 'Investigador B' },
+        },
+      },
+    ]);
+    dataSourceMock.query.mockResolvedValue([
+      { id: 81, tipo_hito: 'INFORME_AVANCE', numero_secuencia: 1 },
+    ]);
+
+    await adapter.generateAgendaPdf('meet-006');
+
+    // La solicitud no se consulta como informe.
+    expect(dataSourceMock.query.mock.calls[0][1]).toEqual([[81]]);
+    const callArg = pdfGeneratorMock.generateCallPdf.mock.calls[0][0] as {
+      protocols: Array<{ ceishCode: string }>;
+      informes: unknown[];
+    };
+    expect(callArg.protocols.map((p) => p.ceishCode)).toEqual([
+      'CEISH-2026-101',
+    ]);
+    expect(callArg.informes).toEqual([
+      {
+        ceishCode: 'CEISH-2026-302',
+        title: 'Seguimiento',
+        investigatorName: 'Investigador A',
+        informeLabel: 'Informe periódico de avance n.º 1',
+      },
+      {
+        ceishCode: 'CEISH-2026-403',
+        title: 'Renovación',
+        investigatorName: 'Investigador B',
+        informeLabel: 'Solicitud de renovación del aval (Anexo 25)',
+      },
+    ]);
+  });
+
   it('should pass date=null and time="Por definir" when fechaReunion is null', async () => {
     convocatoriaRepoMock.findOne.mockResolvedValue({
       id: 'meet-002',
