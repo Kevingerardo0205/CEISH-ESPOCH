@@ -122,6 +122,7 @@ describe('meeting.mapper', () => {
           normativeDeadline: NORMATIVE_DATE,
           itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
           informeEntregadoId: null,
+          solicitudRenovacionId: null,
           tipoHito: null,
           numeroSecuencia: null,
           tipoPuntoAgenda: null,
@@ -143,6 +144,7 @@ describe('meeting.mapper', () => {
           normativeDeadline: null,
           itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
           informeEntregadoId: null,
+          solicitudRenovacionId: null,
           tipoHito: null,
           numeroSecuencia: null,
           tipoPuntoAgenda: null,
@@ -221,6 +223,8 @@ describe('meeting.mapper', () => {
         'pronunciamiento',
         'protocolId',
         'revisionesResumen',
+        // TSK-016-SG14 (v1.7.56, decisión 133): campo aditivo.
+        'solicitudRenovacionId',
         'studyType',
         'tipoHito',
         'tipoPuntoAgenda',
@@ -248,6 +252,7 @@ describe('meeting.mapper', () => {
             normativeDeadline: null,
             itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
             informeEntregadoId: null,
+            solicitudRenovacionId: null,
             tipoHito: null,
             numeroSecuencia: null,
             tipoPuntoAgenda: null,
@@ -269,6 +274,7 @@ describe('meeting.mapper', () => {
             normativeDeadline: null,
             itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
             informeEntregadoId: null,
+            solicitudRenovacionId: null,
             tipoHito: null,
             numeroSecuencia: null,
             tipoPuntoAgenda: null,
@@ -290,6 +296,7 @@ describe('meeting.mapper', () => {
             normativeDeadline: null,
             itemTipo: ConvocatoriaItemTipo.PROTOCOLO,
             informeEntregadoId: null,
+            solicitudRenovacionId: null,
             tipoHito: null,
             numeroSecuencia: null,
             tipoPuntoAgenda: null,
@@ -308,6 +315,28 @@ describe('meeting.mapper', () => {
         'item-2',
         'item-3',
       ]);
+    });
+
+    it('TSK-016-SG14: ítem SOLICITUD_RENOVACION conserva itemTipo y solicitudRenovacionId; PROTOCOLO sigue en null', () => {
+      const dto = toDetail({
+        ...model,
+        protocols: [
+          model.protocols[0],
+          {
+            ...model.protocols[1],
+            itemTipo: ConvocatoriaItemTipo.SOLICITUD_RENOVACION,
+            protocolId: 42,
+            solicitudRenovacionId: 9,
+          },
+        ],
+      });
+      expect(dto.protocols[0].itemTipo).toBe(ConvocatoriaItemTipo.PROTOCOLO);
+      expect(dto.protocols[0].solicitudRenovacionId).toBeNull();
+      expect(dto.protocols[1].itemTipo).toBe(
+        ConvocatoriaItemTipo.SOLICITUD_RENOVACION,
+      );
+      expect(dto.protocols[1].solicitudRenovacionId).toBe(9);
+      expect(dto.protocols[1].informeEntregadoId).toBeNull();
     });
 
     it('pasa revisionesResumen del ítem sin modificarlo (TSK-016-SG08e)', () => {

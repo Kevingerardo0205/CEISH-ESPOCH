@@ -5,6 +5,7 @@ import { PdfGeneratorService } from '../../../../shared/utils/pdf-generator.serv
 import { meetingPdfUrl } from '../../../../shared/utils/meeting-pdf-url.helper';
 import { ConvocatoriaItemTipo } from '../../../../shared/enums/agenda-section.enum';
 import { etiquetaInformeSeguimiento } from '../../../follow-up/domain/agenda-entregable.enums';
+import { ETIQUETA_SOLICITUD_RENOVACION_AGENDA } from '../../../follow-up/domain/solicitud-renovacion.enums';
 import { ConvocatoriaOrmEntity } from '../database/entities/convocatoria.orm-entity';
 import { ConvocatoriaProtocoloOrmEntity } from '../database/entities/convocatoria-protocolo.orm-entity';
 import { findInformeHitos } from '../repositories/meeting-typeorm.repository';
@@ -55,25 +56,34 @@ export class MeetingPdfGeneratorAdapter implements IMeetingPdfGeneratorPort {
       }));
 
     // TSK-016-SG08e (decisión 62): Sección III con los ítems INFORME_SEGUIMIENTO.
-    const informeItems = agendaItems.filter(
+    // TSK-016-SG14 (v1.7.56, decisión 133): también los SOLICITUD_RENOVACION, con su propio
+    // rótulo, en el orden de la agenda.
+    const esInforme = (item: ConvocatoriaProtocoloOrmEntity): boolean =>
+      item.itemTipo === ConvocatoriaItemTipo.INFORME_SEGUIMIENTO &&
+      item.informeEntregadoId != null;
+    const seccionTresItems = agendaItems.filter(
       (item) =>
-        item.itemTipo === ConvocatoriaItemTipo.INFORME_SEGUIMIENTO &&
-        item.informeEntregadoId != null,
+        esInforme(item) ||
+        item.itemTipo === ConvocatoriaItemTipo.SOLICITUD_RENOVACION,
     );
     const hitos = await findInformeHitos(
       this.dataSource,
-      informeItems.map((item) => item.informeEntregadoId as number),
+      seccionTresItems
+        .filter(esInforme)
+        .map((item) => item.informeEntregadoId as number),
     );
-    const followUpReports = informeItems.map((item) => ({
+    const followUpReports = seccionTresItems.map((item) => ({
       ceishCode: item.protocolo?.ceishCode || `PROT-${item.protocoloId}`,
       title: item.protocolo?.title || 'Sin título',
       investigatorName:
         item.protocolo?.principalInvestigator?.fullName ??
         'Investigador Principal',
-      informeLabel: etiquetaInformeSeguimiento(
-        hitos.get(item.informeEntregadoId as number)?.tipoHito,
-        hitos.get(item.informeEntregadoId as number)?.numeroSecuencia,
-      ),
+      informeLabel: esInforme(item)
+        ? etiquetaInformeSeguimiento(
+            hitos.get(item.informeEntregadoId as number)?.tipoHito,
+            hitos.get(item.informeEntregadoId as number)?.numeroSecuencia,
+          )
+        : ETIQUETA_SOLICITUD_RENOVACION_AGENDA,
     }));
 
     const meetingTime = meeting.fechaReunion
