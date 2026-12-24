@@ -8,10 +8,14 @@ import {
   Min,
 } from 'class-validator';
 
+/**
+ * Cuerpo de las prórrogas de la Secretaría: hitos de seguimiento (SG11) y, reutilizado por
+ * TSK-016-SG14b (v1.7.57, decisión 139), la prórroga de vencimiento de una renovación aplazada.
+ */
 export class GrantDeliverableExtensionDto {
   @ApiPropertyOptional({
     description:
-      'Días calendario de prórroga. Si se omite, usa el parámetro del sistema plazo_prorroga_hito_dias.',
+      'Días calendario de prórroga. Si se omite, usa el parámetro del sistema plazo_prorroga_hito_dias (hitos) o plazo_prorroga_renovacion_dias (renovación aplazada).',
     minimum: 1,
     maximum: 90,
   })

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return */
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MeetingTypeOrmRepository } from './meeting-typeorm.repository';
 import type { MeetingPlaceFullModel } from '../../domain/entities/meeting.entity';
@@ -346,6 +347,24 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
           ['cp-r1', 'cp-r2'],
           ConvocatoriaItemTipo.SOLICITUD_RENOVACION,
         ]);
+      });
+
+      it('TSK-016-SG14b (decisión 137): la columna solicitud_renovacion_id del ítem manda sobre el JOIN (ítem de una convocatoria vieja tras re-agendar)', async () => {
+        const { ds } = crearDs();
+        // cp-r1 conserva su solicitud 15 aunque la solicitud ya apunte a otro ítem (el JOIN da 9).
+        (items[2] as Record<string, unknown>).solicitudRenovacionId = '15';
+        (items[3] as Record<string, unknown>).solicitudRenovacionId = '16';
+        try {
+          const result = await new MeetingTypeOrmRepository(ds).findById(
+            MEETING_ID,
+          );
+          expect(result!.protocols.map((p) => p.solicitudRenovacionId)).toEqual(
+            [null, null, 15, 16],
+          );
+        } finally {
+          delete (items[2] as Record<string, unknown>).solicitudRenovacionId;
+          delete (items[3] as Record<string, unknown>).solicitudRenovacionId;
+        }
       });
 
       it('los conteos de PROTOCOLO e INFORME_SEGUIMIENTO no incluyen las solicitudes', async () => {
@@ -719,6 +738,279 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
       expect(filas[0].itemTipo).toBe(ConvocatoriaItemTipo.PROTOCOLO);
       expect(filas[0].versionId).toBe(991);
       expect(filas[0].informeEntregadoId).toBeUndefined();
+    });
+  });
+
+  describe('saveMeetingWithAtomicNumber — TSK-016-SG14b solicitudes de renovación (decisiones 134, 135 y 137)', () => {
+    interface SolicitudFalsa {
+      id: string;
+      protocolo_id: number;
+      estado: string;
+      fecha_efectiva: string;
+    }
+
+    /** queryRunner falso: la solicitud bloqueada y los hitos vencidos según cada prueba. */
+    function makeDs(
+      solicitudes: SolicitudFalsa[],
+      protocolosConVencidos: number[] = [],
+    ) {
+      const queryCalls: Array<[string, unknown[]]> = [];
+      const qr = {
+        connect: jest.fn().mockResolvedValue(undefined),
+        startTransaction: jest.fn().mockResolvedValue(undefined),
+        query: jest
+          .fn()
+          .mockImplementation((sql: string, params: unknown[]) => {
+            queryCalls.push([sql, params ?? []]);
+            if (sql.includes('secuencias_convocatoria')) {
+              return Promise.resolve([{ ultimo_secuencial: 4 }]);
+            }
+            if (
+              sql.includes('FROM seguimiento.solicitudes_renovacion sr') &&
+              sql.includes('FOR UPDATE OF sr')
+            ) {
+              return Promise.resolve(
+                solicitudes.filter((s) => Number(s.id) === Number(params[0])),
+              );
+            }
+            if (sql.includes('FROM seguimiento.agenda_entregables')) {
+              return Promise.resolve(
+                protocolosConVencidos.includes(Number(params[0])) ? [{}] : [],
+              );
+            }
+            return Promise.resolve([]);
+          }),
+        manager: {
+          save: jest
+            .fn()
+            .mockImplementation((Entity: unknown, entity: object) =>
+              Promise.resolve({
+                ...entity,
+                id:
+                  Entity === ConvocatoriaProtocoloOrmEntity
+                    ? 'cp-sg14b'
+                    : 'meet-sg14b',
+              }),
+            ),
+          findOne: jest.fn(),
+        },
+        commitTransaction: jest.fn().mockResolvedValue(undefined),
+        rollbackTransaction: jest.fn().mockResolvedValue(undefined),
+        release: jest.fn().mockResolvedValue(undefined),
+      };
+      const ds = {
+        createQueryRunner: jest.fn().mockReturnValue(qr),
+      } as unknown as DataSource;
+      return { ds, qr, queryCalls };
+    }
+
+    const MEETING_DATE = new Date('2026-10-08T09:00:00.000Z'); // 08/10/2026 en Guayaquil
+    const agendar = (ds: DataSource, renewalRequestIds: number[]) =>
+      new MeetingTypeOrmRepository(ds).saveMeetingWithAtomicNumber(
+        {
+          sessionType: 'ORDINARIA',
+          meetingDate: MEETING_DATE,
+          renewalRequestIds,
+        },
+        '2026',
+        new Date('2026-10-14T17:00:00.000Z'),
+      );
+    const filasRenovacion = (qr: ReturnType<typeof makeDs>['qr']) =>
+      (qr.manager.save.mock.calls as Array<[unknown, unknown]>)
+        .filter(([Entity]) => Entity === ConvocatoriaProtocoloOrmEntity)
+        .map(([, e]) => e as ConvocatoriaProtocoloOrmEntity);
+    const updateEnPleno = (calls: Array<[string, unknown[]]>) =>
+      calls.find(
+        ([sql]) =>
+          sql.includes('UPDATE seguimiento.solicitudes_renovacion') &&
+          sql.includes('convocatoria_protocolo_id'),
+      );
+
+    it('SG14b-R-01: SOLICITADA → ítem SOLICITUD_RENOVACION con solicitud_renovacion_id y la solicitud pasa a EN_PLENO vinculada', async () => {
+      const { ds, qr, queryCalls } = makeDs([
+        {
+          id: '5',
+          protocolo_id: 70,
+          estado: 'SOLICITADA',
+          fecha_efectiva: '2026-11-30',
+        },
+      ]);
+
+      await agendar(ds, [5]);
+
+      const filas = filasRenovacion(qr);
+      expect(filas).toHaveLength(1);
+      expect(filas[0]).toMatchObject({
+        convocatoriaId: 'meet-sg14b',
+        itemTipo: ConvocatoriaItemTipo.SOLICITUD_RENOVACION,
+        protocoloId: 70,
+        solicitudRenovacionId: '5',
+        // NOT NULL en la base: la fecha de entrega de la sesión, como los INFORME_SEGUIMIENTO.
+        fechaPlazoNormativo: new Date('2026-10-14T17:00:00.000Z'),
+        orden: 1,
+      });
+      expect(filas[0].versionId).toBeUndefined();
+      expect(filas[0].informeEntregadoId).toBeUndefined();
+      const update = updateEnPleno(queryCalls);
+      expect(update).toBeDefined();
+      expect(update![1]).toEqual(['5', 'EN_PLENO', 'meet-sg14b', 'cp-sg14b']);
+      const [lockSql] = queryCalls.find(([sql]) =>
+        sql.includes('FOR UPDATE OF sr'),
+      )!;
+      expect(lockSql).toContain('seguimiento.prorrogas_renovacion');
+      expect(qr.commitTransaction).toHaveBeenCalled();
+    });
+
+    it('SG14b-R-02: APLAZADA también se agenda (re-agendar) y pasa a EN_PLENO', async () => {
+      const { ds, qr, queryCalls } = makeDs([
+        {
+          id: '6',
+          protocolo_id: 71,
+          estado: 'APLAZADA',
+          fecha_efectiva: '2026-11-30',
+        },
+      ]);
+
+      await agendar(ds, [6]);
+
+      expect(filasRenovacion(qr)).toHaveLength(1);
+      expect(updateEnPleno(queryCalls)![1]).toEqual([
+        '6',
+        'EN_PLENO',
+        'meet-sg14b',
+        'cp-sg14b',
+      ]);
+    });
+
+    it.each(['EN_PLENO', 'APROBADA', 'RECHAZADA'])(
+      'SG14b-R-03: estado %s → 409 SOLICITUD_RENOVACION_NO_AGENDABLE y rollback sin ítem',
+      async (estado) => {
+        const { ds, qr, queryCalls } = makeDs([
+          { id: '7', protocolo_id: 72, estado, fecha_efectiva: '2026-11-30' },
+        ]);
+
+        const error = await agendar(ds, [7]).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).message).toContain(
+          'SOLICITUD_RENOVACION_NO_AGENDABLE',
+        );
+        expect(filasRenovacion(qr)).toHaveLength(0);
+        expect(updateEnPleno(queryCalls)).toBeUndefined();
+        expect(qr.rollbackTransaction).toHaveBeenCalled();
+        expect(qr.commitTransaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('SG14b-R-04: solicitud inexistente → 404 SOLICITUD_RENOVACION_NO_ENCONTRADA', async () => {
+      const { ds, qr } = makeDs([]);
+
+      const error = await agendar(ds, [404]).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(NotFoundException);
+      expect((error as NotFoundException).message).toContain(
+        'SOLICITUD_RENOVACION_NO_ENCONTRADA',
+      );
+      expect(qr.commitTransaction).not.toHaveBeenCalled();
+    });
+
+    it('SG14b-R-05: informe de inicio o avance VENCIDO → 409 SOLICITUD_RENOVACION_INFORMES_VENCIDOS', async () => {
+      const { ds, qr, queryCalls } = makeDs(
+        [
+          {
+            id: '8',
+            protocolo_id: 73,
+            estado: 'SOLICITADA',
+            fecha_efectiva: '2026-11-30',
+          },
+        ],
+        [73],
+      );
+
+      const error = await agendar(ds, [8]).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).message).toContain(
+        'SOLICITUD_RENOVACION_INFORMES_VENCIDOS',
+      );
+      const [, params] = queryCalls.find(([sql]) =>
+        sql.includes('FROM seguimiento.agenda_entregables'),
+      )!;
+      expect(params).toEqual([
+        73,
+        'VENCIDO',
+        ['INFORME_INICIO', 'INFORME_AVANCE'],
+      ]);
+      expect(filasRenovacion(qr)).toHaveLength(0);
+    });
+
+    it('SG14b-R-06: sesión posterior a la fecha efectiva → 409 SESION_POSTERIOR_AL_VENCIMIENTO; el mismo día se agenda', async () => {
+      const posterior = makeDs([
+        {
+          id: '9',
+          protocolo_id: 74,
+          estado: 'SOLICITADA',
+          fecha_efectiva: '2026-10-07',
+        },
+      ]);
+      const error = await agendar(posterior.ds, [9]).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).message).toBe(
+        'SESION_POSTERIOR_AL_VENCIMIENTO: La sesión del 08/10/2026 es posterior al vencimiento del aval (07/10/2026) de la solicitud de renovación con ID 9; elija una fecha de sesión anterior.',
+      );
+      expect(filasRenovacion(posterior.qr)).toHaveLength(0);
+
+      const mismoDia = makeDs([
+        {
+          id: '9',
+          protocolo_id: 74,
+          estado: 'SOLICITADA',
+          fecha_efectiva: '2026-10-08',
+        },
+      ]);
+      await agendar(mismoDia.ds, [9]);
+      expect(filasRenovacion(mismoDia.qr)).toHaveLength(1);
+    });
+  });
+
+  describe('findPendingRenewalRequests (TSK-016-SG14b, decisión 136)', () => {
+    it('filtra SOLICITADA o APLAZADA, calcula la fecha efectiva con las prórrogas y mapea fechas', async () => {
+      const query = jest.fn().mockResolvedValue([
+        {
+          solicitud_id: '12',
+          protocolo_id: 42,
+          ceish_code: 'CEISH-042-2026',
+          title: 'Estudio',
+          investigator_name: 'Investigador',
+          estado: 'APLAZADA',
+          fecha_solicitud: '2026-11-15T14:00:00.000Z',
+          fecha_vencimiento_aprobacion: '2027-01-20',
+          fecha_vencimiento_efectiva: '2027-02-04',
+        },
+      ]);
+      const repo = new MeetingTypeOrmRepository({
+        query,
+      } as unknown as DataSource);
+
+      const result = await repo.findPendingRenewalRequests();
+
+      expect(result).toEqual([
+        {
+          solicitudRenovacionId: 12,
+          protocolId: 42,
+          ceishCode: 'CEISH-042-2026',
+          title: 'Estudio',
+          investigatorName: 'Investigador',
+          estado: 'APLAZADA',
+          fechaSolicitud: new Date('2026-11-15T14:00:00.000Z'),
+          fechaVencimientoAprobacion: '2027-01-20',
+          fechaVencimientoEfectiva: '2027-02-04',
+        },
+      ]);
+      const [sql, params] = query.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('seguimiento.prorrogas_renovacion');
+      expect(sql).toContain('p.eliminado_en IS NULL');
+      expect(params).toEqual([['SOLICITADA', 'APLAZADA']]);
     });
   });
 

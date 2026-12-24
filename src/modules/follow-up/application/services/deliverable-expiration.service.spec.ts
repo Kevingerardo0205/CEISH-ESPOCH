@@ -204,18 +204,28 @@ describe('DeliverableExpirationService', () => {
       renovacionAprobadaPara?: string;
       /** duracion_proyecto_meses de la resolución vigente; por defecto 24 (protocolo largo). */
       duracion?: number | null;
+      /**
+       * TSK-016-SG14b: prórrogas de renovación del protocolo: estado de su solicitud, ventana
+       * (`fecha_vencimiento_aprobacion` de la solicitud) y `fecha_fin`.
+       */
+      prorrogas?: Array<{ estado: string; ventana: string; fechaFin: string }>;
     }
 
     /**
      * Base en memoria: aplica cada condición del UPDATE solo si está en el SQL, para que quitar un
      * filtro del servicio cambie el resultado de la prueba.
      */
+    /** TSK-016-SG14b: parámetros de cada UPDATE de la última base falsa. */
+    let paramsCapturados: unknown[][] = [];
+
     function baseFalsa(protocolos: ProtocoloFalso[]) {
       const sqls: string[] = [];
+      paramsCapturados = [];
       dataSource.transaction.mockImplementation(async (cb) =>
         cb({
           query: jest.fn(async (sql: string, params: unknown[]) => {
             sqls.push(sql);
+            paramsCapturados.push(params);
             const [hoy, estadoVencido, estadoSolicitud, duracionMinima] =
               params as [string, number, string, number];
             const filtraEstado = sql.includes(
@@ -229,6 +239,25 @@ describe('DeliverableExpirationService', () => {
             // En SQL, NULL > 12 no es verdadero: la duración NULL queda fuera.
             const duracionDe = (p: ProtocoloFalso) =>
               p.duracion === undefined ? 24 : p.duracion;
+            // TSK-016-SG14b: cada condición del NOT EXISTS de prórrogas se aplica solo si está en
+            // el SQL, para que quitarla cambie el resultado.
+            const estadosProtegidos = (params[4] ?? []) as string[];
+            const filtraProrroga =
+              sql.includes('NOT EXISTS') &&
+              sql.includes('seguimiento.prorrogas_renovacion');
+            const usaFechaFin = sql.includes('pr.fecha_fin >= $1::date');
+            const usaEstado = sql.includes('srp.estado = ANY($5::text[])');
+            const usaVentana = sql.includes(
+              'srp.fecha_vencimiento_aprobacion = vig.fecha_vencimiento_aprobacion',
+            );
+            const protegidoPorProrroga = (p: ProtocoloFalso) =>
+              filtraProrroga &&
+              (p.prorrogas ?? []).some(
+                (pr) =>
+                  (!usaFechaFin || pr.fechaFin >= hoy) &&
+                  (!usaEstado || estadosProtegidos.includes(pr.estado)) &&
+                  (!usaVentana || pr.ventana === p.vencimiento),
+              );
             const cambiados = protocolos.filter(
               (p) =>
                 p.vencimiento < hoy &&
@@ -240,7 +269,8 @@ describe('DeliverableExpirationService', () => {
                   !(
                     estadoSolicitud === 'APROBADA' &&
                     p.renovacionAprobadaPara === p.vencimiento
-                  )),
+                  )) &&
+                !protegidoPorProrroga(p),
             );
             for (const p of cambiados) p.estado_id = estadoVencido;
             return [
@@ -427,6 +457,105 @@ describe('DeliverableExpirationService', () => {
       expect(r.protocolosVencidos).toBe(1);
       expect(protocolos.map((p) => p.estado_id)).toEqual([22, 17]);
       expect(auditadosVencidos()).toHaveLength(1);
+    });
+
+    describe('TSK-016-SG14b (v1.7.57, decisión 140): prórroga de renovación', () => {
+      const AHORA = new Date('2026-12-18T13:00:00.000Z'); // hoy = 2026-12-18
+      const VENCE = '2026-12-17';
+
+      it('SG14b-X-09: prórroga vigente (fecha_fin = hoy o después) de una solicitud APLAZADA o re-agendada EN_PLENO → no pasa a 22', async () => {
+        const protocolos: ProtocoloFalso[] = [
+          {
+            id: 20,
+            estado_id: 17,
+            vencimiento: VENCE,
+            prorrogas: [
+              { estado: 'APLAZADA', ventana: VENCE, fechaFin: '2026-12-18' },
+            ],
+          },
+          {
+            id: 21,
+            estado_id: 17,
+            vencimiento: VENCE,
+            prorrogas: [
+              { estado: 'EN_PLENO', ventana: VENCE, fechaFin: '2027-01-01' },
+            ],
+          },
+        ];
+        const sqls = baseFalsa(protocolos);
+
+        const r = await service.expireProtocolsWithoutRenewal(AHORA);
+
+        expect(r.protocolosVencidos).toBe(0);
+        expect(protocolos.map((p) => p.estado_id)).toEqual([17, 17]);
+        expect(email.sendHtml).not.toHaveBeenCalled();
+        expect(auditadosVencidos()).toHaveLength(0);
+        expect(sqls[0]).toContain('pr.fecha_fin >= $1::date');
+      });
+
+      it('SG14b-X-10: prórroga ya vencida (fecha_fin = ayer) o solicitud APLAZADA sin prórroga → pasa a 22 como siempre', async () => {
+        const protocolos: ProtocoloFalso[] = [
+          {
+            id: 22,
+            estado_id: 17,
+            vencimiento: VENCE,
+            prorrogas: [
+              { estado: 'APLAZADA', ventana: VENCE, fechaFin: '2026-12-17' },
+            ],
+          },
+          { id: 23, estado_id: 17, vencimiento: VENCE, prorrogas: [] },
+        ];
+        baseFalsa(protocolos);
+
+        const r = await service.expireProtocolsWithoutRenewal(AHORA);
+
+        expect(r.protocolosVencidos).toBe(2);
+        expect(protocolos.map((p) => p.estado_id)).toEqual([22, 22]);
+        expect(auditadosVencidos()).toHaveLength(2);
+      });
+
+      it('SG14b-X-11: prórroga vigente de una solicitud RECHAZADA (o APROBADA) no protege; solo APLAZADA y EN_PLENO', async () => {
+        const protocolos: ProtocoloFalso[] = [
+          {
+            id: 24,
+            estado_id: 17,
+            vencimiento: VENCE,
+            prorrogas: [
+              { estado: 'RECHAZADA', ventana: VENCE, fechaFin: '2027-01-01' },
+            ],
+          },
+        ];
+        baseFalsa(protocolos);
+
+        const r = await service.expireProtocolsWithoutRenewal(AHORA);
+
+        expect(r.protocolosVencidos).toBe(1);
+        expect(protocolos[0].estado_id).toBe(22);
+        expect(paramsCapturados[0][4]).toEqual(['APLAZADA', 'EN_PLENO']);
+      });
+
+      it('SG14b-X-12: prórroga vigente de otra ventana (solicitud de un vencimiento anterior) no protege el vencimiento actual', async () => {
+        const protocolos: ProtocoloFalso[] = [
+          {
+            id: 25,
+            estado_id: 17,
+            vencimiento: VENCE,
+            prorrogas: [
+              {
+                estado: 'APLAZADA',
+                ventana: '2025-12-17',
+                fechaFin: '2027-01-01',
+              },
+            ],
+          },
+        ];
+        baseFalsa(protocolos);
+
+        const r = await service.expireProtocolsWithoutRenewal(AHORA);
+
+        expect(r.protocolosVencidos).toBe(1);
+        expect(protocolos[0].estado_id).toBe(22);
+      });
     });
   });
 });

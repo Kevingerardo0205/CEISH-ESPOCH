@@ -161,6 +161,22 @@ export interface PendingFollowUpReportModel {
 }
 
 /**
+ * TSK-016-SG14b (v1.7.57, decisión 136): modelo de lectura para
+ * GET /meetings/pending-renewal-requests. Fechas de calendario en YYYY-MM-DD.
+ */
+export interface PendingRenewalRequestModel {
+  solicitudRenovacionId: number;
+  protocolId: number;
+  ceishCode: string | null;
+  title: string | null;
+  investigatorName: string | null;
+  estado: string;
+  fechaSolicitud: Date | null;
+  fechaVencimientoAprobacion: string;
+  fechaVencimientoEfectiva: string;
+}
+
+/**
  * Modelo de lectura para GET /meetings/next (RF-ALR.f.7, TSK-015-N07).
  * protocolCount = protocolos distintos de los ítems PROTOCOLO sin eliminado_en; informesCount =
  * informes distintos de los ítems INFORME_SEGUIMIENTO sin eliminado_en (TSK-016-SG08e, decisión 64).
@@ -181,4 +197,5 @@ export type MeetingDetailEntity = MeetingDetailModel;
 export type MeetingSummaryEntity = MeetingSummaryModel;
 export type PendingProtocolEntity = PendingProtocolModel;
 export type PendingFollowUpReportEntity = PendingFollowUpReportModel;
+export type PendingRenewalRequestEntity = PendingRenewalRequestModel;
 export type NextMeetingEntity = NextMeetingModel;

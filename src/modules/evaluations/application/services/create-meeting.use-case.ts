@@ -177,6 +177,18 @@ export class CreateMeetingUseCase {
       }
     }
 
+    // TSK-016-SG14b (decisión 134): renewalRequestIds no puede contener IDs repetidos
+    if (params.renewalRequestIds && params.renewalRequestIds.length > 0) {
+      const duplicates = params.renewalRequestIds.filter(
+        (id, index, ids) => ids.indexOf(id) !== index,
+      );
+      if (duplicates.length > 0) {
+        throw new BadRequestException(
+          `SOLICITUDES_DUPLICADAS: Los siguientes IDs de solicitud de renovación están repetidos en el Orden del Día: ${[...new Set(duplicates)].join(', ')}.`,
+        );
+      }
+    }
+
     // 1. Validar que exista al menos un punto en el Orden del Día (evaluación o seguimiento)
     const hasProtocols =
       Array.isArray(params.protocolVersionIds) &&
@@ -184,10 +196,13 @@ export class CreateMeetingUseCase {
     const hasFollowUpReports =
       Array.isArray(params.followUpReportIds) &&
       params.followUpReportIds.length > 0;
+    const hasRenewalRequests =
+      Array.isArray(params.renewalRequestIds) &&
+      params.renewalRequestIds.length > 0;
 
-    if (!hasProtocols && !hasFollowUpReports) {
+    if (!hasProtocols && !hasFollowUpReports && !hasRenewalRequests) {
       throw new BadRequestException(
-        'ORDEN_DEL_DIA_VACIO: La convocatoria debe incluir al menos un punto en el orden del día (evaluación de protocolo o informe de seguimiento).',
+        'ORDEN_DEL_DIA_VACIO: La convocatoria debe incluir al menos un punto en el orden del día (evaluación de protocolo, informe de seguimiento o solicitud de renovación).',
       );
     }
 

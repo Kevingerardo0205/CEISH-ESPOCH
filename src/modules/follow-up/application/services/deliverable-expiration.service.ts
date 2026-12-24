@@ -11,7 +11,10 @@ import { escapeHtml } from '../../../evaluations/application/services/omitted-ev
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import { ProtocolStatus } from '../../../protocols/domain/enums/protocol-status.enum';
 import { etiquetaInformeSeguimiento } from '../../domain/agenda-entregable.enums';
-import { EstadoSolicitudRenovacion } from '../../domain/solicitud-renovacion.enums';
+import {
+  EstadoSolicitudRenovacion,
+  ESTADOS_SOLICITUD_PROTEGIDOS_POR_PRORROGA,
+} from '../../domain/solicitud-renovacion.enums';
 import {
   decidirAvisosProrroga,
   OffsetTipoProrroga,
@@ -133,6 +136,10 @@ export class DeliverableExpirationService {
    * las alertas de renovación de SG13; los protocolos cortos (o con duración NULL) no se renuevan. El
    * `estado_id <> 22` del UPDATE hace la corrida idempotente: solo se notifica y audita lo que
    * cambió en esta corrida. `now` fija el reloj (pruebas); sin él se usa NOW() de la base.
+   * TSK-016-SG14b (v1.7.57, decisión 140): tampoco vence un protocolo con una prórroga vigente
+   * (`fecha_fin >= hoy`) de una solicitud APLAZADA o EN_PLENO (re-agendada) para esa misma fecha
+   * de vencimiento. La protección depende de la prórroga, no del estado APLAZADA; al pasar
+   * `fecha_fin` el protocolo vuelve a quedar sujeto a la regla normal.
    */
   async expireProtocolsWithoutRenewal(
     now?: Date,
@@ -166,6 +173,15 @@ export class DeliverableExpirationService {
                  AND sr.estado = $3
                  AND sr.fecha_vencimiento_aprobacion = vig.fecha_vencimiento_aprobacion
             )
+            AND NOT EXISTS (
+              SELECT 1 FROM seguimiento.prorrogas_renovacion pr
+                JOIN seguimiento.solicitudes_renovacion srp
+                  ON srp.id = pr.solicitud_renovacion_id
+               WHERE srp.protocolo_id = p.id
+                 AND srp.estado = ANY($5::text[])
+                 AND srp.fecha_vencimiento_aprobacion = vig.fecha_vencimiento_aprobacion
+                 AND pr.fecha_fin >= $1::date
+            )
          RETURNING p.id, p.codigo_ceish,
                    to_char(vig.fecha_vencimiento_aprobacion, 'YYYY-MM-DD') AS fecha_vencimiento_aprobacion,
                    (SELECT u.nombres_completos FROM catalogos.usuarios u
@@ -177,6 +193,7 @@ export class DeliverableExpirationService {
           ProtocolStatus.VENCIDO_SIN_RENOVACION,
           EstadoSolicitudRenovacion.APROBADA,
           MIN_DURACION_RENOVACION_MESES,
+          ESTADOS_SOLICITUD_PROTEGIDOS_POR_PRORROGA,
         ],
       );
       return Array.isArray(raw[0]) ? raw[0] : (raw as ProtocoloVencidoRow[]);

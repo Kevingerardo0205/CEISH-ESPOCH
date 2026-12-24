@@ -4,6 +4,7 @@ import {
   MeetingSummaryModel,
   PendingProtocolModel,
   PendingFollowUpReportModel,
+  PendingRenewalRequestModel,
   AgendaProtocolModel,
   NextMeetingModel,
 } from '../../domain/entities/meeting.entity';
@@ -15,6 +16,7 @@ import { MeetingSummaryDto } from '../dtos/response/meeting-summary.dto';
 import {
   PendingProtocolDto,
   PendingFollowUpReportDto,
+  PendingRenewalRequestDto,
 } from '../dtos/response/pending-protocol.dto';
 import { NextMeetingDto } from '../dtos/response/next-meeting.dto';
 
@@ -71,6 +73,23 @@ export function toPendingFollowUpReport(
     numeroSecuencia: model.numeroSecuencia,
     fechaEntrega: model.fechaEntrega?.toISOString() ?? null,
     investigatorName: model.investigatorName,
+  };
+}
+
+/** TSK-016-SG14b (v1.7.57, decisión 136) */
+export function toPendingRenewalRequest(
+  model: PendingRenewalRequestModel,
+): PendingRenewalRequestDto {
+  return {
+    solicitudRenovacionId: model.solicitudRenovacionId,
+    protocolId: model.protocolId,
+    ceishCode: model.ceishCode,
+    title: model.title,
+    investigatorName: model.investigatorName,
+    estado: model.estado,
+    fechaSolicitud: model.fechaSolicitud?.toISOString() ?? null,
+    fechaVencimientoAprobacion: model.fechaVencimientoAprobacion,
+    fechaVencimientoEfectiva: model.fechaVencimientoEfectiva,
   };
 }
 

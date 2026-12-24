@@ -21,6 +21,7 @@ import { RolesGuard } from '../../../../shared/guards/roles.guard';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
 import { GetScheduleUseCase } from '../../application/use-cases/get-schedule.use-case';
 import { GrantDeliverableExtensionUseCase } from '../../application/use-cases/grant-deliverable-extension.use-case';
+import { GrantRenewalExtensionUseCase } from '../../application/use-cases/grant-renewal-extension.use-case';
 import { RecordDeliverableVerdictUseCase } from '../../application/use-cases/record-deliverable-verdict.use-case';
 import { ProcessRenewalVerdictUseCase } from '../../application/use-cases/process-renewal-verdict.use-case';
 import { RequestDeliverableUploadUseCase } from '../../application/use-cases/request-deliverable-upload.use-case';
@@ -64,6 +65,7 @@ export class FollowUpController {
     private readonly grantDeliverableExtensionUseCase: GrantDeliverableExtensionUseCase,
     private readonly requestRenewalUseCase: RequestRenewalUseCase,
     private readonly processRenewalVerdictUseCase: ProcessRenewalVerdictUseCase,
+    private readonly grantRenewalExtensionUseCase: GrantRenewalExtensionUseCase,
   ) {}
 
   @Get('protocols/:id/schedule')
@@ -204,5 +206,25 @@ export class FollowUpController {
         result.nuevaFechaVencimientoAprobacion ?? null,
     };
     return result;
+  }
+
+  /**
+   * TSK-016-SG14b — spec-003 RF-16.3/RF-16.4 (v1.7.57, decisión 139). La Secretaría otorga una
+   * prórroga de vencimiento sobre la solicitud de renovación APLAZADA del protocolo; mientras esté
+   * vigente, el cron de RF-16.4 no vence el protocolo. Auditoría en el caso de uso.
+   */
+  @Post('protocols/:id/renewal-request/prorroga')
+  @Roles(RoleCode.SECRETARIA)
+  @Permissions(Permission.SEGUIMIENTO_RENOVACIONES)
+  async grantRenewalExtension(
+    @Param('id', PROTOCOL_ID_PIPE) protocolId: number,
+    @Body() dto: GrantDeliverableExtensionDto,
+    @Request() req: FollowUpRequestWithUser,
+  ) {
+    return this.grantRenewalExtensionUseCase.execute(
+      protocolId,
+      dto,
+      req.user.id,
+    );
   }
 }

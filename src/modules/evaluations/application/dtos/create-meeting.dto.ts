@@ -50,4 +50,15 @@ export class CreateMeetingDto {
   })
   @Type(() => Number)
   followUpReportIds?: number[];
+
+  // TSK-016-SG14b (v1.7.57, decisión 134): solicitudes de renovación SOLICITADA o APLAZADA para la
+  // Sección III; el use case y el repositorio validan estado, informes al día y fecha de la sesión.
+  @IsOptional()
+  @IsArray({ message: 'renewal_request_ids debe ser una lista' })
+  @IsInt({
+    each: true,
+    message: 'Cada id de solicitud de renovación debe ser un entero válido',
+  })
+  @Type(() => Number)
+  renewalRequestIds?: number[];
 }

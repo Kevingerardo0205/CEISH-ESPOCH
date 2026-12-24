@@ -55,6 +55,7 @@ import { AuditService } from '../src/modules/audit/application/services/audit.se
 import { IStorageService } from '../src/shared/storage/domain/ports/storage.service.port';
 import { DeliverableExpirationService } from '../src/modules/follow-up/application/services/deliverable-expiration.service';
 import { PdfGeneratorService } from '../src/shared/utils/pdf-generator.service';
+import { MeetingPdfGeneratorAdapter } from '../src/modules/evaluations/infrastructure/adapters/meeting-pdf-generator.adapter';
 
 const PREFIX = 'ZZ_TEST_SG14_';
 const EMAIL_DOMAIN = '@e2e-sg14.test';
@@ -62,6 +63,11 @@ const TIPO_IO = 5;
 const ESTADO_APROBADO = 17;
 /** v1.7.56: prefijo de numero_convocatoria (varchar 20) de las convocatorias de prueba. */
 const NUM_PREFIX = 'ZZS14R';
+/**
+ * v1.7.57 (TSK-016-SG14b): año lectivo dedicado de las convocatorias creadas por POST (número
+ * NNN-2097); 2093 a 2096 ya los usan otras suites.
+ */
+const ANIO_SG14B = 2097;
 
 interface Escenario {
   protocoloId: number;
@@ -78,6 +84,7 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
   let secretariaToken: string;
   let dueñoId: number;
   let otroInvId: number;
+  let secretariaId: number;
 
   const api = () => request(app.getHttpServer());
   const ruta = (protocolId: number) =>
@@ -87,17 +94,25 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
 
   async function cleanup(): Promise<void> {
     const porProtocolo = `protocolo_id IN (SELECT id FROM public.protocolos WHERE titulo LIKE $1)`;
+    // v1.7.56: convocatorias de la Sección III (sus filas de convocatoria_protocolos caen en
+    // cascada), por prefijo de número o por contener protocolos de prueba.
+    // v1.7.57: antes que las solicitudes, porque convocatoria_protocolos.solicitud_renovacion_id
+    // (migración 027) las referencia con RESTRICT; también las del año lectivo de SG14b.
+    await ds.query(
+      `DELETE FROM evaluacion.convocatorias WHERE numero_convocatoria LIKE $2
+          OR anio_lectivo = $3
+          OR id IN (SELECT cp.convocatoria_id FROM evaluacion.convocatoria_protocolos cp
+                     WHERE cp.${porProtocolo})`,
+      [`${PREFIX}%`, `${NUM_PREFIX}%`, ANIO_SG14B],
+    );
+    await ds.query(
+      `DELETE FROM evaluacion.secuencias_convocatoria WHERE anio_lectivo = $1`,
+      [ANIO_SG14B],
+    );
+    // Sus prórrogas (migración 026) caen en cascada.
     await ds.query(
       `DELETE FROM seguimiento.solicitudes_renovacion WHERE ${porProtocolo}`,
       [`${PREFIX}%`],
-    );
-    // v1.7.56: convocatorias de la Sección III (sus filas de convocatoria_protocolos caen en
-    // cascada), por prefijo de número o por contener protocolos de prueba.
-    await ds.query(
-      `DELETE FROM evaluacion.convocatorias WHERE numero_convocatoria LIKE $2
-          OR id IN (SELECT cp.convocatoria_id FROM evaluacion.convocatoria_protocolos cp
-                     WHERE cp.${porProtocolo})`,
-      [`${PREFIX}%`, `${NUM_PREFIX}%`],
     );
     await ds.query(
       `DELETE FROM seguimiento.informes_entregados WHERE ${porProtocolo}`,
@@ -286,7 +301,7 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
 
     dueñoId = await crearUsuario('DUEÑO', 'ZZS14INV1', 'INVESTIGADOR');
     otroInvId = await crearUsuario('OTRO', 'ZZS14INV2', 'INVESTIGADOR');
-    await crearUsuario('SECRETARIA', 'ZZS14SEC1', 'SECRETARIA');
+    secretariaId = await crearUsuario('SECRETARIA', 'ZZS14SEC1', 'SECRETARIA');
 
     const login = async (key: string): Promise<string> => {
       const res = await api()
@@ -322,6 +337,16 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
         solicitudes: 0,
         convocatorias: 0,
       });
+      // v1.7.57: residuos de SG14b (convocatorias del año dedicado y prórrogas huérfanas).
+      const [r2] = await ds.query(
+        `SELECT
+           (SELECT count(*)::int FROM evaluacion.convocatorias WHERE anio_lectivo = $1) AS convocatorias,
+           (SELECT count(*)::int FROM seguimiento.prorrogas_renovacion pr
+              WHERE NOT EXISTS (SELECT 1 FROM seguimiento.solicitudes_renovacion sr
+                                 WHERE sr.id = pr.solicitud_renovacion_id)) AS prorrogas`,
+        [ANIO_SG14B],
+      );
+      expect(r2).toEqual({ convocatorias: 0, prorrogas: 0 });
     }
     await app?.close();
   });
@@ -863,6 +888,85 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
       expect(await estadoDe(e.protocoloId)).toBe(ESTADO_APROBADO);
       expect(auditoriasVencido(e.protocoloId)).toHaveLength(0);
     });
+
+    /**
+     * v1.7.57 (TSK-016-SG14b, decisión 140): una prórroga vigente (`fecha_fin` ≥ hoy) de la
+     * solicitud APLAZADA o EN_PLENO de la misma ventana suspende el paso a 22; al pasar su
+     * `fecha_fin`, el cron vuelve a aplicar la regla de siempre (sin cierre automático propio).
+     */
+    async function solicitudConProrroga(
+      e: Escenario,
+      estado: string,
+      fechaFin: string,
+    ): Promise<void> {
+      const [sr] = await ds.query(
+        `INSERT INTO seguimiento.solicitudes_renovacion
+           (protocolo_id, version_id, solicitada_por, archivo_anexo25_clave,
+            estado, fecha_vencimiento_aprobacion)
+         VALUES ($1, $2, $3, $4, $5, $6::date) RETURNING id`,
+        [e.protocoloId, e.versionId, dueñoId, e.clave, estado, VENCIMIENTO],
+      );
+      await ds.query(
+        `INSERT INTO seguimiento.prorrogas_renovacion
+           (solicitud_renovacion_id, numero_prorroga, dias_otorgados,
+            fecha_vencimiento_anterior, fecha_inicio, fecha_fin, otorgada_por_id, motivo)
+         VALUES ($1, 1, 10, '1989-12-22', '1989-12-22', $2::date, $3, NULL)`,
+        [sr.id, fechaFin, secretariaId],
+      );
+    }
+
+    it('v1.7.57: prórroga vigente de la solicitud APLAZADA → el cron no lo pasa a 22; vencida la prórroga, sí', async () => {
+      const e = await protocoloVencido('cron-prorroga-aplazada');
+      await solicitudConProrroga(e, 'APLAZADA', '1990-01-10');
+      const cron = app.get(DeliverableExpirationService);
+
+      await cron.expireProtocolsWithoutRenewal(AHORA_CRON);
+      expect(await estadoDe(e.protocoloId)).toBe(ESTADO_APROBADO);
+      expect(auditoriasVencido(e.protocoloId)).toHaveLength(0);
+      expect(correosVencidoA(e.protocoloId)).toHaveLength(0);
+
+      // Último día de la prórroga: sigue protegido.
+      await cron.expireProtocolsWithoutRenewal(
+        new Date('1990-01-10T13:00:00.000Z'),
+      );
+      expect(await estadoDe(e.protocoloId)).toBe(ESTADO_APROBADO);
+
+      // Al día siguiente de fecha_fin, la regla de siempre.
+      await cron.expireProtocolsWithoutRenewal(
+        new Date('1990-01-11T13:00:00.000Z'),
+      );
+      expect(await estadoDe(e.protocoloId)).toBe(22);
+      expect(auditoriasVencido(e.protocoloId)).toHaveLength(1);
+      expect(correosVencidoA(e.protocoloId)).toHaveLength(1);
+    });
+
+    it('v1.7.57: prórroga vigente de una solicitud re-agendada (EN_PLENO) también protege', async () => {
+      const e = await protocoloVencido('cron-prorroga-en-pleno');
+      await solicitudConProrroga(e, 'EN_PLENO', '1990-01-10');
+
+      await app
+        .get(DeliverableExpirationService)
+        .expireProtocolsWithoutRenewal(AHORA_CRON);
+
+      expect(await estadoDe(e.protocoloId)).toBe(ESTADO_APROBADO);
+      expect(auditoriasVencido(e.protocoloId)).toHaveLength(0);
+    });
+
+    it('v1.7.57: prórroga ya vencida (fecha_fin anterior a hoy) o de una solicitud RECHAZADA → el cron lo pasa a 22', async () => {
+      const vencida = await protocoloVencido('cron-prorroga-vencida');
+      await solicitudConProrroga(vencida, 'APLAZADA', '1990-01-01');
+      const rechazada = await protocoloVencido('cron-prorroga-rechazada');
+      await solicitudConProrroga(rechazada, 'RECHAZADA', '1990-01-10');
+
+      await app
+        .get(DeliverableExpirationService)
+        .expireProtocolsWithoutRenewal(AHORA_CRON);
+
+      expect(await estadoDe(vencida.protocoloId)).toBe(22);
+      expect(await estadoDe(rechazada.protocoloId)).toBe(22);
+      expect(auditoriasVencido(vencida.protocoloId)).toHaveLength(1);
+      expect(auditoriasVencido(rechazada.protocoloId)).toHaveLength(1);
+    });
   });
 
   /**
@@ -1091,6 +1195,455 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
           orden: 4,
         }),
       ).rejects.toThrow(/ck_cp_item_coherencia/);
+    });
+  });
+
+  /**
+   * v1.7.57 (TSK-016-SG14b, decisiones 134 a 139): el enganche real. La Secretaría agenda la
+   * solicitud con `renewalRequestIds` en POST /evaluations/meetings, el pleno la aplaza, la
+   * Secretaría otorga prórrogas, se re-agenda y el pleno resuelve. Vencimientos en 2097 y
+   * convocatorias del año lectivo 2097 (ANIO_SG14B). El PDF del orden del día se sustituye por
+   * un doble para no escribir en uploads/ ni competir con la limpieza.
+   */
+  describe('TSK-016-SG14b: agendar, aplazar, prorrogar y re-agendar (v1.7.57)', () => {
+    const VENCE = '2097-06-30';
+    const rutaMeetings = '/api/evaluations/meetings';
+    const rutaPron = (protocolId: number) =>
+      `/api/follow-up/protocols/${protocolId}/renewal-request/pronunciamiento`;
+    const rutaProrroga = (protocolId: number) =>
+      `/api/follow-up/protocols/${protocolId}/renewal-request/prorroga`;
+    let pdfSpy: jest.SpyInstance;
+
+    beforeAll(() => {
+      pdfSpy = jest
+        .spyOn(MeetingPdfGeneratorAdapter.prototype, 'generateAgendaPdf')
+        .mockResolvedValue({
+          url: 'https://test.local/agenda.pdf',
+          buffer: Buffer.from('%PDF-'),
+        });
+    });
+
+    afterAll(() => {
+      pdfSpy.mockRestore();
+    });
+
+    /** Protocolo APROBADO con aval que vence en `vence` y su solicitud SOLICITADA. */
+    async function solicitudSolicitada(
+      sufijo: string,
+      vence = VENCE,
+    ): Promise<Escenario & { solicitudId: number }> {
+      const e = await crearProtocoloYVersion(sufijo, dueñoId, 30);
+      await ds.query(
+        `UPDATE resolucion.resoluciones SET fecha_vencimiento_aprobacion = $2::date
+          WHERE protocolo_id = $1`,
+        [e.protocoloId, vence],
+      );
+      const [sr] = await ds.query(
+        `INSERT INTO seguimiento.solicitudes_renovacion
+           (protocolo_id, version_id, solicitada_por, archivo_anexo25_clave,
+            estado, fecha_vencimiento_aprobacion)
+         VALUES ($1, $2, $3, $4, 'SOLICITADA', $5::date) RETURNING id`,
+        [e.protocoloId, e.versionId, dueñoId, e.clave, vence],
+      );
+      return { ...e, solicitudId: Number(sr.id) };
+    }
+
+    const agendar = (meetingDate: string, renewalRequestIds: number[]) =>
+      api()
+        .post(rutaMeetings)
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ sessionType: 'ORDINARIA', meetingDate, renewalRequestIds });
+
+    async function solicitud(id: number): Promise<{
+      estado: string;
+      convocatoria_id: string | null;
+      convocatoria_protocolo_id: string | null;
+      pronunciada_por: number | null;
+      pronunciamiento_motivo: string | null;
+    }> {
+      const [fila] = await ds.query(
+        `SELECT estado, convocatoria_id, convocatoria_protocolo_id::text AS convocatoria_protocolo_id,
+                pronunciada_por, pronunciamiento_motivo
+           FROM seguimiento.solicitudes_renovacion WHERE id = $1`,
+        [id],
+      );
+      return fila;
+    }
+
+    async function itemsDe(convocatoriaId: string): Promise<
+      Array<{
+        id: string;
+        item_tipo: string;
+        protocolo_id: number;
+        version_id: number | null;
+        informe_entregado_id: number | null;
+        solicitud_renovacion_id: string | null;
+      }>
+    > {
+      return ds.query(
+        `SELECT id::text AS id, item_tipo, protocolo_id, version_id, informe_entregado_id,
+                solicitud_renovacion_id::text AS solicitud_renovacion_id
+           FROM evaluacion.convocatoria_protocolos WHERE convocatoria_id = $1 ORDER BY orden`,
+        [convocatoriaId],
+      );
+    }
+
+    const convocatoriasDelAnio = async (): Promise<number> => {
+      const [{ n }] = await ds.query(
+        `SELECT count(*)::int AS n FROM evaluacion.convocatorias WHERE anio_lectivo = $1`,
+        [ANIO_SG14B],
+      );
+      return Number(n);
+    };
+
+    const pendientes = async (): Promise<Array<Record<string, unknown>>> => {
+      const res = await api()
+        .get(`${rutaMeetings}/pending-renewal-requests`)
+        .set('Authorization', `Bearer ${secretariaToken}`);
+      expect(res.status).toBe(200);
+      return res.body?.data?.data ?? res.body?.data;
+    };
+
+    it('ciclo completo: agendar (EN_PLENO) → APLAZADO → dos prórrogas → re-agendar en otra sesión → APROBADO', async () => {
+      const e = await solicitudSolicitada('ciclo-aprob');
+
+      // Candidata en la lista de pendientes, con su fecha efectiva (sin prórroga = vencimiento).
+      const antes = (await pendientes()).find(
+        (p) => p.solicitudRenovacionId === e.solicitudId,
+      );
+      expect(antes).toMatchObject({
+        protocolId: e.protocoloId,
+        estado: 'SOLICITADA',
+        fechaVencimientoAprobacion: VENCE,
+        fechaVencimientoEfectiva: VENCE,
+        title: `${PREFIX}ciclo-aprob`,
+      });
+
+      // 1. Agendar.
+      const c1 = await agendar('2097-03-10T15:00:00.000Z', [e.solicitudId]);
+      expect(c1.status).toBe(201);
+      const conv1: string = c1.body.data.data.id;
+      expect(c1.body.data.data.meetingNumber).toMatch(/^\d{3}-2097$/);
+      const items1 = await itemsDe(conv1);
+      expect(items1).toEqual([
+        {
+          id: expect.any(String),
+          item_tipo: 'SOLICITUD_RENOVACION',
+          protocolo_id: e.protocoloId,
+          version_id: null,
+          informe_entregado_id: null,
+          solicitud_renovacion_id: String(e.solicitudId),
+        },
+      ]);
+      expect(await solicitud(e.solicitudId)).toMatchObject({
+        estado: 'EN_PLENO',
+        convocatoria_id: conv1,
+        convocatoria_protocolo_id: items1[0].id,
+      });
+      expect(
+        (await pendientes()).some(
+          (p) => p.solicitudRenovacionId === e.solicitudId,
+        ),
+      ).toBe(false);
+
+      // GET de la convocatoria: el ítem trae su solicitudRenovacionId (de la columna nueva).
+      const detalle = await api()
+        .get(`${rutaMeetings}/${conv1}`)
+        .set('Authorization', `Bearer ${secretariaToken}`);
+      expect(detalle.status).toBe(200);
+      const datos = detalle.body?.data?.data ?? detalle.body?.data;
+      expect(datos.protocols).toEqual([
+        expect.objectContaining({
+          itemTipo: 'SOLICITUD_RENOVACION',
+          solicitudRenovacionId: e.solicitudId,
+        }),
+      ]);
+
+      // En EN_PLENO no se prorroga.
+      const prorrogaEnPleno = await api()
+        .post(rutaProrroga(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ dias: 10 });
+      expect(prorrogaEnPleno.status).toBe(409);
+      expect(mensaje(prorrogaEnPleno)).toBe(
+        'Solo se puede otorgar una prórroga a una solicitud de renovación aplazada por el pleno.',
+      );
+
+      // 2. APLAZADO: sin motivo → 400; con motivo → APLAZADA con pronunciada_por y motivo.
+      const sinMotivo = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ pronunciamiento: 'APLAZADO' });
+      expect(sinMotivo.status).toBe(400);
+      expect((await solicitud(e.solicitudId)).estado).toBe('EN_PLENO');
+
+      const aplazado = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({
+          pronunciamiento: 'APLAZADO',
+          motivo: 'Falta el informe del monitor externo.',
+        });
+      expect(aplazado.status).toBe(200);
+      expect(aplazado.body.data).toMatchObject({
+        estado: 'APLAZADA',
+        pronunciamiento: 'APLAZADO',
+        pronunciamientoMotivo: 'Falta el informe del monitor externo.',
+      });
+      expect(aplazado.body.data.nuevaResolucionId ?? null).toBeNull();
+      expect(await solicitud(e.solicitudId)).toMatchObject({
+        estado: 'APLAZADA',
+        pronunciada_por: secretariaId,
+        pronunciamiento_motivo: 'Falta el informe del monitor externo.',
+      });
+      // Un segundo PATCH sobre la APLAZADA (aún no re-agendada) → 409.
+      const pronSobreAplazada = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ pronunciamiento: 'APROBADO' });
+      expect(pronSobreAplazada.status).toBe(409);
+      expect(
+        (await pendientes()).find(
+          (p) => p.solicitudRenovacionId === e.solicitudId,
+        ),
+      ).toMatchObject({ estado: 'APLAZADA' });
+
+      // 3. Prórrogas: la primera con días del cuerpo, la segunda con el parámetro (15),
+      //    encadenada desde la fecha efectiva anterior.
+      const p1 = await api()
+        .post(rutaProrroga(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ dias: 20, motivo: 'Plazo para el informe del monitor.' });
+      expect(p1.status).toBe(201);
+      expect(p1.body.data).toMatchObject({
+        solicitudRenovacionId: e.solicitudId,
+        protocoloId: e.protocoloId,
+        numeroProrroga: 1,
+        diasOtorgados: 20,
+        fechaVencimientoAnterior: VENCE,
+        fechaFin: '2097-07-20',
+        estadoSolicitud: 'APLAZADA',
+      });
+      const p2 = await api()
+        .post(rutaProrroga(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({});
+      expect(p2.status).toBe(201);
+      expect(p2.body.data).toMatchObject({
+        numeroProrroga: 2,
+        diasOtorgados: 15,
+        fechaVencimientoAnterior: '2097-07-20',
+        fechaFin: '2097-08-04',
+      });
+      const filasProrroga = await ds.query(
+        `SELECT numero_prorroga, dias_otorgados, otorgada_por_id,
+                to_char(fecha_fin, 'YYYY-MM-DD') AS fecha_fin
+           FROM seguimiento.prorrogas_renovacion
+          WHERE solicitud_renovacion_id = $1 ORDER BY numero_prorroga`,
+        [e.solicitudId],
+      );
+      expect(filasProrroga).toEqual([
+        {
+          numero_prorroga: 1,
+          dias_otorgados: 20,
+          otorgada_por_id: secretariaId,
+          fecha_fin: '2097-07-20',
+        },
+        {
+          numero_prorroga: 2,
+          dias_otorgados: 15,
+          otorgada_por_id: secretariaId,
+          fecha_fin: '2097-08-04',
+        },
+      ]);
+      expect(
+        (await pendientes()).find(
+          (p) => p.solicitudRenovacionId === e.solicitudId,
+        ),
+      ).toMatchObject({
+        fechaVencimientoAprobacion: VENCE,
+        fechaVencimientoEfectiva: '2097-08-04',
+      });
+
+      // 4. Re-agendar: una sesión posterior a la fecha efectiva → 409 sin crear nada.
+      const total = await convocatoriasDelAnio();
+      const tarde = await agendar('2097-08-05T15:00:00.000Z', [e.solicitudId]);
+      expect(tarde.status).toBe(409);
+      expect(mensaje(tarde)).toBe(
+        `SESION_POSTERIOR_AL_VENCIMIENTO: La sesión del 05/08/2097 es posterior al vencimiento del aval (04/08/2097) de la solicitud de renovación con ID ${e.solicitudId}; elija una fecha de sesión anterior.`,
+      );
+      expect(await convocatoriasDelAnio()).toBe(total);
+      expect((await solicitud(e.solicitudId)).estado).toBe('APLAZADA');
+
+      // El mismo día de la fecha efectiva sí se agenda.
+      const c2 = await agendar('2097-08-04T15:00:00.000Z', [e.solicitudId]);
+      expect(c2.status).toBe(201);
+      const conv2: string = c2.body.data.data.id;
+      const items2 = await itemsDe(conv2);
+      expect(items2).toHaveLength(1);
+      expect(items2[0].solicitud_renovacion_id).toBe(String(e.solicitudId));
+      expect(await solicitud(e.solicitudId)).toMatchObject({
+        estado: 'EN_PLENO',
+        convocatoria_id: conv2,
+        convocatoria_protocolo_id: items2[0].id,
+      });
+      // La convocatoria anterior conserva su ítem (historial por la columna nueva).
+      expect((await itemsDe(conv1))[0].solicitud_renovacion_id).toBe(
+        String(e.solicitudId),
+      );
+
+      // 5. APROBADO: nueva resolución; el motivo del aplazamiento se sobrescribe.
+      const aprobado = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ pronunciamiento: 'APROBADO' });
+      expect(aprobado.status).toBe(200);
+      expect(aprobado.body.data.estado).toBe('APROBADA');
+      expect(typeof aprobado.body.data.nuevaResolucionId).toBe('number');
+      expect(await solicitud(e.solicitudId)).toMatchObject({
+        estado: 'APROBADA',
+        pronunciada_por: secretariaId,
+        pronunciamiento_motivo: null,
+      });
+
+      // Aprobada: ya no admite prórroga.
+      const prorrogaAprobada = await api()
+        .post(rutaProrroga(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({});
+      expect(prorrogaAprobada.status).toBe(409);
+    });
+
+    it('variante: agendar → APLAZADO → prórroga → re-agendar → RECHAZADO con su motivo', async () => {
+      const e = await solicitudSolicitada('ciclo-rech');
+
+      const c1 = await agendar('2097-04-10T15:00:00.000Z', [e.solicitudId]);
+      expect(c1.status).toBe(201);
+      const aplazado = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({
+          pronunciamiento: 'APLAZADO',
+          motivo: 'Aclarar el cronograma.',
+        });
+      expect(aplazado.status).toBe(200);
+      const p1 = await api()
+        .post(rutaProrroga(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ dias: 5 });
+      expect(p1.status).toBe(201);
+      expect(p1.body.data.fechaFin).toBe('2097-07-05');
+
+      const c2 = await agendar('2097-07-05T15:00:00.000Z', [e.solicitudId]);
+      expect(c2.status).toBe(201);
+      const rechazado = await api()
+        .patch(rutaPron(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({
+          pronunciamiento: 'RECHAZADO',
+          motivo: 'El cronograma no justifica la extensión.',
+        });
+      expect(rechazado.status).toBe(200);
+      expect(await solicitud(e.solicitudId)).toMatchObject({
+        estado: 'RECHAZADA',
+        pronunciada_por: secretariaId,
+        pronunciamiento_motivo: 'El cronograma no justifica la extensión.',
+      });
+      const [{ n }] = await ds.query(
+        `SELECT count(*)::int AS n FROM resolucion.resoluciones WHERE protocolo_id = $1`,
+        [e.protocoloId],
+      );
+      expect(n).toBe(1);
+    });
+
+    it('agendar: EN_PLENO → 409 NO_AGENDABLE, inexistente → 404, informe VENCIDO → 409; nada queda a medias', async () => {
+      const ok = await solicitudSolicitada('agendar-errores-ok');
+      const enPleno = await solicitudSolicitada('agendar-errores-pleno');
+      await ds.query(
+        `UPDATE seguimiento.solicitudes_renovacion SET estado = 'EN_PLENO' WHERE id = $1`,
+        [enPleno.solicitudId],
+      );
+      const vencido = await solicitudSolicitada('agendar-errores-vencido');
+      await crearHito(vencido.protocoloId, 'INFORME_AVANCE', 1, 'VENCIDO', -2);
+      const total = await convocatoriasDelAnio();
+
+      const r1 = await agendar('2097-05-10T15:00:00.000Z', [
+        ok.solicitudId,
+        enPleno.solicitudId,
+      ]);
+      expect(r1.status).toBe(409);
+      expect(mensaje(r1)).toBe(
+        `SOLICITUD_RENOVACION_NO_AGENDABLE: La solicitud de renovación con ID ${enPleno.solicitudId} está en estado EN_PLENO; solo se agendan solicitudes SOLICITADA o APLAZADA.`,
+      );
+
+      const r2 = await agendar('2097-05-10T15:00:00.000Z', [999_999_999]);
+      expect(r2.status).toBe(404);
+      expect(mensaje(r2)).toBe(
+        'SOLICITUD_RENOVACION_NO_ENCONTRADA: La solicitud de renovación con ID 999999999 no fue encontrada.',
+      );
+
+      const r3 = await agendar('2097-05-10T15:00:00.000Z', [
+        vencido.solicitudId,
+      ]);
+      expect(r3.status).toBe(409);
+      expect(mensaje(r3)).toMatch(/^SOLICITUD_RENOVACION_INFORMES_VENCIDOS: /);
+
+      const dup = await agendar('2097-05-10T15:00:00.000Z', [
+        ok.solicitudId,
+        ok.solicitudId,
+      ]);
+      expect(dup.status).toBe(400);
+
+      // Rollback: la primera solicitud del lote fallido sigue SOLICITADA y sin convocatoria.
+      expect(await solicitud(ok.solicitudId)).toMatchObject({
+        estado: 'SOLICITADA',
+        convocatoria_id: null,
+        convocatoria_protocolo_id: null,
+      });
+      expect(await convocatoriasDelAnio()).toBe(total);
+    });
+
+    it('prórroga: SOLICITADA → 409; INVESTIGADOR → 403; sin token → 401; sin solicitud → 404; sin filas nuevas', async () => {
+      const e = await solicitudSolicitada('prorroga-guardas');
+      const sinSolicitud = await crearProtocoloYVersion(
+        'prorroga-sin-solicitud',
+        dueñoId,
+        30,
+      );
+
+      const solicitada = await api()
+        .post(rutaProrroga(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({});
+      expect(solicitada.status).toBe(409);
+
+      const investigador = await api()
+        .post(rutaProrroga(e.protocoloId))
+        .set('Authorization', `Bearer ${dueñoToken}`)
+        .send({});
+      expect(investigador.status).toBe(403);
+
+      const anonimo = await api().post(rutaProrroga(e.protocoloId)).send({});
+      expect(anonimo.status).toBe(401);
+
+      const noExiste = await api()
+        .post(rutaProrroga(sinSolicitud.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({});
+      expect(noExiste.status).toBe(404);
+
+      const diasInvalidos = await api()
+        .post(rutaProrroga(e.protocoloId))
+        .set('Authorization', `Bearer ${secretariaToken}`)
+        .send({ dias: 0 });
+      expect(diasInvalidos.status).toBe(400);
+
+      const [{ n }] = await ds.query(
+        `SELECT count(*)::int AS n FROM seguimiento.prorrogas_renovacion
+          WHERE solicitud_renovacion_id = $1`,
+        [e.solicitudId],
+      );
+      expect(n).toBe(0);
     });
   });
 });

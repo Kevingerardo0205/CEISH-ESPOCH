@@ -4,6 +4,7 @@ import {
   MeetingSummaryEntity,
   PendingProtocolEntity,
   PendingFollowUpReportEntity,
+  PendingRenewalRequestEntity,
   MeetingPlaceFullModel,
   NextMeetingEntity,
 } from '../entities/meeting.entity';
@@ -121,6 +122,11 @@ export interface CreateMeetingParams {
   followUpReportIds?: number[];
   /** TSK-016-SG08b: datos resueltos de los informes a agendar, pasados por el use case. */
   followUpReportInfos?: FollowUpReportInfo[];
+  /**
+   * TSK-016-SG14b (v1.7.57, decisión 134): solicitudes de renovación a agendar (SOLICITADA o
+   * APLAZADA). El repositorio las valida y las pasa a EN_PLENO en la misma transacción.
+   */
+  renewalRequestIds?: number[];
   /** Snapshot del parámetro entrega_evaluacion_dias_habiles_tras_reunion usado al crear (TSK-009-N04). */
   entregaDiasHabiles?: number;
   /** Snapshot de ENTREGA_EVALUACION_HORA_CORTE usado al crear (TSK-009-N04). */
@@ -201,6 +207,12 @@ export interface IMeetingRepositoryPort {
    * pronunciamiento IS NULL, y no están en ninguna convocatoria con estado <> CANCELADA.
    */
   findPendingFollowUpReports(): Promise<PendingFollowUpReportEntity[]>;
+
+  /**
+   * TSK-016-SG14b (v1.7.57, decisión 136): solicitudes de renovación SOLICITADA o APLAZADA de
+   * protocolos no eliminados, con su fecha efectiva de vencimiento, por fecha efectiva ascendente.
+   */
+  findPendingRenewalRequests(): Promise<PendingRenewalRequestEntity[]>;
 
   /**
    * TSK-016-SG08b: pre-valida los informes indicados para incluirlos en la convocatoria.

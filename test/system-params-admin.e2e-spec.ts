@@ -305,7 +305,7 @@ describe('system-params-admin (TSK-SIS01)', () => {
         data: ParamRow[];
       }>;
       const data = envelope.data.data;
-      expect(data).toHaveLength(13);
+      expect(data).toHaveLength(15);
 
       const first = data[0];
       expect(first).toHaveProperty('clave');
@@ -592,7 +592,7 @@ describe('system-params-admin (TSK-SIS01)', () => {
       const rows: Array<{ clave: string; valor: string }> = await ds.query(
         `SELECT clave, valor FROM sistema.parametros_sistema ORDER BY clave`,
       );
-      expect(rows).toHaveLength(13);
+      expect(rows).toHaveLength(15);
       for (const r of rows) {
         const orig = originalValues.get(r.clave);
         expect(orig).toBeDefined();
