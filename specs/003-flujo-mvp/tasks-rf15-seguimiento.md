@@ -2651,7 +2651,34 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
     - `GET /evaluations/meetings/:id` devuelve el ítem con `itemTipo = 'SOLICITUD_RENOVACION'`;
     - sin token → 401; rol no autorizado → 403.
 - **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias, E2E `follow-up-renewal` (dos corridas) y los E2E ya existentes afectados (`follow-up-schedule`, `follow-up-alertas-hitos`, `follow-up-pronunciamiento-informe`, `meetings-*`, `cartas-firmadas`) pasan sin regresión; mutaciones de la ventana (−1 día del inicio y +1 día del fin), del cron de vencimiento (saltarse el filtro de solicitudes APROBADAS) y del guard de subida detectadas; `npx eslint` sin errores en los archivos tocados; residuos de prueba en `ceish_test_db` = 0; migraciones `up → down → up` en `ceish_test_db`.
-- **No alcanza esta tarea (dejar para una tarea aparte)**: (a) reactivación de un protocolo `VENCIDO_SIN_RENOVACION` (el spec lo prohíbe: hay que registrar uno nuevo); (b) pantalla del frontend (TSK-016-SG14-F); (c) **v1.7.56 (decisión 133)**: el enganche de RF-16.2 que agenda la solicitud en la convocatoria (ítem `SOLICITUD_RENOVACION` en `convocatoria_protocolos`, `convocatoria_id`/`convocatoria_protocolo_id` en la solicitud, paso a `EN_PLENO`); las E2E de la Sección III insertan la fila por SQL mientras tanto.
+- **No alcanza esta tarea (dejar para una tarea aparte)**: (a) reactivación de un protocolo `VENCIDO_SIN_RENOVACION` (el spec lo prohíbe: hay que registrar uno nuevo); (b) pantalla del frontend (TSK-016-SG14-F); (c) **v1.7.56 (decisión 133)**: el enganche de RF-16.2 que agenda la solicitud en la convocatoria (ítem `SOLICITUD_RENOVACION` en `convocatoria_protocolos`, `convocatoria_id`/`convocatoria_protocolo_id` en la solicitud, paso a `EN_PLENO`); las E2E de la Sección III insertan la fila por SQL mientras tanto. → Lo cubre **TSK-016-SG14b** (v1.7.57).
+
+---
+
+### TSK-016-SG14b: Agendar la solicitud de renovación en el pleno, veredicto APLAZADO y prórroga de vencimiento (v1.7.57)
+- **Estado**: EN CURSO
+- **Prerequisito**: TSK-016-SG14 (v1.7.56)
+- **Descripción**: decisiones 134 a 140 (spec v1.7.57).
+  - **Parte A — RF-16.2 enganche (134 a 137)**: `renewalRequestIds?: number[]` en `POST /evaluations/meetings`; solicitudes `SOLICITADA` o `APLAZADA`; validación y escritura dentro de la transacción de `saveMeetingWithAtomicNumber` con `SELECT … FOR UPDATE` (404 `SOLICITUD_RENOVACION_NO_ENCONTRADA`, 409 `SOLICITUD_RENOVACION_NO_AGENDABLE`, 409 `SOLICITUD_RENOVACION_INFORMES_VENCIDOS`, 409 `SESION_POSTERIOR_AL_VENCIMIENTO`); 400 `SOLICITUDES_DUPLICADAS` en el caso de uso; ítem `SOLICITUD_RENOVACION` con `solicitud_renovacion_id`; solicitud a `EN_PLENO` con `convocatoria_id` y `convocatoria_protocolo_id`; `GET /evaluations/meetings/pending-renewal-requests`.
+  - **Parte B — RF-16.3/RF-16.4 aplazamiento (138 a 140)**: veredicto `APLAZADO` (motivo obligatorio) → estado `APLAZADA`; `POST /follow-up/protocols/:id/renewal-request/prorroga` con `seguimiento.prorrogas_renovacion` y el parámetro `plazo_prorroga_renovacion_dias` (15); el cron `expireProtocolsWithoutRenewal` excluye protocolos con prórroga vigente de una solicitud `APLAZADA` o `EN_PLENO`.
+- **Requisito**: RF-16.2, RF-16.3, RF-16.4 (criterios EARS RF-16.2 y RF-16.4 de v1.7.57)
+- **Archivos afectados**:
+  - Acción CREAR: `src/migrations/2000000000025-AddEstadoAplazadaSolicitudRenovacion.ts` — `chk_sr_estado` e índice `uq_solicitudes_renovacion_ventana_viva` con `APLAZADA`; `down()` aborta si hay filas `APLAZADA`.
+  - Acción CREAR: `src/migrations/2000000000026-CreateProrrogasRenovacion.ts` — tabla `seguimiento.prorrogas_renovacion` y parámetro `plazo_prorroga_renovacion_dias = 15`; `down()` aborta si hay filas.
+  - Acción CREAR: `src/migrations/2000000000027-AddSolicitudRenovacionIdConvocatoriaProtocolos.ts` — columna `solicitud_renovacion_id`, FK, CHECK, UNIQUE y relleno; `down()` aborta si hay filas con la columna llena.
+  - Acción EDITAR: `src/modules/follow-up/domain/solicitud-renovacion.enums.ts` — `APLAZADA`, estados agendables, mensajes.
+  - Acción EDITAR: `src/modules/follow-up/application/dtos/process-renewal-verdict.dto.ts` — `APLAZADO`, motivo obligatorio.
+  - Acción EDITAR: `src/modules/follow-up/application/dtos/grant-deliverable-extension.dto.ts` — solo la descripción Swagger (se reutiliza el DTO para la prórroga de renovación).
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/process-renewal-verdict.use-case.ts` (+ spec).
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/grant-renewal-extension.use-case.ts` (+ `.spec.ts`).
+  - Acción EDITAR: `src/modules/follow-up/application/services/deliverable-expiration.service.ts` (+ spec: X-09 a X-12 sin tocar X-01 a X-08).
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`, `src/modules/follow-up/follow-up.module.ts`.
+  - Acción EDITAR: `src/modules/sistema/application/services/system-params.service.ts`, `src/modules/sistema/domain/parametros-metadata.ts`.
+  - Acción EDITAR: `src/modules/evaluations/application/dtos/create-meeting.dto.ts`, `src/modules/evaluations/domain/ports/meeting-repository.port.ts`, `src/modules/evaluations/domain/entities/meeting.entity.ts`, `src/modules/evaluations/application/services/create-meeting.use-case.ts` (+ spec), `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` (+ spec), `src/modules/evaluations/infrastructure/database/entities/convocatoria-protocolo.orm-entity.ts`, `src/modules/evaluations/application/dtos/response/pending-protocol.dto.ts`, `src/modules/evaluations/application/mappers/meeting.mapper.ts`, `src/modules/evaluations/infrastructure/controllers/meetings.controller.ts`.
+  - Acción EDITAR (mocks del puerto): `test/meetings.e2e-spec.ts`, `test/meetings-concurrency.e2e-spec.ts`, `test/meetings-pdf.e2e-spec.ts`.
+  - Acción EDITAR: `test/follow-up-renewal.e2e-spec.ts` (ciclo completo y cron con prórroga), `test/system-params-admin.e2e-spec.ts` (13 → 14 parámetros).
+- **Tests**: unitarias de los casos de uso nuevos y editados; X-09 a X-12 del cron (prórroga vigente protege, vencida no, solicitud `APLAZADA` sin prórroga no protege, prórroga de solicitud `RECHAZADA` no protege, prórroga con la solicitud re-agendada en `EN_PLENO` protege); E2E: agendar → aplazar → prórroga → re-agendar → aprobar o rechazar; 409 de sesión posterior al vencimiento; cron respetando y no respetando la prórroga; regresión de la E2E de RF-16.4 dos veces.
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E `follow-up-renewal` (dos corridas), `system-params-admin`, `meetings-*` pasan; X-01 a X-08 sin cambios en sus asertos; mutaciones detectadas; eslint sin errores nuevos en los archivos tocados; migraciones `up → down → up` en `ceish_test_db`; residuos de prueba = 0.
 
 ---
 
