@@ -722,7 +722,7 @@
 
   - **Nota (M6):** la primera versión de la prueba de simultaneidad no la detectaba (7 passed); se agregó una barrera para que las dos peticiones lleguen juntas a la escritura. En la primera corrida con la barrera falló otra prueba («el token rotado → 401 y el nuevo → 201») en lugar de esa; no se guardó la salida y no se conoce la causa. En las 4 corridas siguientes con M6 falló siempre la de simultaneidad, y sin la mutación el grupo pasó en 3 de 3.
 
-- [ ] **TSK-SEC-04** *(Por hacer; seguridad, prioridad alta; **despliegue bloqueado** hasta que exista el aviso en el frontend, decisión 167)*: cierre de sesión por 1 hora de inactividad
+- [ ] **TSK-SEC-04** *(Implementada el 25/12/2026; sin cerrar: las dos rondas E2E no fueron iguales por DT-36, ver Resultados; seguridad, prioridad alta; **despliegue bloqueado** hasta que exista el aviso en el frontend, decisión 167)*: cierre de sesión por 1 hora de inactividad
   - **Requisitos cubiertos:** `HU-001 p)`; decisiones 161 a 167. Diseño en plan.md §1f.
   - **Archivos** (ninguno nuevo, sin migración), todos MODIFICAR:
     - `src/modules/auth/infrastructure/strategies/jwt.strategy.ts` (+ `.spec.ts`): `validate` asíncrono que registra la actividad.
@@ -747,6 +747,24 @@
   - **Fuera de alcance:** el aviso en el frontend; el autoguardado de formularios; un tope total de la sesión; la duración de los tokens; TSK-SEC-05; cualquier cambio en `ceish_db`.
   - **Condición de despliegue (decisión 167):** no arrancar contra `ceish_db` un backend que incluya esta tarea hasta que el aviso del frontend esté desplegado o se despliegue junto con él. TSK-SEC-03 se despliega en el VPS antes de fusionar TSK-SEC-04 a `dev`.
   - **Hecho cuando:** unitarias y E2E como arriba, dos rondas iguales; M1 a M12 detectadas o marcadas «no detectable» con su razón; residuos en `ceish_test_db` en 0. El despliegue no forma parte de este cierre.
+  - **Resultados (25/12/2026), dos rondas:** unitarias 115 suites / 1955 pruebas pasan en las dos. E2E, 34 suites / 795 pruebas (3 `todo`): ronda 1, 791 pasan y 1 falla; ronda 2, 792 pasan. `auth-session` 39 de 39 en las dos. `tsc`: los 2 errores que ya tenía `dev`. eslint: sin errores nuevos (`user.typeorm.repository.ts` conserva sus 14). `ceish_test_db`: usuarios de prueba 0, convocatorias huérfanas 57, usuarios 33. NO EJECUTADAS: 9 suites con login real que necesitan `E2E_TEST_ACCOUNTS_PASSWORD`.
+  - **Fallo de la ronda 1 (DT-36):** `ciclo-v2-completo`, «dos envíos simultáneos del mismo dictamen dejan una sola evaluación…»: 2 evaluaciones en lugar de 1. La carrera ya existe en `dev`. Corrida sola, 10 veces por rama y el mismo día: `dev` falla 2 de 10; esta rama, 6 de 10. La muestra no basta para afirmar ni descartar que esta tarea la haga más frecuente, pero es posible: la consulta que se agrega a cada petición cambia los tiempos y abre antes las conexiones del pool, y DT-36 ya anotó que con varias conexiones abiertas `dev` falló 4 de 4. No se corrige aquí.
+  - **Mutaciones (91 unitarias de `auth` y plazos, y 39 E2E de `auth-session` por cada una):**
+
+    | Mutación | Unitarias | E2E | Prueba que falla (una de ellas) |
+    |---|---|---|---|
+    | M1 sin la condición | 2 failed, 89 passed | 4 failed, 35 passed | «61 minutos → 401 con el mismo cuerpo que un token rotado» |
+    | M2 NULL aceptado | 0 failed, 91 passed | 1 failed, 38 passed | «sin actividad registrada → 401 con el mismo cuerpo que un token rotado» |
+    | M3 estado de la cuenta antes | 1 failed, 90 passed | 1 failed, 38 passed | «cuenta desactivada e inactiva → INVALID_REFRESH_TOKEN, no ACCOUNT_DISABLED» |
+    | M4 sin los 60 segundos | 0 failed, 91 passed | 1 failed, 38 passed | «con la última actividad de hace menos de 60 segundos no escribe» |
+    | M5 login sin fijarla | 0 failed, 91 passed | 9 failed, 30 passed | «login con NULL → última actividad ahora» |
+    | M6 renovación sin fijarla | 0 failed, 91 passed | 1 failed, 38 passed | «58 minutos → 201 y la renovación cuenta como actividad» |
+    | M7 sin registrar | 2 failed, 89 passed | 3 failed, 36 passed | «61 minutos, petición con el access token vigente y después refresh → 201» |
+    | M8 propagar el error | 1 failed, 90 passed | 0 failed, 39 passed | «TSK-SEC-04: si falla el registro de la actividad, la petición se atiende igual» |
+    | M9 sin `select: false` | 1 failed, 90 passed | 2 failed, 37 passed | «TSK-SEC-04: GET /auth/users no incluye lastAccess» |
+    | M10 valor inicial `= null` | 1 failed, 90 passed | 2 failed, 37 passed | «guardar un usuario cargado sin la columna no la borra» |
+    | M11 `update()` de TypeORM | 0 failed, 91 passed | 2 failed, 37 passed | «una petición que responde 200 registra la actividad sin tocar actualizado_en» |
+    | M12 registrar antes de rechazar | 1 failed, 90 passed | 0 failed, 39 passed | «TSK-SEC-03: rechaza un refresh token usado como access token y no registra actividad» |
 
 - [x] **TSK-SEC-05** *(Hecha el 25/12/2026; seguridad, prioridad alta; va antes que TSK-SEC-04)*: los hashes de los códigos y los datos del investigador principal no salen en las respuestas
   - **Requisitos cubiertos:** `HU-001 q)`; decisiones 168 a 172. Diseño en plan.md §1g.
