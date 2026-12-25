@@ -170,6 +170,24 @@ src/
 
 ---
 
+## 1e. Sesión, cierre de sesión y códigos de 6 dígitos (TSK-SEC-03)
+
+**Requisitos:** HU-001 l), m), n) y o) del spec v3.7.11 (24/12/2026), decisiones 148 a 160
+**Módulos:** `auth`, `src/shared/deadlines`, `src/migrations`, plantillas de correo de `notifications`; frontend (`features/auth`, `infrastructure`, `features/shell`)
+
+| Punto | Diseño |
+|---|---|
+| Verificación | `AuthService.refreshTokens(refreshToken)`: `verifyAsync` (secreto de refresh, `algorithms: ['HS256']`) → `tokenUse` → usuario por `sub` → SHA-256 y `timingSafeEqual` → estado de la cuenta → rotación. Los fallos de los dos primeros pasos no tocan la base. |
+| Estado de la cuenta | Extraer de `validateUser` la comprobación activa → verificada → bloqueada a un método privado compartido con la renovación. El login no cambia de orden, status ni `code`. |
+| Hash | Función pura que devuelve el SHA-256 en hexadecimal y otra que compara; si las longitudes difieren (hash bcrypt anterior) devuelve `false` sin llamar a `timingSafeEqual`, que lanza un error en ese caso. |
+| Rotación | `rotateRefreshTokenHash(id, hashAnterior, hashNuevo)` en `IUserRepository`: `UPDATE … WHERE id = $1 AND refresh_token_hash = $2`; devuelve si actualizó una fila. |
+| Códigos | `reserveCodeAttempt(id, tipo)` en `IUserRepository`: un solo `UPDATE … SET intentos = intentos + 1 WHERE … intentos < 5 AND expira > NOW() RETURNING`, confirmado antes de `bcrypt.compare` y fuera de la transacción de activación, para que un intento fallido no se revierta. Emitir escribe hash, `NOW()` + vigencia y contador en 0; usar el código limpia los tres. |
+| Vigencias | Constantes en `src/shared/deadlines/deadline-rules.ts`, no en `parametros_sistema`. |
+| Datos | Migración aditiva: `token_confirmacion_expira` (timestamptz NULL), `token_confirmacion_intentos` y `token_recuperacion_intentos` (smallint NOT NULL DEFAULT 0) en `catalogos.usuarios`. No toca `refresh_token_hash` ni los códigos pendientes. |
+| Despliegue | 1) migración, 2) backend, 3) frontend. El frontend actual ya envía `{ refreshToken }`, así que la renovación empieza a funcionar con el backend nuevo. Los refresh tokens anteriores dejan de servir solos (no tienen `tokenUse` y su hash es bcrypt): todos inician sesión otra vez. La limpieza manual de los hashes en `ceish_db` la hace la usuaria y no es condición para cerrar el fallo. |
+
+---
+
 ## 2. Modelo de Datos (Esquema JSON & Ejemplo)
 
 Representación del modelo de dominio serializado para un Protocolo de Investigación completo con su historial de versión v2.0, Aceptación Explícita con IP, Asignación de Evaluadores con Cuotas, y Referencia Quipux:
@@ -372,7 +390,7 @@ De acuerdo a `AGENTS.md` y la Constitución, el sistema expone comandos de conso
 - **Justificación:** Cumple con `RF-06.1` y `RF-09.1` garantizando inmutabilidad y cero duplicados.
 
 ### 3. **Gestión de Sesión Passwordless vía OTP de 6 dígitos para Externos**
-- **Decisión:** Autenticación por token OTP numérico con expiración estricta de 15 minutos guardado con hash bcrypt en la tabla `otp_tokens`.
+- **Decisión:** Autenticación por código OTP numérico guardado con hash bcrypt en `catalogos.usuarios`, con vencimiento por tipo y máximo de 5 intentos (HU-001 n, §1e). — Reemplaza a: tabla `otp_tokens` y 15 minutos para todos — decisión 24/12/2026
 - **Alternativa Descartada:** Obligar a crear contraseñas a investigadores externos. Se descartó para agilizar el registro simplificado y evitar almacenamiento innecesario de credenciales externas.
 - **Justificación:** Cumple con `RF-10.1` e innegociables de seguridad.
 
