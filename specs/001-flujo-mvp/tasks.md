@@ -722,6 +722,33 @@
 
   - **Nota (M6):** la primera versión de la prueba de simultaneidad no la detectaba (7 passed); se agregó una barrera para que las dos peticiones lleguen juntas a la escritura. En la primera corrida con la barrera falló otra prueba («el token rotado → 401 y el nuevo → 201») en lugar de esa; no se guardó la salida y no se conoce la causa. En las 4 corridas siguientes con M6 falló siempre la de simultaneidad, y sin la mutación el grupo pasó en 3 de 3.
 
+- [ ] **TSK-SEC-05** *(Por hacer; seguridad, prioridad alta; va antes que TSK-SEC-04)*: los hashes de los códigos y los datos del investigador principal no salen en las respuestas
+  - **Requisitos cubiertos:** `HU-001 q)`; decisiones 168 a 172. Diseño en plan.md §1g.
+  - **Archivos:**
+    - MODIFICAR `src/modules/auth/infrastructure/database/user.entity.orm.ts`: `select: false` y sin valor inicial en las 3 columnas.
+    - CREAR `src/modules/auth/infrastructure/database/user.entity.orm.spec.ts`.
+    - MODIFICAR `src/modules/protocols/application/mappers/protocol.mapper.ts`: investigador limitado, reutilizado por `toListResponse`.
+    - MODIFICAR `src/modules/evaluations/application/services/evaluations.service.ts` (+ `evaluations-urgency.service.spec.ts`).
+    - MODIFICAR `src/modules/evaluations/application/services/calls.service.ts` (+ `.spec.ts`): excepción de la decisión 170.
+    - CREAR `test/response-secrets.e2e-spec.ts`.
+  - **Pruebas mínimas:**
+    - Unitarias: las 5 columnas secretas de `UserOrmEntity` tienen `select: false`; una entidad nueva no trae las 3 claves; los 4 endpoints (y los dos caminos de `my-pending`) devuelven exactamente `{ id, fullName }`, y `null` sin investigador.
+    - E2E (`ceish_test_db`, login real, usuarios `@e2e-response-secrets.test` con códigos de recuperación emitidos): todas las rutas GET con los 4 roles, sin hashes; los 4 endpoints responden 200, incluyen el protocolo de prueba y limitan al investigador; la cédula de otra persona solo llega a la SECRETARIA en `GET /auth/users`.
+    - Regresión: `auth-session` (los códigos siguen funcionando), `login-errors`, `fixed-roles-matrix`, `real-db-evaluations`, `evaluations-contract` y `resolutions-herencia-evaluadores-v2`.
+  - **Mutaciones:** (M1) código anterior completo: sin `select: false` y sin limitar en los 4 endpoints · (M2) solo sin `select: false` · (M3) valor inicial `= null` · (M4) `pending-peer-assignment` sin limitar · (M5) `my-pending` canónico sin limitar · (M6) `my-pending` legacy sin limitar · (M7) `calls/protocols/pending` sin limitar · (M8) `calls/:id/protocols` sin limitar · (M9) una ruta GET nueva con parámetros desconocidos.
+  - **Fuera de alcance:** retirar los endpoints de `/evaluations/calls`; el resto de los datos del protocolo que devuelven estos endpoints (RUC, teléfono y dirección del patrocinador, IP de las aceptaciones), sin decidir; TSK-SEC-06; TSK-SEC-07.
+  - **Hecho cuando:** unitarias y E2E como arriba, dos rondas iguales; M1 a M9 detectadas o marcadas «no detectable» con su razón; residuos en `ceish_test_db` en 0.
+
+- [ ] **TSK-SEC-06** *(Registrada el 25/12/2026, sin implementar; seguridad)*: códigos de 6 dígitos combinados con una clave del servidor (HMAC)
+  - **Origen:** Paso 0 de TSK-SEC-05 y decisión 172. Un hash bcrypt de un código de 6 dígitos se puede descifrar si se filtra; sin la clave del servidor, no se puede probar.
+  - **Alcance previsto:** aplicar HMAC al código con una clave nueva antes de guardarlo y al validarlo, en los tres tipos (confirmación, invitación y recuperación). Requiere una variable de entorno nueva, que pone la usuaria cuando llegue el momento; el agente no toca `.env`.
+  - **Por decidir en su Paso 0:** nombre de la variable, si el arranque falla cuando falta, y qué pasa con los códigos pendientes al desplegar.
+
+- [ ] **TSK-SEC-07** *(Registrada el 25/12/2026, sin implementar; seguridad, **prioridad alta**, igual de seria que TSK-SEC-05)*: la auditoría es visible para cualquier usuario autenticado
+  - **Hallazgo:** `GET /audit` y `GET /audit/protocol/:id` solo usan `JwtAuthGuard` (`audit.controller.ts:8`), sin rol ni permiso. En el Paso 0 de TSK-SEC-05 respondieron 200 a SECRETARIA, PRESIDENTE, EVALUADOR e INVESTIGADOR. Devuelven toda la auditoría: nombres, roles, IP y datos de las acciones.
+  - **Alcance previsto:** exigir rol o permiso. La matriz de HU-001 c) ya da `AUDITORIA_ACCESOS` y `REPORTES_AUDITORIA` solo a SECRETARIA y PRESIDENTE.
+  - **Por comprobar en su Paso 0:** qué pantallas del frontend llaman a `/audit` con otros roles (hay un historial en el perfil del usuario) y si `GET /audit` necesita paginación, porque hoy devuelve todas las filas.
+
 ---
 
 ### Módulo: Evaluaciones y Cuotas por Perfil (`evaluations`)
