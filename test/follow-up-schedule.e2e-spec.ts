@@ -434,6 +434,8 @@ describe('SG04 — GET /api/follow-up/protocols/:id/schedule (ceish_test_db)', (
       tipoDocumento: 'INFORME_INICIO',
       pronunciamiento: null,
       fechaPronunciamiento: null,
+      // TSK-016-SG14c (v1.7.58, decisión 146): clave del archivo del informe más reciente.
+      rutaArchivo: ruta(2),
     });
     expect(typeof hInicio?.informe?.fechaEntrega).toBe('string');
     const hAvance = hitos.find((h) => h.tipoHito === 'INFORME_AVANCE');

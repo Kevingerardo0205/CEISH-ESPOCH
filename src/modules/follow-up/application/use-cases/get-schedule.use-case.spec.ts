@@ -182,6 +182,7 @@ describe('GetScheduleUseCase', () => {
       informe_pronunciamiento: 'OBSERVADO',
       informe_fecha_pronunciamiento: pronunciado,
       informe_observaciones_pleno: id === 1 ? 'Falta el cronograma.' : null,
+      informe_ruta_archivo: `follow-up/10/${id}/informe.pdf`,
     });
     const ds = makeDs(baseProtocol, [
       conInforme('INFORME_INICIO', 1),
@@ -199,8 +200,13 @@ describe('GetScheduleUseCase', () => {
       pronunciamiento: 'OBSERVADO',
       fechaPronunciamiento: pronunciado,
       observacionesPleno: 'Falta el cronograma.',
+      rutaArchivo: 'follow-up/10/1/informe.pdf',
     });
     expect(result.hitos[1].informe?.observacionesPleno).toBeNull();
+    // TSK-016-SG14c (decisión 146): clave del archivo para descargar el informe.
+    expect(result.hitos[2].informe?.rutaArchivo).toBe(
+      'follow-up/10/3/informe.pdf',
+    );
     expect(result.hitos[1].informe?.tipoDocumento).toBe('ANEXO_17');
     expect(result.hitos[2].informe?.tipoDocumento).toBe('ANEXO_18');
   });

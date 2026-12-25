@@ -1,4 +1,5 @@
 import { addCalendarDaysToDateString } from '../../../shared/services/deadline-calculator.service';
+import { MIN_DURACION_RENOVACION_MESES } from './renewal-alert-rules';
 
 /**
  * TSK-016-SG14 — spec-003 RF-16.1 a RF-16.4 (v1.7.54, decisiones 124 a 131).
@@ -28,6 +29,17 @@ export const ESTADOS_SOLICITUD_AGENDABLES: readonly EstadoSolicitudRenovacion[] 
 export const ESTADOS_SOLICITUD_PROTEGIDOS_POR_PRORROGA: readonly EstadoSolicitudRenovacion[] =
   [EstadoSolicitudRenovacion.APLAZADA, EstadoSolicitudRenovacion.EN_PLENO];
 
+/**
+ * TSK-016-SG14c (v1.7.58, decisión 147): estados de la solicitud en trámite que devuelve
+ * `GET …/renewal-request` antes que la última. No es la lista del índice
+ * `uq_solicitudes_renovacion_ventana_viva`, que además incluye `APROBADA`.
+ */
+export const ESTADOS_SOLICITUD_VIVA: readonly EstadoSolicitudRenovacion[] = [
+  EstadoSolicitudRenovacion.SOLICITADA,
+  EstadoSolicitudRenovacion.EN_PLENO,
+  EstadoSolicitudRenovacion.APLAZADA,
+];
+
 /** Días calendario de la ventana de renovación por defecto (RF-16.1, decisión 124). */
 export const RENOVACION_VENTANA_DIAS = 60 as const;
 
@@ -38,6 +50,8 @@ export const MENSAJE_RENOVACION_INFORME_VENCIDO =
   'No se puede solicitar la renovación: existen informes de seguimiento vencidos.';
 export const MENSAJE_RENOVACION_DUPLICADA =
   'Ya existe una solicitud de renovación vigente para este protocolo.';
+/** TSK-016-SG14c (v1.7.58, decisión 145): la resolución vigente dura 12 meses o menos, o no la registra. */
+export const MENSAJE_RENOVACION_DURACION_NO_APLICA = `La renovación del aval solo aplica a protocolos con una duración mayor a ${MIN_DURACION_RENOVACION_MESES} meses.`;
 export const MENSAJE_RENOVACION_SOLICITANTE_NO_IP =
   'Solo el investigador principal del protocolo puede registrar la solicitud de renovación.';
 export const MENSAJE_RENOVACION_PRONUNCIAMIENTO_REPETIDO =
