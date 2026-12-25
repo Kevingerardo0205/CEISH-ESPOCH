@@ -722,7 +722,7 @@
 
   - **Nota (M6):** la primera versión de la prueba de simultaneidad no la detectaba (7 passed); se agregó una barrera para que las dos peticiones lleguen juntas a la escritura. En la primera corrida con la barrera falló otra prueba («el token rotado → 401 y el nuevo → 201») en lugar de esa; no se guardó la salida y no se conoce la causa. En las 4 corridas siguientes con M6 falló siempre la de simultaneidad, y sin la mutación el grupo pasó en 3 de 3.
 
-- [ ] **TSK-SEC-05** *(Por hacer; seguridad, prioridad alta; va antes que TSK-SEC-04)*: los hashes de los códigos y los datos del investigador principal no salen en las respuestas
+- [x] **TSK-SEC-05** *(Hecha el 25/12/2026; seguridad, prioridad alta; va antes que TSK-SEC-04)*: los hashes de los códigos y los datos del investigador principal no salen en las respuestas
   - **Requisitos cubiertos:** `HU-001 q)`; decisiones 168 a 172. Diseño en plan.md §1g.
   - **Archivos:**
     - MODIFICAR `src/modules/auth/infrastructure/database/user.entity.orm.ts`: `select: false` y sin valor inicial en las 3 columnas.
@@ -738,6 +738,22 @@
   - **Mutaciones:** (M1) código anterior completo: sin `select: false` y sin limitar en los 4 endpoints · (M2) solo sin `select: false` · (M3) valor inicial `= null` · (M4) `pending-peer-assignment` sin limitar · (M5) `my-pending` canónico sin limitar · (M6) `my-pending` legacy sin limitar · (M7) `calls/protocols/pending` sin limitar · (M8) `calls/:id/protocols` sin limitar · (M9) una ruta GET nueva con parámetros desconocidos.
   - **Fuera de alcance:** retirar los endpoints de `/evaluations/calls`; el resto de los datos del protocolo que devuelven estos endpoints (RUC, teléfono y dirección del patrocinador, IP de las aceptaciones), sin decidir; TSK-SEC-06; TSK-SEC-07.
   - **Hecho cuando:** unitarias y E2E como arriba, dos rondas iguales; M1 a M9 detectadas o marcadas «no detectable» con su razón; residuos en `ceish_test_db` en 0.
+  - **Resultados (25/12/2026), dos rondas iguales:** unitarias 115 suites / 1949 pruebas pasan (en `dev`, 114 / 1935). E2E: 9 suites / 287 pruebas pasan (`response-secrets` 13, y la regresión: `auth-session`, `login-errors`, `fixed-roles-matrix`, `real-db-evaluations`, `evaluations-contract`, `resolutions-herencia-evaluadores-v2`, `peer-risk-concurrency`, `risk-designation`). `tsc`: los 2 errores que ya tenía `dev` (`test/reception-checklist-version.e2e-spec.ts:328`). eslint: 0 errores en los archivos tocados. `ceish_test_db`: residuos 0, convocatorias huérfanas 57, usuarios 33. La suite E2E completa: NO EJECUTADA.
+  - **Mutaciones (48 unitarias relacionadas y 13 E2E por cada una):**
+
+    | Mutación | Unitarias | E2E `response-secrets` | Prueba que falla (una de ellas) |
+    |---|---|---|---|
+    | M1 código anterior completo | 12 failed, 36 passed | 11 failed, 2 passed | «ninguna respuesta trae un valor de hash, sea cual sea su clave» |
+    | M2 sin `select: false` | 3 failed, 45 passed | 0 failed, 13 passed | «confirmationTokenHash tiene select: false» |
+    | M3 valor inicial `= null` | 4 failed, 44 passed | 1 failed, 12 passed | «ninguna respuesta trae una clave de hash, ni siquiera vacía» |
+    | M4 `pending-peer-assignment` | 1 failed, 47 passed | 3 failed, 10 passed | «pending-peer-assignment» |
+    | M5 `my-pending` canónico | 1 failed, 47 passed | 2 failed, 11 passed | «my-pending, asignación canónica» |
+    | M6 `my-pending` legacy | 1 failed, 47 passed | 2 failed, 11 passed | «my-pending, asignación legacy» |
+    | M7 `calls/protocols/pending` | 1 failed, 47 passed | 3 failed, 10 passed | «getPendingProtocolsForCall devuelve { id, fullName } y conserva el resto» |
+    | M8 `calls/:id/protocols` | 1 failed, 47 passed | 4 failed, 9 passed | «findProtocolsByCallId devuelve { id, fullName } y admite un ítem sin protocolo» |
+    | M9 ruta GET nueva | 0 failed, 48 passed | 1 failed, 12 passed | «conoce los parámetros de todas las rutas GET registradas» |
+
+  - **Notas:** con M2 la E2E no falla porque el investigador limitado ya tapa los hashes; lo detecta la unitaria. La E2E encontró la clave `refreshTokenHash` (siempre `null`) en `GET /evaluations/evaluators/active`, que el Paso 0 no había visto. La E2E solo cubre rutas GET: las respuestas de POST, PATCH y DELETE no se recorren, y las rutas que responden error con los datos de prueba no muestran su cuerpo normal.
 
 - [ ] **TSK-SEC-06** *(Registrada el 25/12/2026, sin implementar; seguridad)*: códigos de 6 dígitos combinados con una clave del servidor (HMAC)
   - **Origen:** Paso 0 de TSK-SEC-05 y decisión 172. Un hash bcrypt de un código de 6 dígitos se puede descifrar si se filtra; sin la clave del servidor, no se puede probar.
