@@ -722,6 +722,32 @@
 
   - **Nota (M6):** la primera versión de la prueba de simultaneidad no la detectaba (7 passed); se agregó una barrera para que las dos peticiones lleguen juntas a la escritura. En la primera corrida con la barrera falló otra prueba («el token rotado → 401 y el nuevo → 201») en lugar de esa; no se guardó la salida y no se conoce la causa. En las 4 corridas siguientes con M6 falló siempre la de simultaneidad, y sin la mutación el grupo pasó en 3 de 3.
 
+- [ ] **TSK-SEC-04** *(Por hacer; seguridad, prioridad alta; **despliegue bloqueado** hasta que exista el aviso en el frontend, decisión 167)*: cierre de sesión por 1 hora de inactividad
+  - **Requisitos cubiertos:** `HU-001 p)`; decisiones 161 a 167. Diseño en plan.md §1f.
+  - **Archivos** (ninguno nuevo, sin migración), todos MODIFICAR:
+    - `src/modules/auth/infrastructure/strategies/jwt.strategy.ts` (+ `.spec.ts`): `validate` asíncrono que registra la actividad.
+    - `src/modules/auth/domain/ports/user.repository.port.ts` y `src/modules/auth/infrastructure/repositories/user.typeorm.repository.ts`: `recordActivity`; la escritura del hash en el login y la rotación fijan también `ultimo_acceso`.
+    - `src/modules/auth/application/services/auth.service.ts`: condición de inactividad en `refreshTokens`; `updateRefreshToken`.
+    - `src/modules/auth/infrastructure/database/user.entity.orm.ts`: `select: false` y sin valor inicial.
+    - `src/shared/deadlines/deadline-rules.ts` (+ `.spec.ts`): 60 minutos y 60 segundos.
+    - `src/modules/auth/application/services/auth-refresh.spec.ts` y `test/auth-session.e2e-spec.ts`.
+  - **Pruebas mínimas, unitarias:**
+    - `JwtStrategy`: registra la actividad del `sub` y devuelve el mismo payload; con un refresh token responde 401 y no registra; si el registro falla, devuelve el payload igual.
+    - `refreshTokens`: sin fila por inactividad → 401 `INVALID_REFRESH_TOKEN`, sin emitir ni rotar.
+    - Una entidad de usuario nueva no trae `lastAccess`.
+  - **Pruebas mínimas, E2E (`ceish_test_db`, login real; la inactividad se fuerza en la base sobre usuarios `@e2e-auth-session.test`):**
+    - Última actividad hace 61 minutos → refresh 401 `INVALID_REFRESH_TOKEN`; hace 58 minutos → 201. NULL → 401. Los rechazos tienen el mismo cuerpo que un token rotado.
+    - Cuenta desactivada e inactiva → `INVALID_REFRESH_TOKEN`, no `ACCOUNT_DISABLED`.
+    - Una petición autenticada con la última actividad de hace 61 segundos o más la actualiza; con menos de 60 segundos no la cambia. Una que responde 403 también cuenta. `actualizado_en` no cambia.
+    - Última actividad hace 61 minutos, petición con el access token aún vigente y después refresh → 201.
+    - Login con un valor viejo o NULL → queda en `NOW()`. Una renovación con éxito también lo actualiza.
+    - `GET /auth/users` no incluye `lastAccess`. Guardar un usuario cargado sin la columna no la borra.
+    - Regresión: el resto de `auth-session`, `login-errors` y `fixed-roles-matrix`.
+  - **Mutaciones:** (M1) sin la condición de inactividad · (M2) NULL aceptado · (M3) revisar el estado de la cuenta antes que la inactividad · (M4) escribir en cada petición, sin los 60 segundos · (M5) login sin fijar `ultimo_acceso` · (M6) renovación sin fijarlo · (M7) `JwtStrategy` sin registrar · (M8) propagar el error del registro · (M9) sin `select: false` · (M10) devolver el valor inicial `= null` · (M11) registrar con `update()` de TypeORM · (M12) registrar antes de rechazar un refresh token.
+  - **Fuera de alcance:** el aviso en el frontend; el autoguardado de formularios; un tope total de la sesión; la duración de los tokens; TSK-SEC-05; cualquier cambio en `ceish_db`.
+  - **Condición de despliegue (decisión 167):** no arrancar contra `ceish_db` un backend que incluya esta tarea hasta que el aviso del frontend esté desplegado o se despliegue junto con él. Si TSK-SEC-03 aún no se desplegó, conviene hacerlo antes de integrar TSK-SEC-04 en `dev`.
+  - **Hecho cuando:** unitarias y E2E como arriba, dos rondas iguales; M1 a M12 detectadas o marcadas «no detectable» con su razón; residuos en `ceish_test_db` en 0. El despliegue no forma parte de este cierre.
+
 - [x] **TSK-SEC-05** *(Hecha el 25/12/2026; seguridad, prioridad alta; va antes que TSK-SEC-04)*: los hashes de los códigos y los datos del investigador principal no salen en las respuestas
   - **Requisitos cubiertos:** `HU-001 q)`; decisiones 168 a 172. Diseño en plan.md §1g.
   - **Archivos:**

@@ -188,6 +188,25 @@ src/
 
 ---
 
+## 1f. Cierre de sesión por inactividad (TSK-SEC-04)
+
+**Requisitos:** HU-001 p) del spec v3.7.12 (25/12/2026), decisiones 161 a 167
+**Módulos:** `auth`, `src/shared/deadlines`. Sin migración: la columna `catalogos.usuarios.ultimo_acceso` (timestamptz NULL) ya existe.
+
+| Punto | Diseño |
+|---|---|
+| Dónde se registra | `JwtStrategy.validate()`, que pasa a ser asíncrono: es el único punto común de las rutas autenticadas (no hay guard global). Un interceptor corre después de los guards y no contaría los 403. Primero rechaza `tokenUse: 'refresh'` y después registra. `IUserRepository` ya está en `AuthModule`: el módulo no cambia. |
+| Escritura | `recordActivity(id, intervaloSegundos)` en `IUserRepository`: `UPDATE catalogos.usuarios SET ultimo_acceso = NOW() WHERE id = $1 AND (ultimo_acceso IS NULL OR ultimo_acceso < NOW() - make_interval(secs => $2))`, con SQL directo: `update()` y el query builder de TypeORM también cambian `actualizado_en`. Se espera su resultado; un error se registra en el log sin datos personales y no se propaga. |
+| Costo | Una consulta por clave primaria en cada petición autenticada y como máximo una escritura por minuto y usuario. La columna no tiene índice y la tabla no tiene triggers. Sin caché en memoria. |
+| Comprobación | `AuthService.refreshTokens`: la consulta que ya lee al usuario agrega `ultimo_acceso > NOW() - make_interval(mins => $n)`. Sin fila → `invalidRefreshToken()`. NULL no cumple la condición y queda rechazado sin un caso aparte. Queda antes de `assertAccountUsable`. |
+| Login y renovación | `updateRefreshToken` y `rotateRefreshTokenHash` escriben el hash y `ultimo_acceso = NOW()` en el mismo UPDATE. |
+| Entidad | `lastAccess?: Date \| null` con `select: false` y sin valor inicial, como `confirmationTokenExpires`. `findByEmail` deja de seleccionarla. |
+| Constantes | En `src/shared/deadlines/deadline-rules.ts`: 60 minutos de inactividad y 60 segundos entre escrituras. |
+| Una sesión cortada no revive | El access token dura 15 minutos: tras 1 hora sin actividad no queda ninguno vigente que pueda registrar otra. Si esa duración llegara a 1 hora o más, hay que revisar este diseño. |
+| Despliegue | Bloqueado por la decisión 167. Como no hay migración, el corte empieza al arrancar el backend: desde que TSK-SEC-04 se integre en `dev`, todo despliegue de `dev` lo incluye, también el de TSK-SEC-03 si aún no se hizo. |
+
+---
+
 ## 1g. Datos de usuario en las respuestas (TSK-SEC-05)
 
 **Requisitos:** HU-001 q) del spec v3.7.13 (25/12/2026), decisiones 168 a 172
