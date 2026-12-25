@@ -152,11 +152,15 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
    * Crea un protocolo APROBADO del investigador dado con su versión actual y una resolución con
    * `fecha_vencimiento_aprobacion = CURRENT_DATE + offsetDias`. La clave del Anexo 25 que devuelve
    * ya está pre-emitida: la «subida real» a GCS la simula el doble de IStorageService.
+   * v1.7.58 (TSK-016-SG14c, decisión 145): la resolución lleva `duracion_proyecto_meses = 24`
+   * por defecto, porque la solicitud exige más de 12 meses; las pruebas del cron que necesitan
+   * 12 o NULL lo fijan explícitamente.
    */
   async function crearProtocoloYVersion(
     sufijo: string,
     investigadorId: number,
     offsetDias: number,
+    duracionMeses: number | null = 24,
   ): Promise<Escenario> {
     const titulo = `${PREFIX}${sufijo}`;
     const [p] = await ds.query(
@@ -183,9 +187,9 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
     await ds.query(
       `INSERT INTO resolucion.resoluciones
          (protocolo_id, version_id, vigencia_aprobacion_anios,
-          fecha_vencimiento_aprobacion)
-       VALUES ($1, $2, 1, (CURRENT_DATE + ($3::int) * INTERVAL '1 day')::date)`,
-      [protocoloId, versionId, offsetDias],
+          fecha_vencimiento_aprobacion, duracion_proyecto_meses)
+       VALUES ($1, $2, 1, (CURRENT_DATE + ($3::int) * INTERVAL '1 day')::date, $4)`,
+      [protocoloId, versionId, offsetDias, duracionMeses],
     );
 
     const clave = `protocols/${protocoloId}/renewal/${randomUUID()}.pdf`;
@@ -224,6 +228,34 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
       [protocoloId],
     );
   }
+
+  /** v1.7.58 (TSK-016-SG14c, decisión 147): `GET …/renewal-request` → `data.solicitud`. */
+  async function estadoSolicitud(
+    protocoloId: number,
+    token: string = dueñoToken,
+  ): Promise<Record<string, unknown> | null> {
+    const res = await api()
+      .get(ruta(protocoloId))
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    return (res.body?.data?.solicitud ?? null) as Record<
+      string,
+      unknown
+    > | null;
+  }
+
+  /** v1.7.58 (decisión 141): correos de «solicitud no registrada» al IP para el protocolo. */
+  const correosInformesVencidos = (protocoloId: number): string[] => {
+    const email: { sendHtml: jest.Mock } = app.get(IEmailServicePort);
+    return (email.sendHtml.mock.calls as Array<[string, string, string]>)
+      .filter(
+        ([destino, asunto]) =>
+          destino === `dueño${EMAIL_DOMAIN}` &&
+          asunto ===
+            `CEISH: Solicitud de renovación no registrada — Protocolo #${protocoloId}`,
+      )
+      .map(([, , html]) => html);
+  };
 
   beforeAll(async () => {
     const fix: TestingModule = await Test.createTestingModule({
@@ -396,6 +428,91 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
       'No se puede solicitar la renovación: existen informes de seguimiento vencidos.',
     );
     expect(await solicitudesDe(e.protocoloId)).toHaveLength(0);
+    // v1.7.58 (TSK-016-SG14c, decisión 141): un correo al IP con el informe vencido.
+    const correos = correosInformesVencidos(e.protocoloId);
+    expect(correos).toHaveLength(1);
+    expect(correos[0]).toContain('Informe periódico de avance n.º 1');
+  });
+
+  it('v1.7.58: duración de 12 meses → 409 sin fila y sin correo; NULL → 409 (decisión 145)', async () => {
+    const doce = await crearProtocoloYVersion('duracion-12', dueñoId, 30, 12);
+    const res = await api()
+      .post(ruta(doce.protocoloId))
+      .set('Authorization', `Bearer ${dueñoToken}`)
+      .send({ archivoClave: doce.clave });
+    expect(res.status).toBe(409);
+    expect(mensaje(res)).toBe(
+      'La renovación del aval solo aplica a protocolos con una duración mayor a 12 meses.',
+    );
+    expect(await solicitudesDe(doce.protocoloId)).toHaveLength(0);
+    expect(correosInformesVencidos(doce.protocoloId)).toHaveLength(0);
+
+    const sinDuracion = await crearProtocoloYVersion(
+      'duracion-null',
+      dueñoId,
+      30,
+      null,
+    );
+    const resNull = await api()
+      .post(ruta(sinDuracion.protocoloId))
+      .set('Authorization', `Bearer ${dueñoToken}`)
+      .send({ archivoClave: sinDuracion.clave });
+    expect(resNull.status).toBe(409);
+    expect(await solicitudesDe(sinDuracion.protocoloId)).toHaveLength(0);
+
+    const trece = await crearProtocoloYVersion('duracion-13', dueñoId, 30, 13);
+    const resTrece = await api()
+      .post(ruta(trece.protocoloId))
+      .set('Authorization', `Bearer ${dueñoToken}`)
+      .send({ archivoClave: trece.clave });
+    expect(resTrece.status).toBe(201);
+  });
+
+  it('v1.7.58: GET renewal-request → null sin solicitudes, SOLICITADA tras el POST; ajeno 404, Secretaría 200, sin token 401 (decisión 147)', async () => {
+    const e = await crearProtocoloYVersion('get-estado', dueñoId, 30);
+
+    expect(await estadoSolicitud(e.protocoloId)).toBeNull();
+
+    const post = await api()
+      .post(ruta(e.protocoloId))
+      .set('Authorization', `Bearer ${dueñoToken}`)
+      .send({ archivoClave: e.clave });
+    expect(post.status).toBe(201);
+
+    const propia = await estadoSolicitud(e.protocoloId);
+    expect(propia).toMatchObject({
+      id: post.body.data.id,
+      protocoloId: e.protocoloId,
+      versionId: e.versionId,
+      estado: 'SOLICITADA',
+      fechaVencimientoAprobacion: post.body.data.fechaVencimientoAprobacion,
+      fechaVencimientoEfectiva: post.body.data.fechaVencimientoAprobacion,
+      archivoAnexo25Clave: e.clave,
+      convocatoriaId: null,
+      numeroConvocatoria: null,
+      pronunciamientoMotivo: null,
+      prorrogas: [],
+    });
+
+    // Un segundo POST se rechaza: el frontend lo evita leyendo este GET.
+    const duplicado = await api()
+      .post(ruta(e.protocoloId))
+      .set('Authorization', `Bearer ${dueñoToken}`)
+      .send({ archivoClave: e.clave });
+    expect(duplicado.status).toBe(409);
+
+    expect(await estadoSolicitud(e.protocoloId, secretariaToken)).toMatchObject(
+      { id: post.body.data.id, estado: 'SOLICITADA' },
+    );
+
+    const ajeno = await api()
+      .get(ruta(e.protocoloId))
+      .set('Authorization', `Bearer ${otroInvToken}`);
+    expect(ajeno.status).toBe(404);
+    expect(mensaje(ajeno)).toBe('Protocolo no encontrado.');
+
+    const sinToken = await api().get(ruta(e.protocoloId));
+    expect(sinToken.status).toBe(401);
   });
 
   it('fuera de ventana (vencimiento a 61 días → la ventana aún no abre) → 409 sin inserción', async () => {
@@ -1340,6 +1457,13 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
         convocatoria_id: conv1,
         convocatoria_protocolo_id: items1[0].id,
       });
+      // v1.7.58 (decisión 147): el investigador ve la solicitud EN_PLENO con su convocatoria.
+      expect(await estadoSolicitud(e.protocoloId)).toMatchObject({
+        id: e.solicitudId,
+        estado: 'EN_PLENO',
+        convocatoriaId: conv1,
+        numeroConvocatoria: c1.body.data.data.meetingNumber,
+      });
       expect(
         (await pendientes()).some(
           (p) => p.solicitudRenovacionId === e.solicitudId,
@@ -1395,6 +1519,11 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
         estado: 'APLAZADA',
         pronunciada_por: secretariaId,
         pronunciamiento_motivo: 'Falta el informe del monitor externo.',
+      });
+      expect(await estadoSolicitud(e.protocoloId)).toMatchObject({
+        estado: 'APLAZADA',
+        pronunciamientoMotivo: 'Falta el informe del monitor externo.',
+        fechaPronunciamiento: expect.any(String),
       });
       // Un segundo PATCH sobre la APLAZADA (aún no re-agendada) → 409.
       const pronSobreAplazada = await api()
@@ -1464,6 +1593,28 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
         fechaVencimientoAprobacion: VENCE,
         fechaVencimientoEfectiva: '2097-08-04',
       });
+      const conProrrogas = await estadoSolicitud(e.protocoloId);
+      expect(conProrrogas).toMatchObject({
+        estado: 'APLAZADA',
+        fechaVencimientoAprobacion: VENCE,
+        fechaVencimientoEfectiva: '2097-08-04',
+      });
+      expect(conProrrogas?.prorrogas).toEqual([
+        {
+          numeroProrroga: 1,
+          diasOtorgados: 20,
+          fechaInicio: expect.any(String),
+          fechaFin: '2097-07-20',
+          motivo: 'Plazo para el informe del monitor.',
+        },
+        {
+          numeroProrroga: 2,
+          diasOtorgados: 15,
+          fechaInicio: expect.any(String),
+          fechaFin: '2097-08-04',
+          motivo: null,
+        },
+      ]);
 
       // 4. Re-agendar: una sesión posterior a la fecha efectiva → 409 sin crear nada.
       const total = await convocatoriasDelAnio();
@@ -1487,6 +1638,10 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
         convocatoria_id: conv2,
         convocatoria_protocolo_id: items2[0].id,
       });
+      expect(await estadoSolicitud(e.protocoloId)).toMatchObject({
+        estado: 'EN_PLENO',
+        convocatoriaId: conv2,
+      });
       // La convocatoria anterior conserva su ítem (historial por la columna nueva).
       expect((await itemsDe(conv1))[0].solicitud_renovacion_id).toBe(
         String(e.solicitudId),
@@ -1504,6 +1659,11 @@ describe('SG14 — POST /api/follow-up/protocols/:id/renewal-request (ceish_test
         estado: 'APROBADA',
         pronunciada_por: secretariaId,
         pronunciamiento_motivo: null,
+      });
+      // Sin solicitud en trámite: el GET devuelve la última (APROBADA).
+      expect(await estadoSolicitud(e.protocoloId)).toMatchObject({
+        id: e.solicitudId,
+        estado: 'APROBADA',
       });
 
       // Aprobada: ya no admite prórroga.

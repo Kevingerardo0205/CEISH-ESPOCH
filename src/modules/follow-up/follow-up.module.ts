@@ -4,6 +4,7 @@ import { DeliverableExpirationService } from './application/services/deliverable
 import { FollowUpAlertService } from './application/services/follow-up-alert.service';
 import { RenewalAlertService } from './application/services/renewal-alert.service';
 import { GenerateScheduleUseCase } from './application/use-cases/generate-schedule.use-case';
+import { GetRenewalRequestUseCase } from './application/use-cases/get-renewal-request.use-case';
 import { GetScheduleUseCase } from './application/use-cases/get-schedule.use-case';
 import { GrantDeliverableExtensionUseCase } from './application/use-cases/grant-deliverable-extension.use-case';
 import { GrantRenewalExtensionUseCase } from './application/use-cases/grant-renewal-extension.use-case';
@@ -29,6 +30,7 @@ import { FollowUpController } from './infrastructure/controllers/follow-up.contr
     FollowUpAlertService,
     RenewalAlertService,
     GenerateScheduleUseCase,
+    GetRenewalRequestUseCase,
     GetScheduleUseCase,
     GrantDeliverableExtensionUseCase,
     GrantRenewalExtensionUseCase,

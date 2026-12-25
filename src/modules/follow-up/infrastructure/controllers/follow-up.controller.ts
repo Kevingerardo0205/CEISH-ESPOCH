@@ -19,6 +19,7 @@ import { JwtAuthGuard } from '../../../../shared/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../../shared/guards/permissions.guard';
 import { RolesGuard } from '../../../../shared/guards/roles.guard';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
+import { GetRenewalRequestUseCase } from '../../application/use-cases/get-renewal-request.use-case';
 import { GetScheduleUseCase } from '../../application/use-cases/get-schedule.use-case';
 import { GrantDeliverableExtensionUseCase } from '../../application/use-cases/grant-deliverable-extension.use-case';
 import { GrantRenewalExtensionUseCase } from '../../application/use-cases/grant-renewal-extension.use-case';
@@ -66,6 +67,7 @@ export class FollowUpController {
     private readonly requestRenewalUseCase: RequestRenewalUseCase,
     private readonly processRenewalVerdictUseCase: ProcessRenewalVerdictUseCase,
     private readonly grantRenewalExtensionUseCase: GrantRenewalExtensionUseCase,
+    private readonly getRenewalRequestUseCase: GetRenewalRequestUseCase,
   ) {}
 
   @Get('protocols/:id/schedule')
@@ -144,6 +146,19 @@ export class FollowUpController {
       dto,
       req.user.id,
     );
+  }
+
+  /**
+   * TSK-016-SG14c — spec-003 RF-16.1 (v1.7.58, decisión 147). Estado de la solicitud de renovación
+   * del protocolo (la que está en trámite o la última). Sin @Roles ni @Permissions: el acceso
+   * (investigador principal o RESOLUCION_HISTORIAL) lo verifica el caso de uso, como la agenda.
+   */
+  @Get('protocols/:id/renewal-request')
+  async getRenewalRequest(
+    @Param('id', PROTOCOL_ID_PIPE) protocolId: number,
+    @Request() req: FollowUpRequestWithUser,
+  ) {
+    return this.getRenewalRequestUseCase.execute(protocolId, req.user);
   }
 
   /**

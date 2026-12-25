@@ -2714,6 +2714,76 @@ Rama `feat/SG08f-ruta-informe-bandeja` desde `dev` 80a6a2f. Commits: `7119c7f` (
 
 ---
 
+### TSK-016-SG14c: Solicitud de renovación del investigador — duración mayor a 12 meses, correo por informes vencidos y consulta del estado (v1.7.58)
+- **Estado**: HECHA (código `426f714`; propuestas de las decisiones 146 y 147 confirmadas por la usuaria; ver resultados)
+- **Prerequisito**: TSK-016-SG14b (v1.7.57)
+- **Descripción**: decisiones 141 a 147 (spec v1.7.58).
+  1. **Duración (145)**: `RequestRenewalUseCase` lee `r.duracion_proyecto_meses` en el mismo `SELECT … FOR UPDATE OF p` y responde `409` (mensaje nuevo en `solicitud-renovacion.enums.ts`) si es NULL o `<= MIN_DURACION_RENOVACION_MESES` (importada de `renewal-alert-rules.ts`, sin duplicar el 12). Orden: después de «sin resolución vigente», antes de la ventana. Sin INSERT ni correo.
+  2. **Correo por informes vencidos (141)**: `assertInformesAlDia` devuelve la lista de hitos `INFORME_INICIO`/`INFORME_AVANCE` en `VENCIDO` (tipo, número de secuencia, fecha de vencimiento) en lugar de `LIMIT 1`; el `409` y su mensaje no cambian. Después del rollback, `IEmailServicePort.sendHtml` al `email_institucional` del investigador principal con esa lista (mensaje en español). Un fallo del correo se registra en el log y no cambia el `409`. Ningún otro rechazo envía correo.
+  3. **Consulta del estado (147)**: `GET /follow-up/protocols/:id/renewal-request` → `{ solicitud: … | null }` con los campos de la decisión 147; solicitud viva (`SOLICITADA`, `EN_PLENO`, `APLAZADA`) o, si no hay, la última por `fecha_solicitud DESC, id DESC`. Acceso con `canReadSchedule` (investigador principal o `RESOLUCION_HISTORIAL`, si se confirma) y `404 «Protocolo no encontrado.»` para el resto.
+  4. **Documentos (146, si se confirma)**: campo aditivo `rutaArchivo` en `ScheduleInformeDto` (`informes_entregados.ruta_archivo`). Sin GET agregador y sin columnas nuevas.
+  - **Fuera de alcance**: enmiendas no notificadas (142, Fase 2), revisores de la renovación (143, `TSK-016-SG14d`), estado «suspendido» (144, Fase 2). Sin migraciones.
+- **Requisito**: RF-16.1 (criterio EARS de v1.7.58).
+- **Archivos afectados** (antes de crear, buscar equivalentes: una constante de estados vivos de la solicitud, el cálculo de la fecha efectiva de vencimiento de SG14b y la plantilla de correo de la renovación; si existen, se reutilizan):
+  - Acción EDITAR: `src/modules/follow-up/domain/solicitud-renovacion.enums.ts` — mensaje de duración no aplicable.
+  - Acción EDITAR: `src/modules/follow-up/application/use-cases/request-renewal.use-case.ts` (+ `.spec.ts`) — duración y correo.
+  - Acción CREAR: `src/modules/follow-up/application/use-cases/get-renewal-request.use-case.ts` (+ `.spec.ts`) — consulta del estado.
+  - Acción EDITAR: `src/modules/follow-up/infrastructure/controllers/follow-up.controller.ts`, `src/modules/follow-up/follow-up.module.ts`.
+  - Acción EDITAR (si se confirma 146): `src/modules/follow-up/application/use-cases/get-schedule.use-case.ts` (+ `.spec.ts`), `test/follow-up-schedule.e2e-spec.ts`.
+  - Acción EDITAR: `test/follow-up-renewal.e2e-spec.ts`.
+- **Tests mínimos**:
+  - Unitarias de `RequestRenewalUseCase`: SG14c-D-01 duración NULL → 409 sin INSERT ni correo; SG14c-D-02 duración 12 → 409; SG14c-D-03 duración 13 → 201; SG14c-C-01 dos informes vencidos → 409 con el mismo mensaje, `sendHtml` una vez al correo del IP con los dos hitos y sin INSERT; SG14c-C-02 `sendHtml` rechaza → el mismo 409; SG14c-C-03 fuera de ventana, duración no aplicable y duplicada → 409 sin correo.
+  - Unitarias de `GetRenewalRequestUseCase`: SG14c-G-01 hay solicitud viva → la devuelve; SG14c-G-02 sin viva → la última; SG14c-G-03 sin solicitudes → `{ solicitud: null }`; SG14c-G-04 con dos prórrogas → `fechaVencimientoEfectiva` = `fecha_fin` de la última y `prorrogas` ordenadas; SG14c-G-05 lector ajeno sin `RESOLUCION_HISTORIAL` → 404; SG14c-G-06 lector con `RESOLUCION_HISTORIAL` → 200 (si se confirma); SG14c-G-07 protocolo inexistente → 404.
+  - (Si se confirma 146) unitaria y E2E de la agenda: `hitos[].informe.rutaArchivo` igual a `informes_entregados.ruta_archivo`.
+  - E2E reales en `ceish_test_db` (`follow-up-renewal`): duración 12 → 409 sin fila; informe vencido → 409 sin fila y el doble del puerto de correo recibe un envío con el hito; GET a lo largo del ciclo `null` → `SOLICITADA` → `EN_PLENO` → `APLAZADA` → `APROBADA`; GET de un investigador ajeno → 404. Las pruebas que ya existen en la E2E deben usar protocolos con `duracion_proyecto_meses > 12` (revisar sus datos antes de tocar la regla).
+- **Mutaciones esperadas** (reproducen el código anterior o quitan la regla):
+  | Mutación | Qué se rompe | Prueba que debe fallar |
+  |---|---|---|
+  | M1 | sin la validación de duración (código anterior) | SG14c-D-01, SG14c-D-02, E2E duración 12 |
+  | M2 | `< MIN_DURACION_RENOVACION_MESES` en lugar de `<=` | SG14c-D-02 |
+  | M3 | NULL tratado como aplicable | SG14c-D-01 |
+  | M4 | sin el envío del correo (código anterior) | SG14c-C-01, E2E informe vencido |
+  | M5 | el error del correo se propaga | SG14c-C-02 |
+  | M6 | correo también en los demás 409 | SG14c-C-03 |
+  | M7 | GET sin preferir la viva (solo la más reciente) | SG14c-G-01 si el doble lo distingue; si no, «no detectable: con el índice de ventana viva, la viva es siempre la más reciente» |
+  | M8 | fecha efectiva sin prórrogas | SG14c-G-04 |
+  | M9 | GET sin la regla de acceso | SG14c-G-05, E2E investigador ajeno |
+  | M10 | (si se confirma 146) agenda sin `rutaArchivo` | unitaria y E2E de la agenda |
+- **Hecho cuando**: `npx tsc --noEmit` sin errores nuevos; unitarias y E2E `follow-up-renewal` (dos corridas) y, si se confirma 146, `follow-up-schedule` pasan; mutaciones detectadas o marcadas «no detectable» con razón; eslint sin errores nuevos en los archivos tocados; residuos en `ceish_test_db` = 0.
+- **Resultados (25/12/2026, commit `426f714`, rama `feat/tsk-016-sg14c-solicitud-renovacion`)**: la usuaria confirmó las propuestas de las decisiones 146 (`rutaArchivo`) y 147 (acceso con `RESOLUCION_HISTORIAL`) antes del Paso 2.
+  - `npx tsc --noEmit`: solo los 2 errores previos de `test/reception-checklist-version.e2e-spec.ts(328)` (TS18048), iguales a la línea base.
+  - Unitarias (dos pasadas): 110 suites, 1897 pruebas pasan (línea base 109 / 1881). Las 16 nuevas son 9 de `request-renewal.use-case.spec.ts` (SG14c-D-01 a D-04, C-01, C-02 y C-03 en 3 variantes) y 7 de la suite nueva `get-renewal-request.use-case.spec.ts` (SG14c-G-01 a G-07). En `get-schedule.use-case.spec.ts` no hay casos nuevos: la prueba SG07 que ya existía ahora también comprueba `rutaArchivo`.
+  - E2E `follow-up-renewal`, dos pasadas (01:35 y 01:39 UTC): 29 de 30 pasan en cada una. Falla `fuera de ventana (vencimiento el día anterior) → 409 sin inserción`, que en `dev` (`c565371`, worktree aparte, 01:18 UTC) falla igual (27 de 28): es la prueba de la franja 00–05 UTC ya anotada en SG14b. Pruebas nuevas o ampliadas: «duración de 12 meses → 409…», «GET renewal-request → null…», el correo en «informe VENCIDO → 409…» y el GET en cada estado del «ciclo completo» de SG14b.
+  - E2E `follow-up-schedule`: 15 de 15, dos pasadas.
+  - eslint en los 11 archivos tocados: 0 errores y 0 avisos. Prettier solo sobre esos archivos.
+  - Residuos en `ceish_test_db`: el `afterAll` de la suite comprueba que no queden protocolos, usuarios, solicitudes, convocatorias ni prórrogas huérfanas de prueba (pasa). **NO EJECUTADO**: la consulta de convocatorias huérfanas y la suite E2E completa.
+- **Mutaciones** (revertidas editando; md5 de los archivos igual al original después de cada una y `git diff --stat` final igual al de la base):
+
+  | Mutación | Qué se rompió | Pruebas que fallan | Resultado |
+  |---|---|---|---|
+  | M1 | sin la validación de duración (código anterior) | SG14c-D-01, D-02, C-03 (duración no aplicable); E2E «duración de 12 meses…» | unit 3 failed, 14 passed; E2E 2 failed, 28 passed (una es la falla de la franja UTC) |
+  | M2 | `<` en lugar de `<=` | SG14c-D-02 | 1 failed, 16 passed |
+  | M3 | NULL tratado como aplicable | SG14c-D-01 | 1 failed, 16 passed |
+  | M4 | sin el envío del correo (código anterior) | SG14c-C-01, C-02; E2E «informe VENCIDO…» | unit 2 failed, 15 passed; E2E 2 failed, 28 passed (una es la falla de la franja UTC) |
+  | M5 | el error del correo se propaga | SG14c-C-02 | 1 failed, 16 passed |
+  | M6 | correo en todos los 409 | SG14c-D-01, D-02, C-03 ×3 | 5 failed, 12 passed |
+  | M7 | GET sin preferir la solicitud en trámite | SG14c-G-01 (solo revisa el texto del SQL) | unit 1 failed, 6 passed; E2E no detectable: con el índice de ventana viva, la solicitud en trámite es siempre la más reciente (1 failed, 29 passed, solo la falla de la franja UTC) |
+  | M8 | fecha efectiva sin prórrogas | SG14c-G-04; E2E «ciclo completo…» | unit 1 failed, 6 passed; E2E 2 failed, 28 passed (una es la falla de la franja UTC) |
+  | M9 | GET sin la regla de acceso | SG14c-G-05; E2E «GET renewal-request…» | unit 1 failed, 6 passed; E2E 2 failed, 28 passed (una es la falla de la franja UTC) |
+  | M10 | la agenda no lee `ruta_archivo` | E2E «SG07: informe = último…» (la unitaria no lo detecta: el doble ya entrega la columna) | E2E 1 failed, 14 passed |
+  | M11 | quitar `r.duracion_proyecto_meses` del SELECT | se espera SG14c-D-04 y la E2E de duración | **NO EJECUTADA** |
+- **Notas**:
+  - **SG14c-D-04** (agregada; la tarea pedía D-01 a D-03) comprueba que el `SELECT … FOR UPDATE OF p` lee `r.duracion_proyecto_meses` de la resolución vigente. Sin esa columna, la regla se apaga sin error: `undefined !== null` y `Number(undefined) <= 12` da `false`. D-01 a D-03 no lo detectan porque su doble ya entrega el campo. Su mutación (M11) no se ejecutó. No cubre el orden respecto a «sin resolución vigente»; ninguna prueba nueva cubre ese orden.
+  - `crearProtocoloYVersion` de la E2E dejaba `duracion_proyecto_meses` en NULL en todas las resoluciones de prueba. Ahora usa 24 por defecto (parámetro opcional). Las pruebas del cron que fijan 12 o NULL a propósito (incluida la de la línea 879 original) no cambiaron.
+  - La constante `ESTADOS_SOLICITUD_VIVA` (SOLICITADA, EN_PLENO, APLAZADA) no es la lista del índice `uq_solicitudes_renovacion_ventana_viva`, que además incluye `APROBADA`.
+  - Archivos nuevos: `get-renewal-request.use-case.ts` y su `.spec.ts` (decisión 147). Exportados nuevos: `MENSAJE_RENOVACION_DURACION_NO_APLICA`, `ESTADOS_SOLICITUD_VIVA`, `GetRenewalRequestUseCase`, `RenewalRequestStatusDto` y `RenewalRequestStatusResponse`; no había equivalentes (las listas existentes son `ESTADOS_SOLICITUD_AGENDABLES` y `ESTADOS_SOLICITUD_PROTEGIDOS_POR_PRORROGA`, con otro uso). Reutilizados: `SQL_FECHA_VENCIMIENTO_EFECTIVA`, `canReadSchedule`, `ScheduleProrrogaDto`, `etiquetaInformeSeguimiento`, `escapeHtml`, `toDayMonthYear` y `MIN_DURACION_RENOVACION_MESES`.
+
+### TSK-016-SG14d: Revisores de la solicitud de renovación (pendiente, sin diseño)
+- **Estado**: PENDIENTE — no diseñada (spec v1.7.58, decisión 143).
+- **Alcance a definir**: asignar a la solicitud de renovación los mismos evaluadores de la versión vigente (PET 4.7). Hasta entonces rige la decisión 134: sin revisores, directo al pleno. Se diseña después de TSK-016-SG14c.
+
+---
+
 ### TSK-SIS01: Consulta y edición de los parámetros del sistema por la Secretaría
 - **Estado**: HECHO (spec v1.7.49, decisiones 101 a 110)
 - **Origen**: reunión del 17/12/2026 con la Presidenta del CEISH y el tutor: el tutor pidió que todo valor normativo sea parametrizable por la Secretaría (spec v1.7.48, decisión 100).
