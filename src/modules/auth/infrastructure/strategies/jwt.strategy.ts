@@ -1,6 +1,6 @@
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PassportStrategy } from '@nestjs/passport';
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 
@@ -10,6 +10,8 @@ export interface JwtPayload {
   email: string;
   roles: string[];
   permissions: string[];
+  /** 'refresh' solo en los refresh tokens (HU-001 l, decisión 148). */
+  tokenUse?: string;
 }
 
 @Injectable()
@@ -32,6 +34,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   validate(payload: JwtPayload): JwtPayload {
+    if (payload.tokenUse === 'refresh') {
+      throw new UnauthorizedException();
+    }
     return {
       sub: payload.sub,
       id: payload.sub,

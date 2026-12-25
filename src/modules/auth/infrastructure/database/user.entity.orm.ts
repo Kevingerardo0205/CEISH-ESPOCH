@@ -51,6 +51,22 @@ export class UserOrmEntity extends BaseOrmEntity {
   confirmationTokenHash: string | null = null;
 
   @Column({
+    name: 'token_confirmacion_expira',
+    type: 'timestamptz',
+    nullable: true,
+    select: false,
+  })
+  confirmationTokenExpires?: Date | null;
+
+  @Column({
+    name: 'token_confirmacion_intentos',
+    type: 'smallint',
+    default: 0,
+    select: false,
+  })
+  confirmationTokenAttempts?: number;
+
+  @Column({
     name: 'token_recuperacion_hash',
     type: 'varchar',
     length: 255,
@@ -64,6 +80,14 @@ export class UserOrmEntity extends BaseOrmEntity {
     nullable: true,
   })
   resetPasswordExpires: Date | null = null;
+
+  @Column({
+    name: 'token_recuperacion_intentos',
+    type: 'smallint',
+    default: 0,
+    select: false,
+  })
+  resetPasswordTokenAttempts?: number;
 
   @OneToOne(() => InvestigatorProfileOrmEntity, (profile) => profile.user)
   investigatorProfile?: Relation<InvestigatorProfileOrmEntity>;

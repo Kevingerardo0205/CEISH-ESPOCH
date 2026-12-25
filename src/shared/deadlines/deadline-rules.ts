@@ -83,3 +83,15 @@ export const PLAZO_INFORME_INICIO_DIAS = 30 as const;
  * hasta el informe final (PET 4.6: máximo 60 días desde que el estudio perdió vigencia).
  */
 export const PLAZO_INFORME_FINAL_DIAS = 60 as const;
+
+/** HU-001 n) v3.7.11 (spec-001, TSK-SEC-03): vigencia en minutos corridos del código de confirmación de correo (HU-008). */
+export const VIGENCIA_CODIGO_CONFIRMACION_MINUTOS = 15 as const;
+
+/** HU-001 n) v3.7.11 (spec-001): vigencia en minutos corridos del código de invitación al comité (72 horas). */
+export const VIGENCIA_CODIGO_INVITACION_MINUTOS = 4320 as const;
+
+/** HU-001 n) v3.7.11 (spec-001): vigencia en minutos corridos del código de recuperación de contraseña (2 horas). */
+export const VIGENCIA_CODIGO_RECUPERACION_MINUTOS = 120 as const;
+
+/** HU-001 n) v3.7.11 (spec-001): intentos permitidos por cada código de 6 dígitos emitido. */
+export const MAX_INTENTOS_CODIGO = 5 as const;
