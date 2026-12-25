@@ -5,11 +5,14 @@ import {
   JoinColumn,
   PrimaryGeneratedColumn,
   CreateDateColumn,
+  Unique,
 } from 'typeorm';
 import type { Relation } from 'typeorm';
 import { EvaluationAssignmentOrmEntity } from './evaluation-assignment.entity.orm';
 import { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
 
+/** Una sola evaluación por asignación (spec-003 RF-14.19, TSK-015-DT36). */
+@Unique('uq_evaluaciones_asignacion', ['assignmentId'])
 @Entity({ name: 'evaluaciones', schema: 'evaluacion' })
 export class EvaluationOrmEntity {
   @PrimaryGeneratedColumn()

@@ -1623,6 +1623,61 @@
 - **Hecho cuando**: igual que TSK-015-DT01.
 - **Resultados**: en TSK-015-DT01 (mutación M3). Sin la relación, una recepción en 15 se mostraba como `PENDIENTE_SUBSANACION`.
 
+### Task TSK-015-DT36 - [x] COMPLETADO (DT-36 y DT-06, gravedad alta, integridad del dictamen; rama fix/tsk-015-dt36-envio-dictamen-atomico desde dev 4f0514e; commit de código 1ad9259; va antes de fusionar TSK-SEC-04)
+- **ID Único**: `TSK-015-DT36`
+- **Requisito Relacionado**: `RF-14.19` (spec-003 v1.7.59, decisiones 173 a 176).
+- **Descripción**: `submitEvaluation` y la reasignación leen el estado de la asignación y escriben después sin bloqueo. Dos peticiones simultáneas duplican evaluaciones o evaluadores, o pierden un dictamen ya enviado.
+- **Diseño**: mismo patrón que `SubmitFollowUpReviewUseCase`: comprobación previa sin bloqueo, y luego transacción, `FOR UPDATE` sobre la asignación y nueva comprobación. No sirve el UPDATE condicionado de `rotateRefreshTokenHash`: el borrador no cambia el estado (6 → 6) y el envío escribe en varias tablas. El plazo de corrección de la versión se escribe antes de bloquear la asignación, para tomar los bloqueos en el mismo orden que la carta (versión → asignaciones).
+- **Archivos afectados**:
+  - `src/migrations/2000000000029-AddUniqueEvaluacionesAsignacion.ts` — `CREAR`.
+  - `src/modules/evaluations/infrastructure/database/evaluation.entity.orm.ts` — `MODIFICAR` (`@Unique`).
+  - `src/modules/evaluations/domain/enums/assignment-status.enum.ts` — `MODIFICAR` (motivo del rechazo de la reasignación, compartido por el caso de uso y el repositorio).
+  - `src/modules/evaluations/domain/ports/evaluation.repository.port.ts` y `src/modules/evaluations/infrastructure/repositories/evaluation.typeorm.repository.ts` (+ `.spec.ts`) — `MODIFICAR` (`lockAssignment`; parámetro opcional de transacción en las escrituras de la evaluación; bloqueo en `executeReassignmentTransaction`).
+  - `src/modules/evaluations/application/services/evaluations.service.ts` (+ `evaluations-urgency.service.spec.ts`) — `MODIFICAR` (`submitEvaluation`).
+  - `src/modules/evaluations/application/use-cases/reassign-evaluator.use-case.ts` — `MODIFICAR` (usa el motivo compartido).
+  - `test/evaluations-submit-concurrency.e2e-spec.ts` — `CREAR`. Sin equivalente: `ciclo-v2-completo` solo prueba el doble envío y depende del azar; aquí la prueba retiene el bloqueo de la fila y fija el orden de llegada.
+  - `test/ciclo-v2-completo.e2e-spec.ts` — `MODIFICAR` (el doble envío espera 201 y 400; el `it.todo` de DT-06 se retira).
+- **Tests**: E2E con login real y orden de llegada fijo: dos envíos → 201 y 400, una evaluación y un correo; dos borradores → 201 y 201, una evaluación en 6; envío y luego borrador → 400 al borrador, dictamen e informe intactos; borrador y luego envío → queda el envío; dos reasignaciones → 201 y 409, un activo; envío y luego reasignación → 409 a la reasignación; reasignación y luego envío → 409 al envío, sin evaluación ni correo; dos evaluadores distintos a la vez → el protocolo pasa a 14; Anexo 9 enviado dos veces → un solo juego de ítems. Unitarias: nueva comprobación tras el bloqueo; el PDF de un borrador no reemplaza el de un dictamen enviado.
+- **Mutaciones**: (M1) código anterior completo, sin UNIQUE · (M2) `lockAssignment` sin `FOR UPDATE` · (M3) sin la nueva comprobación en el envío · (M4) reasignación sin `FOR UPDATE` · (M5) reasignación sin la nueva comprobación · (M6) paso a EVALUADO dentro de la transacción · (M7) guardar la asignación leída antes del bloqueo · (M8) los archivos del borrador se guardan siempre · (M9) sin la restricción UNIQUE.
+- **Hecho cuando**: las pruebas pasan dos veces, las mutaciones se detectan o se marcan «no detectable» con su razón, `tsc` y ESLint no empeoran, `ciclo-v2-completo` pasa con el doble envío repetido 10 veces, residuos 0 y convocatorias huérfanas sin cambio. La migración en `ceish_db` la aplica la usuaria y no forma parte de este cierre.
+- **Resultados (25/12/2026, medidos sobre el código del commit `1ad9259`)**: commits `b280d46` (spec v1.7.59 y tareas) y `1ad9259` (código y pruebas).
+  - **Archivos nuevos**: la migración `2000000000029` y `test/evaluations-submit-concurrency.e2e-spec.ts` (14 pruebas). Símbolos exportados nuevos: `reassignmentRejection` (junto a `assignmentStatusRejection`, al que llama; reemplaza la comprobación que estaba dentro de `ReassignEvaluatorUseCase`) y la clase de la migración. Método nuevo del puerto: `lockAssignment`.
+  - **Migración en `ceish_test_db`**: 0 duplicados en 30 evaluaciones; aplicada, revertida y vuelta a aplicar. Con duplicados se detiene y nombra la asignación (prueba E2E). **`ceish_db`: NO EJECUTADO**, la aplica la usuaria.
+  - **tsc**: solo los 2 errores de DT-31. **ESLint** y prettier (11 archivos): sin problemas.
+  - **Unitarias** (2 pasadas): `Test Suites: 114 passed, 114 total` y `Tests: 1940 passed, 1940 total`.
+  - **E2E** (`--runInBand`, 19 suites, 2 pasadas iguales): `Tests: 2 todo, 491 passed, 493 total`. Incluye evaluations-submit-concurrency 14/14, ciclo-v2-completo 52/52 (1 todo), ciclo-v1-completo 59/59 (1 todo), real-db-evaluations 65/65, evaluations-replenishment 61/61, resolutions-herencia-evaluadores-v2 51/51, cartas-firmadas 32/32, storage-access 31/31, evaluations-contract 31/31 y presidente-assignment 30/30.
+  - **Después de la ronda 1** se corrigieron 3 avisos de lint en dos archivos de prueba, sin cambiar lo que comprueban; los dos se repitieron solos, dos veces: 14/14 y 36/36.
+  - **Doble dictamen de `ciclo-v2-completo`, solo, 10 corridas**: 10 pasan (antes de la corrección, `dev` fallaba en 2 de 10).
+  - **ceish_test_db**: protocolos `ZZ_TEST` 0, usuarios `@e2e-` 0, convocatorias huérfanas 57 (sin cambio), evaluaciones 30 de 30 asignaciones.
+  - **Mutaciones** (revertidas y comprobadas por hash; la restricción UNIQUE se repuso):
+
+    | Mutación | Qué se rompió | Prueba E2E que falla | Resultado |
+    |---|---|---|---|
+    | M1: código de `dev` sin UNIQUE | todo RF-14.19 | todas menos `los dos últimos evaluadores envían a la vez: …` | E2E `13 failed, 1 passed`; unitarias `9 failed, 75 passed` |
+    | M2: `lockAssignment` sin `FOR UPDATE` | el segundo envío da 500 por el UNIQUE o pisa el dictamen | `dos envíos definitivos: …`, `un borrador que llega después del envío: …`, `reasignación y luego envío: …` y 4 más | E2E `7 failed, 7 passed`; unitarias `84 passed` |
+    | M3: envío sin la nueva comprobación | el segundo envío reemplaza el primero | `dos envíos definitivos: …`, `un borrador que llega después del envío: …` y 3 más | E2E `5 failed, 9 passed`; unitarias `2 failed, 82 passed` |
+    | M4: reasignación sin `FOR UPDATE` | dos evaluadores activos | `dos reasignaciones …` (2) y `envío y luego reasignación: …` | E2E `3 failed, 11 passed`; unitarias `1 failed, 83 passed` |
+    | M5: reasignación sin la nueva comprobación | dos evaluadores activos | las mismas 3 de M4 | E2E `3 failed, 11 passed`; unitarias `2 failed, 82 passed` |
+    | M6: paso a EVALUADO dentro de la transacción | dos envíos simultáneos no se ven entre sí | `los dos últimos evaluadores envían a la vez: el protocolo pasa a EVALUADO (5 intentos)` | E2E `1 failed, 13 passed`; unitarias `5 failed, 79 passed` |
+    | M7: guardar la asignación leída antes del bloqueo | — | no detectable: el envío y el borrador sobrescriben los campos que otra petición aceptada pudo cambiar | E2E `14 passed`; unitarias `84 passed` |
+    | M8: los archivos del borrador se guardan siempre | el PDF del borrador reemplaza el del dictamen | `los archivos de un borrador que terminan de subir después del envío no reemplazan los del dictamen` | E2E `1 failed, 13 passed`; unitarias `84 passed` |
+    | M9: sin la restricción UNIQUE | la base admite duplicados | `la base rechaza una segunda evaluación de la misma asignación` y la de la migración | E2E `2 failed, 12 passed`; unitarias `84 passed` |
+
+  - **Diferencia con la tarea**: la regla de los archivos del borrador se prueba en E2E y no en unitarias.
+  - **NO EJECUTADO**: la suite E2E completa (la corre la usuaria) y las suites que piden `E2E_TEST_ACCOUNTS_PASSWORD`.
+
+### Task TSK-015-DT17 - [ ] PENDIENTE (DT-17, gravedad media; registrada el 25/12/2026, sin implementar)
+- **ID Único**: `TSK-015-DT17`
+- **Requisito Relacionado**: `RF-12.2 f` (specs/002) y decisión 176.
+- **Descripción**: dos `PATCH /evaluations/protocols/:id/risk-level` simultáneos responden 200 los dos y dejan dos designaciones en la auditoría; queda el nivel de la última. Reproducido el 25/12/2026: 10 de 10. `designatePlenumRiskLevel` comprueba el estado fuera de la transacción y sin bloqueo.
+- **Alcance previsto**: bloquear el protocolo dentro de la transacción y volver a comprobar que sigue en DISCREPANCIA_RIESGO: una responde 200 y la otra 409.
+
+### Task TSK-015-DT38 - [ ] PENDIENTE (DT-38, gravedad alta; registrada el 25/12/2026, sin implementar)
+- **ID Único**: `TSK-015-DT38`
+- **Requisito Relacionado**: `RF-17.2` (`POST /resolutions` legacy) y decisión 176. Relacionada con TSK-015-N18 (retiro de la ruta) y DT-37.
+- **Descripción**: dos `POST /resolutions` del mismo protocolo crean dos resoluciones, tanto a la vez como en serie (25/12/2026: 10 de 10 en cada caso). La ruta no comprueba si la versión ya tiene resolución y `resolucion.resoluciones` no tiene UNIQUE.
+- **Por decidir en su Paso 0**: corregir la ruta o adelantar su retiro (TSK-015-N18), que depende del frontend.
+
 ### Task TSK-015-N30 - [x] COMPLETADO (solo pruebas; rama test/N30-ciclo-v1; sin cambios en `src/`)
 - **ID Único**: `TSK-015-N30`
 - **Descripción**: E2E del ciclo completo de la v1 con el método de N28-8. Parte A: todo por HTTP desde el registro real. Parte B: `N30 adversarial`. No se corrige código: los bugs quedan como `it.failing` y los casos sin regla como `it.todo`, todos registrados en [`deuda-tecnica.md`](deuda-tecnica.md).

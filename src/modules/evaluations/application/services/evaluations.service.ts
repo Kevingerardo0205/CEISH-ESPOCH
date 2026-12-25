@@ -393,16 +393,7 @@ export class EvaluationsService {
     }
 
     // TSK-002-N52: RF-12.7 (4) y (4b) derogados; el evaluador trabaja su asignación desde que se asigna, sin esperar la convocatoria (antes guard N43).
-    if (assignment.statusId === +AssignmentStatus.COMPLETED) {
-      throw new BadRequestException(
-        'Esta evaluación ya ha sido enviada anteriormente.',
-      );
-    }
-    // TSK-015-N28-6a (RF-14.13): borrador y envío solo con la asignación en estado 6.
-    const submitRejection = assignmentStatusRejection(assignment.statusId, [
-      AssignmentStatus.ASSIGNED,
-    ]);
-    if (submitRejection) throw new ConflictException(submitRejection);
+    this.assertAssignmentAdmitsSubmission(assignment.statusId);
 
     const reviewType =
       assignment.version?.protocol?.reviewType || ReviewType.PLENO;
@@ -557,69 +548,194 @@ export class EvaluationsService {
       );
     }
 
-    // Buscar si ya existe una evaluación previa para esta asignación (por ejemplo, un borrador guardado)
-    const existingEvaluation =
-      await this.evaluationRepository.findEvaluationByAssignmentId(
-        dto.assignmentId,
-      );
+    // 3.1. Determinar valores para cada uno de los 3 criterios técnicos del PET
+    let eticaAprobado = false;
+    let metodologiaAprobado = false;
+    let juridicaAprobado = false;
 
-    // 3. Guardar o actualizar evaluación en BD (JSONB fields)
-    const evaluation = await this.evaluationRepository.saveEvaluation({
-      ...(existingEvaluation || {}),
-      assignmentId: dto.assignmentId,
-      ethicalAspects,
-      methodologicalAspects,
-      legalAspects,
-      result: dto.result,
-      observations: dto.observations,
-      // TSK-015-DT09b: el borrador no escribe ruta_informe_pdf; queda la que ya hubiera.
-      reportPath: dto.isDraft ? existingEvaluation?.reportPath : dto.reportPath,
-      evaluatedByUserId: evaluatorId,
-      evaluationDate: new Date(),
-    });
-
-    // Guardar los detalles individuales del checklist en la BD (Opción A Relacional)
     if (reviewType === ReviewType.EXPEDITA && dto.annex9) {
-      const detailsToSave: EvaluationResponseDetailOrmEntity[] = [];
+      eticaAprobado = dto.annex9.etica.resultado === AspectResult.APROBADO;
+      metodologiaAprobado =
+        dto.annex9.metodologia.resultado === AspectResult.APROBADO;
+      juridicaAprobado =
+        dto.annex9.juridica.resultado === AspectResult.APROBADO;
+    } else if (reviewType === ReviewType.PLENO && dto.annex10) {
+      const isApprovedOrCond =
+        dto.annex10.resultado === GlobalResult.APROBADO ||
+        dto.annex10.resultado === GlobalResult.APROBADO_CONDICIONADO;
+      eticaAprobado = isApprovedOrCond;
+      metodologiaAprobado = isApprovedOrCond;
+      juridicaAprobado = isApprovedOrCond;
+    } else if (reviewType === ReviewType.ENSAYO_CLINICO && dto.annex11) {
+      const isApprovedOrCond =
+        dto.annex11.resultado === GlobalResult.APROBADO ||
+        dto.annex11.resultado === GlobalResult.APROBADO_CONDICIONADO;
+      eticaAprobado = isApprovedOrCond;
+      metodologiaAprobado = isApprovedOrCond;
+      juridicaAprobado = isApprovedOrCond;
+    }
 
-      const buildDetailsForAspect = (
-        items: EvaluationItemResponseDto[],
-        type: EvaluationCriterionType,
-      ) => {
-        items.forEach((item) => {
-          const detail = new EvaluationResponseDetailOrmEntity();
-          detail.evaluacionId = evaluation.id;
-          detail.criterioTipo = type;
-          detail.itemCodigo = item.itemCodigo;
-          detail.estado = item.estado;
-          detail.observaciones = item.observaciones;
-          detailsToSave.push(detail);
-        });
-      };
+    // 3.2. Calcular y guardar el plazo de subsanación de 30 días laborables si requiere correcciones
+    const needsCorrection =
+      !dto.isDraft &&
+      (dto.result === EvaluationResult.APROBADO_CON_OBSERVACIONES ||
+        (reviewType === ReviewType.EXPEDITA &&
+          (dto.annex9?.etica.resultado === AspectResult.CON_OBSERVACIONES ||
+            dto.annex9?.metodologia.resultado ===
+              AspectResult.CON_OBSERVACIONES ||
+            dto.annex9?.juridica.resultado ===
+              AspectResult.CON_OBSERVACIONES)));
 
-      buildDetailsForAspect(
-        dto.annex9.etica.items,
-        EvaluationCriterionType.ETICA,
-      );
-      buildDetailsForAspect(
-        dto.annex9.metodologia.items,
-        EvaluationCriterionType.METODOLOGIA,
-      );
-      buildDetailsForAspect(
-        dto.annex9.juridica.items,
-        EvaluationCriterionType.JURIDICA,
-      );
+    // RF-14.19 (TSK-015-DT36): se bloquea la asignación y se vuelve a comprobar su estado; de dos
+    // peticiones simultáneas, la segunda decide con lo que dejó la primera. Todo o nada.
+    const evaluation = await this.evaluationRepository.runInTransaction(
+      async (tx) => {
+        // La versión se escribe antes de bloquear la asignación: mismo orden de bloqueo que la carta.
+        if (needsCorrection) {
+          const deadlineDate =
+            this.deadlineService.calculateSubsanacionDeadline(new Date());
+          await this.evaluationRepository.saveVersion(
+            {
+              id: assignment.versionId,
+              correctionDeadlineDays: this.deadlineService.getCondicionDias(),
+              correctionDeadlineDate: deadlineDate,
+            },
+            tx,
+          );
+        }
 
-      if (existingEvaluation) {
-        await this.evaluationRepository.deleteEvaluationResponseDetails(
-          existingEvaluation.id,
+        const locked = await this.evaluationRepository.lockAssignment(
+          assignment.id,
+          tx,
         );
-      }
+        if (!locked) throw new NotFoundException('Asignación no encontrada');
+        this.assertAssignmentAdmitsSubmission(locked.statusId);
 
-      await this.evaluationRepository.saveEvaluationResponseDetails(
-        detailsToSave,
-      );
+        // Buscar si ya existe una evaluación previa para esta asignación (por ejemplo, un borrador guardado)
+        const existingEvaluation =
+          await this.evaluationRepository.findEvaluationByAssignmentId(
+            dto.assignmentId,
+            tx,
+          );
 
+        // 3. Guardar o actualizar evaluación en BD (JSONB fields)
+        const saved = await this.evaluationRepository.saveEvaluation(
+          {
+            ...(existingEvaluation || {}),
+            assignmentId: dto.assignmentId,
+            ethicalAspects,
+            methodologicalAspects,
+            legalAspects,
+            result: dto.result,
+            observations: dto.observations,
+            // TSK-015-DT09b: el borrador no escribe ruta_informe_pdf; queda la que ya hubiera.
+            reportPath: dto.isDraft
+              ? existingEvaluation?.reportPath
+              : dto.reportPath,
+            evaluatedByUserId: evaluatorId,
+            evaluationDate: new Date(),
+          },
+          tx,
+        );
+
+        // Guardar los detalles individuales del checklist en la BD (Opción A Relacional)
+        if (reviewType === ReviewType.EXPEDITA && dto.annex9) {
+          const detailsToSave: EvaluationResponseDetailOrmEntity[] = [];
+
+          const buildDetailsForAspect = (
+            items: EvaluationItemResponseDto[],
+            type: EvaluationCriterionType,
+          ) => {
+            items.forEach((item) => {
+              const detail = new EvaluationResponseDetailOrmEntity();
+              detail.evaluacionId = saved.id;
+              detail.criterioTipo = type;
+              detail.itemCodigo = item.itemCodigo;
+              detail.estado = item.estado;
+              detail.observaciones = item.observaciones;
+              detailsToSave.push(detail);
+            });
+          };
+
+          buildDetailsForAspect(
+            dto.annex9.etica.items,
+            EvaluationCriterionType.ETICA,
+          );
+          buildDetailsForAspect(
+            dto.annex9.metodologia.items,
+            EvaluationCriterionType.METODOLOGIA,
+          );
+          buildDetailsForAspect(
+            dto.annex9.juridica.items,
+            EvaluationCriterionType.JURIDICA,
+          );
+
+          if (existingEvaluation) {
+            await this.evaluationRepository.deleteEvaluationResponseDetails(
+              existingEvaluation.id,
+              tx,
+            );
+          }
+
+          await this.evaluationRepository.saveEvaluationResponseDetails(
+            detailsToSave,
+            tx,
+          );
+        }
+
+        // Guardar relaciones en la tabla pivote evaluacion_criterio (IDs: 1 = Ética, 2 = Metodológica, 3 = Jurídica)
+        await this.evaluationRepository.saveEvaluationCriteria(
+          saved.id,
+          1,
+          eticaAprobado,
+          tx,
+        );
+        await this.evaluationRepository.saveEvaluationCriteria(
+          saved.id,
+          2,
+          metodologiaAprobado,
+          tx,
+        );
+        await this.evaluationRepository.saveEvaluationCriteria(
+          saved.id,
+          3,
+          juridicaAprobado,
+          tx,
+        );
+
+        // Si es un borrador (isDraft === true), actualizamos el estado temporal en la asignación pero manteniendo el status en ASSIGNED (6)
+        if (dto.isDraft) {
+          await this.evaluationRepository.saveAssignment(
+            {
+              ...locked,
+              recommendation: dto.result,
+              evaluationReport: dto.observations,
+              // TSK-015-DT09b: sin reportPath; el spread conserva la ruta que ya tenía la asignación.
+              statusId: AssignmentStatus.ASSIGNED,
+            },
+            tx,
+          );
+          return saved;
+        }
+
+        // 4. Actualizar estado de la asignación
+        await this.evaluationRepository.saveAssignment(
+          {
+            ...locked,
+            actualSubmissionDate: new Date(),
+            recommendation: dto.result,
+            evaluationReport: dto.observations,
+            reportPath: dto.reportPath,
+            statusId: AssignmentStatus.COMPLETED,
+          },
+          tx,
+        );
+
+        return saved;
+      },
+    );
+
+    if (reviewType === ReviewType.EXPEDITA && dto.annex9) {
       // ─────────────────────────────────────────────────────────────────────
       // FASE 2: Generar PDF + DOCX del Anexo 9 y subir a Cloudflare R2
       // ─────────────────────────────────────────────────────────────────────
@@ -709,13 +825,15 @@ export class EvaluationsService {
         ]);
 
         // Persistir ambas rutas en BD
-        await this.evaluationRepository.saveEvaluation({
-          ...evaluation,
-          rutaPdf: r2KeyPdf,
-          rutaDocx: r2KeyDocx,
-        });
-        evaluation.rutaPdf = r2KeyPdf;
-        evaluation.rutaDocx = r2KeyDocx;
+        const savedFiles = await this.saveAnnex9Files(
+          assignment.id,
+          { id: evalId, rutaPdf: r2KeyPdf, rutaDocx: r2KeyDocx },
+          dto.isDraft === true,
+        );
+        if (savedFiles) {
+          evaluation.rutaPdf = r2KeyPdf;
+          evaluation.rutaDocx = r2KeyDocx;
+        }
 
         this.logger.log(
           `Anexo 9 generado (PDF + DOCX) y subido a R2 para evaluación #${evalId}`,
@@ -729,91 +847,7 @@ export class EvaluationsService {
       }
     }
 
-    // 3.1. Determinar valores para cada uno de los 3 criterios técnicos del PET
-    let eticaAprobado = false;
-    let metodologiaAprobado = false;
-    let juridicaAprobado = false;
-
-    if (reviewType === ReviewType.EXPEDITA && dto.annex9) {
-      eticaAprobado = dto.annex9.etica.resultado === AspectResult.APROBADO;
-      metodologiaAprobado =
-        dto.annex9.metodologia.resultado === AspectResult.APROBADO;
-      juridicaAprobado =
-        dto.annex9.juridica.resultado === AspectResult.APROBADO;
-    } else if (reviewType === ReviewType.PLENO && dto.annex10) {
-      const isApprovedOrCond =
-        dto.annex10.resultado === GlobalResult.APROBADO ||
-        dto.annex10.resultado === GlobalResult.APROBADO_CONDICIONADO;
-      eticaAprobado = isApprovedOrCond;
-      metodologiaAprobado = isApprovedOrCond;
-      juridicaAprobado = isApprovedOrCond;
-    } else if (reviewType === ReviewType.ENSAYO_CLINICO && dto.annex11) {
-      const isApprovedOrCond =
-        dto.annex11.resultado === GlobalResult.APROBADO ||
-        dto.annex11.resultado === GlobalResult.APROBADO_CONDICIONADO;
-      eticaAprobado = isApprovedOrCond;
-      metodologiaAprobado = isApprovedOrCond;
-      juridicaAprobado = isApprovedOrCond;
-    }
-
-    // Guardar relaciones en la tabla pivote evaluacion_criterio (IDs: 1 = Ética, 2 = Metodológica, 3 = Jurídica)
-    await this.evaluationRepository.saveEvaluationCriteria(
-      evaluation.id,
-      1,
-      eticaAprobado,
-    );
-    await this.evaluationRepository.saveEvaluationCriteria(
-      evaluation.id,
-      2,
-      metodologiaAprobado,
-    );
-    await this.evaluationRepository.saveEvaluationCriteria(
-      evaluation.id,
-      3,
-      juridicaAprobado,
-    );
-
-    // Si es un borrador (isDraft === true), actualizamos el estado temporal en la asignación pero manteniendo el status en ASSIGNED (6)
-    if (dto.isDraft) {
-      await this.evaluationRepository.saveAssignment({
-        ...assignment,
-        recommendation: dto.result,
-        evaluationReport: dto.observations,
-        // TSK-015-DT09b: sin reportPath; el spread conserva la ruta que ya tenía la asignación.
-        statusId: AssignmentStatus.ASSIGNED,
-      });
-      return evaluation;
-    }
-
-    // 3.2. Calcular y guardar el plazo de subsanación de 30 días laborables si requiere correcciones
-    const needsCorrection =
-      dto.result === EvaluationResult.APROBADO_CON_OBSERVACIONES ||
-      (reviewType === ReviewType.EXPEDITA &&
-        (dto.annex9?.etica.resultado === AspectResult.CON_OBSERVACIONES ||
-          dto.annex9?.metodologia.resultado ===
-            AspectResult.CON_OBSERVACIONES ||
-          dto.annex9?.juridica.resultado === AspectResult.CON_OBSERVACIONES));
-
-    if (needsCorrection) {
-      const deadlineDate = this.deadlineService.calculateSubsanacionDeadline(
-        new Date(),
-      );
-      await this.evaluationRepository.saveVersion({
-        id: assignment.versionId,
-        correctionDeadlineDays: this.deadlineService.getCondicionDias(),
-        correctionDeadlineDate: deadlineDate,
-      });
-    }
-
-    // 4. Actualizar estado de la asignación
-    await this.evaluationRepository.saveAssignment({
-      ...assignment,
-      actualSubmissionDate: new Date(),
-      recommendation: dto.result,
-      evaluationReport: dto.observations,
-      reportPath: dto.reportPath,
-      statusId: AssignmentStatus.COMPLETED,
-    });
+    if (dto.isDraft) return evaluation;
 
     // 5. Notificar a secretaría
     const protocol = await this.protocolRepository.findById(
@@ -858,6 +892,41 @@ export class EvaluationsService {
     }
 
     return evaluation;
+  }
+
+  /** RF-14.13: borrador y envío solo con la asignación en estado 6; 400 si ya se envió. */
+  private assertAssignmentAdmitsSubmission(statusId: number): void {
+    if (statusId === +AssignmentStatus.COMPLETED) {
+      throw new BadRequestException(
+        'Esta evaluación ya ha sido enviada anteriormente.',
+      );
+    }
+    const rejection = assignmentStatusRejection(statusId, [
+      AssignmentStatus.ASSIGNED,
+    ]);
+    if (rejection) throw new ConflictException(rejection);
+  }
+
+  /**
+   * RF-14.19: guarda solo las rutas del Anexo 9 generado. Los archivos de un borrador no reemplazan
+   * los de un dictamen que se envió mientras se generaban; en ese caso devuelve false.
+   */
+  private async saveAnnex9Files(
+    assignmentId: number,
+    files: { id: number; rutaPdf: string; rutaDocx: string },
+    isDraft: boolean,
+  ): Promise<boolean> {
+    return this.evaluationRepository.runInTransaction(async (tx) => {
+      const locked = await this.evaluationRepository.lockAssignment(
+        assignmentId,
+        tx,
+      );
+      if (isDraft && locked?.statusId !== +AssignmentStatus.ASSIGNED) {
+        return false;
+      }
+      await this.evaluationRepository.saveEvaluation(files, tx);
+      return true;
+    });
   }
 
   async getProfiles() {

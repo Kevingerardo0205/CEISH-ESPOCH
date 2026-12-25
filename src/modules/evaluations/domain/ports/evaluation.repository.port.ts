@@ -91,6 +91,7 @@ export abstract class IEvaluationRepository {
   // Versions
   abstract saveVersion(
     entity: Partial<ProtocolVersionOrmEntity>,
+    transaction?: unknown,
   ): Promise<ProtocolVersionOrmEntity>;
   abstract findVersionById(
     id: number,
@@ -100,26 +101,42 @@ export abstract class IEvaluationRepository {
     versionNumber?: number,
   ): Promise<ProtocolVersionOrmEntity | null>;
 
-  // Detailed Evaluations
+  /**
+   * Bloquea la asignación (FOR UPDATE) hasta el fin de la transacción y la devuelve con su estado
+   * actual, sin relaciones (spec-003 RF-14.19).
+   */
+  abstract lockAssignment(
+    id: number,
+    transaction: unknown,
+  ): Promise<EvaluationAssignmentOrmEntity | null>;
+
+  // Detailed Evaluations. Con `transaction`, dentro de esa transacción.
   abstract saveEvaluation(
     entity: Partial<EvaluationOrmEntity>,
+    transaction?: unknown,
   ): Promise<EvaluationOrmEntity>;
   abstract findEvaluationById(id: number): Promise<EvaluationOrmEntity | null>;
   abstract findEvaluationByAssignmentId(
     assignmentId: number,
+    transaction?: unknown,
   ): Promise<EvaluationOrmEntity | null>;
   abstract saveEvaluationCriteria(
     evaluationId: number,
     criteriaId: number,
     valor: boolean,
+    transaction?: unknown,
   ): Promise<void>;
   abstract saveEvaluationResponseDetails(
     details: EvaluationResponseDetailOrmEntity[],
+    transaction?: unknown,
   ): Promise<EvaluationResponseDetailOrmEntity[]>;
   abstract findEvaluationDetailsByEvaluationId(
     evaluationId: number,
   ): Promise<EvaluationResponseDetailOrmEntity[]>;
-  abstract deleteEvaluationResponseDetails(evaluationId: number): Promise<void>;
+  abstract deleteEvaluationResponseDetails(
+    evaluationId: number,
+    transaction?: unknown,
+  ): Promise<void>;
 
   // Reassignment history [RF-12.3]
   abstract findReassignmentHistoryByProtocolId(
