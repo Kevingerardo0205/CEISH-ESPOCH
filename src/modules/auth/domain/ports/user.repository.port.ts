@@ -22,8 +22,19 @@ export abstract class IUserRepository {
   abstract findWithToken(
     where: Record<string, unknown>,
   ): Promise<UserOrmEntity[]>;
+  /** Login: guarda el hash del refresh token y fija la última actividad en NOW(). */
+  abstract startSession(id: number, refreshTokenHash: string): Promise<void>;
   /**
-   * Reemplaza el hash del refresh token solo si el guardado sigue siendo `previousHash`.
+   * Fija la última actividad en NOW(), solo si no hay una guardada o es de hace más de
+   * `minIntervalSeconds`. No cambia `actualizado_en`.
+   */
+  abstract recordActivity(
+    id: number,
+    minIntervalSeconds: number,
+  ): Promise<void>;
+  /**
+   * Reemplaza el hash del refresh token solo si el guardado sigue siendo `previousHash`, y fija la
+   * última actividad en NOW().
    * Devuelve false si otra renovación, un cierre de sesión o un login lo cambió antes.
    */
   abstract rotateRefreshTokenHash(

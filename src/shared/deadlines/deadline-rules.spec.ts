@@ -1,4 +1,6 @@
 import {
+  INACTIVIDAD_SESION_MINUTOS,
+  INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS,
   MAX_INTENTOS_CODIGO,
   PLAZO_INFORME_FINAL_DIAS,
   PLAZO_INFORME_INICIO_DIAS,
@@ -33,5 +35,13 @@ describe('TSK-SEC-03 — vigencias e intentos de los códigos', () => {
     expect(VIGENCIA_CODIGO_INVITACION_MINUTOS).toBe(72 * 60);
     expect(VIGENCIA_CODIGO_RECUPERACION_MINUTOS).toBe(2 * 60);
     expect(MAX_INTENTOS_CODIGO).toBe(5);
+  });
+});
+
+/** TSK-SEC-04 — HU-001 p) (spec-001 v3.7.12): cierre de sesión por inactividad. */
+describe('TSK-SEC-04 — inactividad de la sesión', () => {
+  it('1 hora sin actividad, y como máximo una escritura por minuto', () => {
+    expect(INACTIVIDAD_SESION_MINUTOS).toBe(60);
+    expect(INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS).toBe(60);
   });
 });

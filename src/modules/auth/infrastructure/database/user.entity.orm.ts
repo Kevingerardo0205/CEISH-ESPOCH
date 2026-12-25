@@ -36,8 +36,13 @@ export class UserOrmEntity extends BaseOrmEntity {
   })
   refreshTokenHash?: string | null;
 
-  @Column({ name: 'ultimo_acceso', type: 'timestamptz', nullable: true })
-  lastAccess: Date | null = null;
+  @Column({
+    name: 'ultimo_acceso',
+    type: 'timestamptz',
+    nullable: true,
+    select: false,
+  })
+  lastAccess?: Date | null;
 
   @Column({ name: 'email_verificado', default: false })
   isEmailVerified!: boolean;

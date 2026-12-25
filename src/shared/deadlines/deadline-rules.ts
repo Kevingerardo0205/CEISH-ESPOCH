@@ -95,3 +95,9 @@ export const VIGENCIA_CODIGO_RECUPERACION_MINUTOS = 120 as const;
 
 /** HU-001 n) v3.7.11 (spec-001): intentos permitidos por cada código de 6 dígitos emitido. */
 export const MAX_INTENTOS_CODIGO = 5 as const;
+
+/** HU-001 p) v3.7.12 (spec-001, TSK-SEC-04): minutos sin actividad tras los que la sesión no se renueva. */
+export const INACTIVIDAD_SESION_MINUTOS = 60 as const;
+
+/** HU-001 p) v3.7.12 (spec-001): segundos mínimos entre dos escrituras de la última actividad. */
+export const INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS = 60 as const;

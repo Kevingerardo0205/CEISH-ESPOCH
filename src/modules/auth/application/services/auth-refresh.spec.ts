@@ -26,12 +26,20 @@ describe('TSK-SEC-03 — AuthService.refreshTokens y logout', () => {
   let getRepository: jest.Mock;
   let query: jest.Mock;
   let rotate: jest.Mock;
+  let andWhere: jest.Mock;
+  let inactive: boolean;
 
   const build = (refreshSecret = REFRESH_SECRET): void => {
+    // La base no devuelve la fila de una persona inactiva solo si la consulta lleva la condición.
+    andWhere = jest.fn(() => qb);
     const qb = {
       addSelect: () => qb,
       where: () => qb,
-      getOne: () => Promise.resolve({ ...user }),
+      andWhere,
+      getOne: () =>
+        Promise.resolve(
+          inactive && andWhere.mock.calls.length > 0 ? null : { ...user },
+        ),
     };
     getRepository = jest.fn(() => ({ createQueryBuilder: () => qb }));
     query = jest.fn().mockResolvedValue([
@@ -52,6 +60,10 @@ describe('TSK-SEC-03 — AuthService.refreshTokens y logout', () => {
     const repository = {
       update: jest.fn((_id: number, data: Partial<UserOrmEntity>) => {
         Object.assign(user, data);
+        return Promise.resolve();
+      }),
+      startSession: jest.fn((_id: number, hash: string) => {
+        user.refreshTokenHash = hash;
         return Promise.resolve();
       }),
       rotateRefreshTokenHash: rotate,
@@ -94,6 +106,7 @@ describe('TSK-SEC-03 — AuthService.refreshTokens y logout', () => {
   };
 
   beforeEach(() => {
+    inactive = false;
     user = Object.assign(new UserOrmEntity(), {
       id: USER_ID,
       institutionalEmail: EMAIL,
@@ -292,6 +305,25 @@ describe('TSK-SEC-03 — AuthService.refreshTokens y logout', () => {
       INVALID,
     );
   });
+
+  it.each([true, false])(
+    'TSK-SEC-04: sin actividad en la última hora → 401 sin rotar (cuenta activa: %s)',
+    async (isActive) => {
+      const { refresh_token } = await service.login(user);
+      Object.assign(user, { isActive });
+      inactive = true;
+      query.mockClear();
+      expect(await errorOf(service.refreshTokens(refresh_token))).toEqual(
+        INVALID,
+      );
+      expect(andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('user.lastAccess > NOW()'),
+        { inactivityMinutes: 60 },
+      );
+      expect(query).not.toHaveBeenCalled();
+      expect(rotate).not.toHaveBeenCalled();
+    },
+  );
 
   it('logout borra el hash y el refresh token deja de servir', async () => {
     const { refresh_token } = await service.login(user);
