@@ -745,7 +745,7 @@
     - Regresión: el resto de `auth-session`, `login-errors` y `fixed-roles-matrix`.
   - **Mutaciones:** (M1) sin la condición de inactividad · (M2) NULL aceptado · (M3) revisar el estado de la cuenta antes que la inactividad · (M4) escribir en cada petición, sin los 60 segundos · (M5) login sin fijar `ultimo_acceso` · (M6) renovación sin fijarlo · (M7) `JwtStrategy` sin registrar · (M8) propagar el error del registro · (M9) sin `select: false` · (M10) devolver el valor inicial `= null` · (M11) registrar con `update()` de TypeORM · (M12) registrar antes de rechazar un refresh token.
   - **Fuera de alcance:** el aviso en el frontend; el autoguardado de formularios; un tope total de la sesión; la duración de los tokens; TSK-SEC-05; cualquier cambio en `ceish_db`.
-  - **Condición de despliegue (decisión 167):** no arrancar contra `ceish_db` un backend que incluya esta tarea hasta que el aviso del frontend esté desplegado o se despliegue junto con él. Si TSK-SEC-03 aún no se desplegó, conviene hacerlo antes de integrar TSK-SEC-04 en `dev`.
+  - **Condición de despliegue (decisión 167):** no arrancar contra `ceish_db` un backend que incluya esta tarea hasta que el aviso del frontend esté desplegado o se despliegue junto con él. TSK-SEC-03 se despliega en el VPS antes de fusionar TSK-SEC-04 a `dev`.
   - **Hecho cuando:** unitarias y E2E como arriba, dos rondas iguales; M1 a M12 detectadas o marcadas «no detectable» con su razón; residuos en `ceish_test_db` en 0. El despliegue no forma parte de este cierre.
 
 - [x] **TSK-SEC-05** *(Hecha el 25/12/2026; seguridad, prioridad alta; va antes que TSK-SEC-04)*: los hashes de los códigos y los datos del investigador principal no salen en las respuestas

@@ -203,7 +203,7 @@ src/
 | Entidad | `lastAccess?: Date \| null` con `select: false` y sin valor inicial, como `confirmationTokenExpires`. `findByEmail` deja de seleccionarla. |
 | Constantes | En `src/shared/deadlines/deadline-rules.ts`: 60 minutos de inactividad y 60 segundos entre escrituras. |
 | Una sesión cortada no revive | El access token dura 15 minutos: tras 1 hora sin actividad no queda ninguno vigente que pueda registrar otra. Si esa duración llegara a 1 hora o más, hay que revisar este diseño. |
-| Despliegue | Bloqueado por la decisión 167. Como no hay migración, el corte empieza al arrancar el backend: desde que TSK-SEC-04 se integre en `dev`, todo despliegue de `dev` lo incluye, también el de TSK-SEC-03 si aún no se hizo. |
+| Despliegue | Bloqueado por la decisión 167. Como no hay migración, el corte empieza al arrancar el backend: desde que TSK-SEC-04 se fusione a `dev`, todo despliegue de `dev` lo incluye. Por eso TSK-SEC-03 se despliega en el VPS antes de fusionar TSK-SEC-04 a `dev`. |
 
 ---
 
