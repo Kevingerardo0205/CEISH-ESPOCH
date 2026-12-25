@@ -726,9 +726,9 @@
   - **Requisitos cubiertos:** `HU-001 p)`; decisiones 161 a 167. Diseño en plan.md §1f.
   - **Archivos** (ninguno nuevo, sin migración), todos MODIFICAR:
     - `src/modules/auth/infrastructure/strategies/jwt.strategy.ts` (+ `.spec.ts`): `validate` asíncrono que registra la actividad.
-    - `src/modules/auth/domain/ports/user.repository.port.ts` y `src/modules/auth/infrastructure/repositories/user.typeorm.repository.ts`: `recordActivity`; la escritura del hash en el login y la rotación fijan también `ultimo_acceso`.
+    - `src/modules/auth/domain/ports/user.repository.port.ts` y `src/modules/auth/infrastructure/repositories/user.typeorm.repository.ts`: `recordActivity` y `startSession` (escritura del hash en el login); el login y la rotación fijan también `ultimo_acceso`.
     - `src/modules/auth/application/services/auth.service.ts`: condición de inactividad en `refreshTokens`; `updateRefreshToken`.
-    - `src/modules/auth/infrastructure/database/user.entity.orm.ts`: `select: false` y sin valor inicial.
+    - `src/modules/auth/infrastructure/database/user.entity.orm.ts` (+ `.spec.ts`, creada en TSK-SEC-05): `select: false` y sin valor inicial.
     - `src/shared/deadlines/deadline-rules.ts` (+ `.spec.ts`): 60 minutos y 60 segundos.
     - `src/modules/auth/application/services/auth-refresh.spec.ts` y `test/auth-session.e2e-spec.ts`.
   - **Pruebas mínimas, unitarias:**
