@@ -10,6 +10,16 @@ export interface ProtocolStageFields {
   etapaOrden: number | null;
 }
 
+interface PrincipalInvestigatorResponse {
+  id: number;
+  fullName: string;
+}
+
+/** Sin los getters de la entidad: al copiarla se pierden, y tampoco salían en el JSON. */
+export type ProtocolWithLimitedInvestigator = ReturnType<
+  typeof ProtocolMapper.withLimitedInvestigator
+>;
+
 export class ProtocolMapper {
   /**
    * Etapa del protocolo (RF-EST.1/RF-EST.2, TSK-001.2). Requiere que la consulta haya
@@ -36,12 +46,30 @@ export class ProtocolMapper {
       ...ProtocolMapper.toStage(orm),
       riskLevel: orm.riskLevel?.name ?? null,
       riskLevelCode: orm.riskLevel?.code ?? null,
-      principalInvestigator: orm.principalInvestigator
-        ? {
-            id: orm.principalInvestigator.id,
-            fullName: orm.principalInvestigator.fullName,
-          }
-        : null,
+      principalInvestigator: ProtocolMapper.toPrincipalInvestigator(orm),
+    };
+  }
+
+  /** Lo único del investigador principal que sale en una respuesta (HU-001 q, decisión 169). */
+  private static toPrincipalInvestigator(
+    orm: ProtocolOrmEntity,
+  ): PrincipalInvestigatorResponse | null {
+    return orm.principalInvestigator
+      ? {
+          id: orm.principalInvestigator.id,
+          fullName: orm.principalInvestigator.fullName,
+        }
+      : null;
+  }
+
+  /**
+   * TSK-SEC-05: el protocolo tal como se cargó, con el investigador principal limitado. Para los
+   * endpoints que devuelven la entidad y no pasan por toResponse.
+   */
+  static withLimitedInvestigator(orm: ProtocolOrmEntity) {
+    return {
+      ...orm,
+      principalInvestigator: ProtocolMapper.toPrincipalInvestigator(orm),
     };
   }
 

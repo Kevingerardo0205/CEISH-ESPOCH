@@ -267,6 +267,7 @@ describe('EvaluationsService — N52: el evaluador ve sus asignaciones sin convo
   let mockEvalAssignmentRepo: { find: jest.Mock };
   let mockRiskProposalRepo: { findOne: jest.Mock };
   let mockPeerRiskRepo: { find: jest.Mock };
+  let mockProtocolOrmRepo: { find: jest.Mock };
 
   const NOW = new Date('2026-10-15T17:00:00.000Z');
 
@@ -277,6 +278,7 @@ describe('EvaluationsService — N52: el evaluador ve sus asignaciones sin convo
     mockEvalAssignmentRepo = { find: jest.fn() };
     mockRiskProposalRepo = { findOne: jest.fn() };
     mockPeerRiskRepo = { find: jest.fn() };
+    mockProtocolOrmRepo = { find: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -306,7 +308,10 @@ describe('EvaluationsService — N52: el evaluador ve sus asignaciones sin convo
           useValue: mockPeerRiskRepo,
         },
         { provide: getRepositoryToken(RiskLevelOrmEntity), useValue: {} },
-        { provide: getRepositoryToken(ProtocolOrmEntity), useValue: {} },
+        {
+          provide: getRepositoryToken(ProtocolOrmEntity),
+          useValue: mockProtocolOrmRepo,
+        },
         { provide: getRepositoryToken(UserOrmEntity), useValue: {} },
         {
           provide: getRepositoryToken(InvestigatorProfileOrmEntity),
@@ -393,6 +398,59 @@ describe('EvaluationsService — N52: el evaluador ve sus asignaciones sin convo
     const result = await service.getMyPendingPeerAssignments(1);
     expect(result).toHaveLength(1);
     expect(mockFilterProtocolIds).not.toHaveBeenCalled();
+  });
+
+  describe('TSK-SEC-05: del investigador principal solo salen id y fullName', () => {
+    const protocol = (id: number) => ({
+      id,
+      title: `Protocolo ${id}`,
+      principalInvestigator: {
+        id: 90,
+        fullName: 'Investigador de Prueba',
+        nationalId: 'ZZ_TEST_CEDULA',
+        institutionalEmail: 'ip@prueba.test',
+        resetPasswordTokenHash: 'hash-de-prueba',
+      },
+    });
+    const limited = (id: number) => ({
+      ...protocol(id),
+      principalInvestigator: { id: 90, fullName: 'Investigador de Prueba' },
+    });
+
+    it('my-pending, asignación canónica', async () => {
+      mockEvalAssignmentRepo.find.mockResolvedValue([
+        {
+          id: 55,
+          evaluatorId: 1,
+          assignedAt: new Date(),
+          version: { protocolId: 5, protocol: protocol(5) },
+        },
+      ]);
+      mockRiskProposalRepo.findOne.mockResolvedValue(null);
+      const [item] = await service.getMyPendingPeerAssignments(1);
+      expect(item.protocol).toEqual(limited(5));
+    });
+
+    it('my-pending, asignación legacy', async () => {
+      mockEvalAssignmentRepo.find.mockResolvedValue([]);
+      mockPeerRiskRepo.find.mockResolvedValue([
+        { id: 77, protocolId: 9, evaluatorId: 1, protocol: protocol(9) },
+      ]);
+      const [item] = await service.getMyPendingPeerAssignments(1);
+      expect(item).toMatchObject({ id: 77, protocolId: 9 });
+      expect(item.protocol).toEqual(limited(9));
+    });
+
+    it('pending-peer-assignment', async () => {
+      mockProtocolOrmRepo.find.mockResolvedValue([
+        protocol(5),
+        { ...protocol(6), principalInvestigator: null },
+      ]);
+      expect(await service.getProtocolsPendingPeerAssignment()).toEqual([
+        limited(5),
+        { ...protocol(6), principalInvestigator: null },
+      ]);
+    });
   });
 });
 

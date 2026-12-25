@@ -19,6 +19,10 @@ import { MinutesOrmEntity } from '../../infrastructure/database/minutes.entity.o
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
 import { ProtocolVersionOrmEntity } from '../../infrastructure/database/protocol-version.entity.orm';
 import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
+import {
+  ProtocolMapper,
+  ProtocolWithLimitedInvestigator,
+} from '../../../protocols/application/mappers/protocol.mapper';
 import { ProtocolRequirementOrmEntity } from '../../../protocols/infrastructure/database/protocol-requirement.entity.orm';
 import { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
 import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
@@ -33,6 +37,11 @@ import { ProtocolDeadlineService } from '../../../protocols/application/services
 import { ReceptionOrmEntity } from '../../../reception/infrastructure/database/reception.entity.orm';
 import { toCalendarDateString } from '../../../../shared/services/deadline-calculator.service';
 import { PLAZO_CONDICION_DIAS } from '../../../../shared/deadlines/deadline-rules';
+
+/** TSK-SEC-05: protocolo agendado con el investigador principal limitado. */
+type CallProtocolItem = Omit<ConvocatoriaProtocoloOrmEntity, 'protocolo'> & {
+  protocolo?: ProtocolWithLimitedInvestigator;
+};
 
 /**
  * @deprecated CallsService queda deprecado según RF-09 / TSK-009-000.
@@ -150,7 +159,9 @@ export class CallsService {
    * Busca protocolos cuya recepción esté COMPLETA (10) y no estén resueltos (APROBADO/RECHAZADO).
    * Ordena de forma ascendente por el plazo normativo.
    */
-  async getPendingProtocolsForCall(): Promise<ProtocolOrmEntity[]> {
+  async getPendingProtocolsForCall(): Promise<
+    ProtocolWithLimitedInvestigator[]
+  > {
     const protocols = await this.protocolRepository
       .createQueryBuilder('p')
       .innerJoinAndSelect('p.activeVersion', 'av')
@@ -172,7 +183,7 @@ export class CallsService {
       return new Date(deadlineA).getTime() - new Date(deadlineB).getTime();
     });
 
-    return protocols;
+    return protocols.map((p) => ProtocolMapper.withLimitedInvestigator(p));
   }
 
   /**
@@ -410,12 +421,18 @@ export class CallsService {
    */
   async findProtocolsByCallId(
     convocatoriaId: string,
-  ): Promise<ConvocatoriaProtocoloOrmEntity[]> {
-    return this.convocatoriaProtocoloRepository.find({
+  ): Promise<CallProtocolItem[]> {
+    const items = await this.convocatoriaProtocoloRepository.find({
       where: { convocatoriaId },
       relations: ['version', 'protocolo', 'protocolo.principalInvestigator'],
       order: { orden: 'ASC' },
     });
+    return items.map((item) => ({
+      ...item,
+      protocolo:
+        item.protocolo &&
+        ProtocolMapper.withLimitedInvestigator(item.protocolo),
+    }));
   }
 
   // ==========================================
