@@ -5,6 +5,7 @@ import {
   BadRequestException,
   NotFoundException,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
@@ -14,7 +15,10 @@ import { InvestigatorProfileOrmEntity } from '../../infrastructure/database/inve
 import { RoleOrmEntity } from '../../infrastructure/database/role.entity.orm';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
 import { RegisterInvestigatorDto } from '../dtos/register-investigator.dto';
-import { IUserRepository } from '../../domain/ports/user.repository.port';
+import {
+  AuthCodeKind,
+  IUserRepository,
+} from '../../domain/ports/user.repository.port';
 import { IInvestigatorProfileRepository } from '../../domain/ports/investigator-profile.repository.port';
 
 import { RoleCode } from '../../domain/enums/role.enum';
@@ -23,7 +27,27 @@ import {
   LOGIN_ERROR_MESSAGES,
 } from '../../domain/enums/login-error-code.enum';
 
+import {
+  AuthErrorCode,
+  AUTH_ERROR_MESSAGES,
+} from '../../domain/enums/auth-error-code.enum';
+import { generateOtpCode } from '../../domain/services/otp-code';
+import {
+  hashRefreshToken,
+  matchesRefreshTokenHash,
+} from '../../domain/services/refresh-token-hash';
+import {
+  MAX_INTENTOS_CODIGO,
+  VIGENCIA_CODIGO_CONFIRMACION_MINUTOS,
+  VIGENCIA_CODIGO_INVITACION_MINUTOS,
+  VIGENCIA_CODIGO_RECUPERACION_MINUTOS,
+} from '../../../../shared/deadlines/deadline-rules';
+
 import { SetupAccountDto } from '../dtos/setup-account.dto';
+
+/** HU-001 l) decisión 148: distingue un refresh token de un access token. */
+const REFRESH_TOKEN_USE = 'refresh';
+const REFRESH_TOKEN_ALGORITHM = 'HS256';
 
 /**
  * HU-001 k) Cuerpo de un rechazo del login: conserva la forma por defecto de
@@ -42,6 +66,24 @@ function loginErrorBody(
     statusCode,
     message: LOGIN_ERROR_MESSAGES[code],
     error: statusCode === 401 ? 'Unauthorized' : 'Forbidden',
+    code,
+  };
+}
+
+/** HU-001 l) y n) Cuerpo de un rechazo con código estable, con la misma forma que el del login. */
+function authErrorBody(
+  code: AuthErrorCode,
+  statusCode: 400 | 401,
+): {
+  statusCode: number;
+  message: string;
+  error: string;
+  code: AuthErrorCode;
+} {
+  return {
+    statusCode,
+    message: AUTH_ERROR_MESSAGES[code],
+    error: statusCode === 401 ? 'Unauthorized' : 'Bad Request',
     code,
   };
 }
@@ -87,10 +129,12 @@ export class AuthService {
     }
 
     // 2. Validar el código OTP
-    const isMatch = await bcrypt.compare(otp, user.confirmationTokenHash);
-    if (!isMatch) {
-      throw new BadRequestException('Código de verificación inválido');
-    }
+    await this.assertCodeMatches(
+      user.id,
+      'CONFIRMATION',
+      otp,
+      user.confirmationTokenHash,
+    );
 
     // 3. Activar Cuenta y Establecer Password
     const salt = await bcrypt.genSalt(10);
@@ -106,6 +150,8 @@ export class AuthService {
         isActive: true,
         isEmailVerified: true,
         confirmationTokenHash: null,
+        confirmationTokenExpires: null,
+        confirmationTokenAttempts: 0,
       });
 
       await queryRunner.commitTransaction();
@@ -130,24 +176,7 @@ export class AuthService {
       );
     }
 
-    if (!user.isActive) {
-      throw new UnauthorizedException(
-        loginErrorBody(LoginErrorCode.ACCOUNT_DISABLED, 401),
-      );
-    }
-
-    if (!user.isEmailVerified) {
-      throw new ForbiddenException(
-        loginErrorBody(LoginErrorCode.EMAIL_NOT_VERIFIED, 403),
-      );
-    }
-
-    // Check lockout
-    if (user.blockedUntil && user.blockedUntil > new Date()) {
-      throw new ForbiddenException(
-        loginErrorBody(LoginErrorCode.ACCOUNT_LOCKED, 403),
-      );
-    }
+    this.assertAccountUsable(user);
 
     const isMatch = await bcrypt.compare(pass, user.passwordHash);
 
@@ -169,6 +198,60 @@ export class AuthService {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { passwordHash: _pwHash, ...result } = user;
     return result;
+  }
+
+  /** Estado de la cuenta (HU-001 k): mismas reglas y orden en el login y en la renovación. */
+  private assertAccountUsable(
+    user: Pick<UserOrmEntity, 'isActive' | 'isEmailVerified' | 'blockedUntil'>,
+  ): void {
+    if (!user.isActive) {
+      throw new UnauthorizedException(
+        loginErrorBody(LoginErrorCode.ACCOUNT_DISABLED, 401),
+      );
+    }
+
+    if (!user.isEmailVerified) {
+      throw new ForbiddenException(
+        loginErrorBody(LoginErrorCode.EMAIL_NOT_VERIFIED, 403),
+      );
+    }
+
+    // Check lockout
+    if (user.blockedUntil && user.blockedUntil > new Date()) {
+      throw new ForbiddenException(
+        loginErrorBody(LoginErrorCode.ACCOUNT_LOCKED, 403),
+      );
+    }
+  }
+
+  /**
+   * HU-001 n) decisión 158: cuenta el intento antes de comparar. Rechaza con 400 si el código
+   * venció, agotó sus intentos o no coincide.
+   */
+  private async assertCodeMatches(
+    userId: number,
+    kind: AuthCodeKind,
+    code: string,
+    codeHash: string,
+  ): Promise<void> {
+    const attempt = await this.userRepository.reserveCodeAttempt(
+      userId,
+      kind,
+      codeHash,
+      MAX_INTENTOS_CODIGO,
+    );
+    if (attempt === 'RESERVED' && (await bcrypt.compare(code, codeHash))) {
+      return;
+    }
+
+    let errorCode = AuthErrorCode.CODE_INVALID;
+    // En la recuperación, un solo mensaje: no revela si el correo está registrado.
+    if (kind === 'CONFIRMATION') {
+      if (attempt === 'EXPIRED') errorCode = AuthErrorCode.CODE_EXPIRED;
+      if (attempt === 'EXHAUSTED')
+        errorCode = AuthErrorCode.CODE_ATTEMPTS_EXCEEDED;
+    }
+    throw new BadRequestException(authErrorBody(errorCode, 400));
   }
 
   private async handleFailedAttempt(user: UserOrmEntity) {
@@ -367,7 +450,13 @@ export class AuthService {
     };
   }
 
-  async refreshTokens(userId: number, refreshToken: string) {
+  /**
+   * HU-001 l) Renovación: verifica el JWT antes de tocar la base, compara el SHA-256 completo,
+   * aplica el estado de la cuenta y rota el hash de forma atómica.
+   */
+  async refreshTokens(refreshToken: string) {
+    const userId = await this.verifyRefreshToken(refreshToken);
+
     const user = await this.dataSource
       .getRepository(UserOrmEntity)
       .createQueryBuilder('user')
@@ -375,12 +464,14 @@ export class AuthService {
       .where('user.id = :userId', { userId })
       .getOne();
 
-    if (!user || !user.refreshTokenHash) {
-      throw new UnauthorizedException('Access Denied');
+    if (
+      !user?.refreshTokenHash ||
+      !matchesRefreshTokenHash(refreshToken, user.refreshTokenHash)
+    ) {
+      throw this.invalidRefreshToken();
     }
 
-    const isMatch = await bcrypt.compare(refreshToken, user.refreshTokenHash);
-    if (!isMatch) throw new UnauthorizedException('Access Denied');
+    this.assertAccountUsable(user);
 
     const { roles, permissions: permissionArray } =
       await this.buildActiveSessionData(userId);
@@ -392,21 +483,68 @@ export class AuthService {
       permissions: permissionArray.map((p) => p.code),
     };
     const tokens = await this.generateTokens(payload);
-    await this.updateRefreshToken(user.id, tokens.refresh_token);
+    const rotated = await this.userRepository.rotateRefreshTokenHash(
+      user.id,
+      user.refreshTokenHash,
+      hashRefreshToken(tokens.refresh_token),
+    );
+    if (!rotated) throw this.invalidRefreshToken();
 
     return tokens;
   }
 
-  private async generateTokens(payload: Record<string, unknown>) {
+  /** HU-001 m) Cierre de sesión: el refresh token del usuario deja de servir. */
+  async logout(userId: number): Promise<void> {
+    await this.userRepository.update(userId, { refreshTokenHash: null });
+  }
+
+  private invalidRefreshToken(): UnauthorizedException {
+    return new UnauthorizedException(
+      authErrorBody(AuthErrorCode.INVALID_REFRESH_TOKEN, 401),
+    );
+  }
+
+  /** Firma, vencimiento, algoritmo y tipo del refresh token; devuelve su `sub`. */
+  private async verifyRefreshToken(refreshToken: string): Promise<number> {
+    const secret = this.configService.getOrThrow<string>(
+      'app.jwtRefreshSecret',
+    );
+    let payload: { sub?: unknown; tokenUse?: unknown };
+    try {
+      payload = await this.jwtService.verifyAsync(refreshToken, {
+        secret,
+        algorithms: [REFRESH_TOKEN_ALGORITHM],
+      });
+    } catch {
+      throw this.invalidRefreshToken();
+    }
+    if (
+      payload.tokenUse !== REFRESH_TOKEN_USE ||
+      typeof payload.sub !== 'number'
+    ) {
+      throw this.invalidRefreshToken();
+    }
+    return payload.sub;
+  }
+
+  private async generateTokens(payload: {
+    sub: number;
+    [key: string]: unknown;
+  }) {
     const [at, rt] = await Promise.all([
       this.jwtService.signAsync(payload, {
         expiresIn: '15m',
         secret: this.configService.getOrThrow<string>('app.jwtSecret'),
       }),
-      this.jwtService.signAsync(payload, {
-        expiresIn: '7d',
-        secret: this.configService.getOrThrow<string>('app.jwtRefreshSecret'),
-      }),
+      // jti: sin él, dos tokens del mismo usuario firmados en el mismo segundo serían idénticos.
+      this.jwtService.signAsync(
+        { sub: payload.sub, tokenUse: REFRESH_TOKEN_USE, jti: randomUUID() },
+        {
+          expiresIn: '7d',
+          algorithm: REFRESH_TOKEN_ALGORITHM,
+          secret: this.configService.getOrThrow<string>('app.jwtRefreshSecret'),
+        },
+      ),
     ]);
 
     return {
@@ -416,8 +554,9 @@ export class AuthService {
   }
 
   private async updateRefreshToken(userId: number, refreshToken: string) {
-    const hash = await bcrypt.hash(refreshToken, 10);
-    await this.userRepository.update(userId, { refreshTokenHash: hash });
+    await this.userRepository.update(userId, {
+      refreshTokenHash: hashRefreshToken(refreshToken),
+    });
   }
 
   async register(dto: RegisterInvestigatorDto) {
@@ -460,7 +599,7 @@ export class AuthService {
       // 3. Crear Usuario (Identidad para Auth)
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(dto.password, salt);
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
+      const code = generateOtpCode();
       const codeHash = await bcrypt.hash(code, 10);
 
       const user = queryRunner.manager.create(UserOrmEntity, {
@@ -476,6 +615,13 @@ export class AuthService {
       });
 
       const savedUser = await queryRunner.manager.save(user);
+      await this.userRepository.issueCode(
+        savedUser.id,
+        'CONFIRMATION',
+        codeHash,
+        VIGENCIA_CODIGO_CONFIRMACION_MINUTOS,
+        queryRunner.manager,
+      );
 
       // 4. Crear Perfil de Investigador (Datos Detallados)
       const profile = queryRunner.manager.create(InvestigatorProfileOrmEntity, {
@@ -540,10 +686,12 @@ export class AuthService {
     }
 
     // 2. Validar el código
-    const isMatch = await bcrypt.compare(code, user.confirmationTokenHash);
-    if (!isMatch) {
-      throw new BadRequestException('Código de confirmación inválido');
-    }
+    await this.assertCodeMatches(
+      user.id,
+      'CONFIRMATION',
+      code,
+      user.confirmationTokenHash,
+    );
 
     // 3. Iniciar Transacción de Activación
     const queryRunner = this.dataSource.createQueryRunner();
@@ -555,6 +703,8 @@ export class AuthService {
       user.isEmailVerified = true;
       user.isActive = true;
       user.confirmationTokenHash = null;
+      user.confirmationTokenExpires = null;
+      user.confirmationTokenAttempts = 0;
 
       // Asignar rol de investigador si aplica
       if (
@@ -597,12 +747,18 @@ export class AuthService {
 
     if (!user || user.isEmailVerified) return;
 
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const code = generateOtpCode();
     const codeHash = await bcrypt.hash(code, 10);
 
-    await this.userRepository.update(user.id, {
-      confirmationTokenHash: codeHash,
-    });
+    // La vigencia depende del código emitido: invitación (sin contraseña) o autoregistro.
+    await this.userRepository.issueCode(
+      user.id,
+      'CONFIRMATION',
+      codeHash,
+      user.passwordHash
+        ? VIGENCIA_CODIGO_CONFIRMACION_MINUTOS
+        : VIGENCIA_CODIGO_INVITACION_MINUTOS,
+    );
 
     if (!user.passwordHash) {
       await this.emailService.sendAccountInvitation(
@@ -624,14 +780,15 @@ export class AuthService {
 
     if (!user) return;
 
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const code = generateOtpCode();
     const hash = await bcrypt.hash(code, 10);
-    const expires = new Date(Date.now() + 2 * 60 * 60 * 1000); // 2 horas
 
-    await this.userRepository.update(user.id, {
-      resetPasswordTokenHash: hash,
-      resetPasswordExpires: expires,
-    });
+    await this.userRepository.issueCode(
+      user.id,
+      'PASSWORD_RESET',
+      hash,
+      VIGENCIA_CODIGO_RECUPERACION_MINUTOS,
+    );
 
     await this.emailService.sendPasswordReset(
       user.institutionalEmail,
@@ -650,18 +807,18 @@ export class AuthService {
 
     const user = await this.userRepository.findByEmail(email);
 
-    if (!user || !user.resetPasswordTokenHash || !user.resetPasswordExpires) {
-      throw new BadRequestException('Código inválido o expirado');
+    if (!user?.resetPasswordTokenHash) {
+      throw new BadRequestException(
+        authErrorBody(AuthErrorCode.CODE_INVALID, 400),
+      );
     }
 
-    if (user.resetPasswordExpires < new Date()) {
-      throw new BadRequestException('Código expirado');
-    }
-
-    const isMatch = await bcrypt.compare(code, user.resetPasswordTokenHash);
-    if (!isMatch) {
-      throw new BadRequestException('Código inválido o expirado');
-    }
+    await this.assertCodeMatches(
+      user.id,
+      'PASSWORD_RESET',
+      code,
+      user.resetPasswordTokenHash,
+    );
 
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(newPassword, salt);
@@ -670,6 +827,9 @@ export class AuthService {
       passwordHash: hashedPassword,
       resetPasswordTokenHash: null,
       resetPasswordExpires: null,
+      resetPasswordTokenAttempts: 0,
+      // HU-001 l) decisión 154: cambiar la contraseña invalida la sesión renovable.
+      refreshTokenHash: null,
     });
   }
 }

@@ -646,6 +646,84 @@
 
 ---
 
+### Módulo: Seguridad de la sesión (`auth`) — spec v3.7.11, 24/12/2026
+
+> Origen: Paso 0 de autenticación del 24/12/2026 y alcance confirmado por la usuaria ese día. Diseño en plan.md §1e. La serie TSK-SEC empieza en specs/003 (`tasks-rf09-convocatorias.md`): TSK-SEC-01 (pendiente, `X-Forwarded-For`) y TSK-SEC-02 (hecha, allowlist detrás de Cloudflare).
+
+- [ ] **TSK-SEC-03** *(Parte A, backend: hecha el 25/12/2026, `ccab775`; parte B, frontend: por hacer; seguridad, prioridad alta)*: renovación de sesión verificada, cierre de sesión en el servidor y códigos de 6 dígitos con vencimiento e intentos
+  - **Requisitos cubiertos:** `HU-001 l)`, `m)`, `n)`, `o)`; decisiones 148 a 160
+  - **Parte A — backend.** Archivos:
+    - CREAR `src/migrations/2000000000028-AddVencimientoIntentosCodigosAuth.ts`: 3 columnas aditivas en `catalogos.usuarios`; `down()` las quita.
+    - CREAR `src/modules/auth/application/dtos/refresh-token.dto.ts`: `RefreshTokenDto { refreshToken }`.
+    - CREAR `src/modules/auth/domain/enums/auth-error-code.enum.ts`: `INVALID_REFRESH_TOKEN`, `CODE_INVALID`, `CODE_EXPIRED`, `CODE_ATTEMPTS_EXCEEDED` y sus mensajes.
+    - CREAR `src/modules/auth/domain/services/refresh-token-hash.ts` (+ `.spec.ts`): SHA-256 y comparación en tiempo constante.
+    - CREAR `src/modules/auth/domain/services/otp-code.ts` (+ `.spec.ts`): generación con `crypto.randomInt`.
+    - MODIFICAR `src/modules/auth/application/services/auth.service.ts`: `refreshTokens`, `generateTokens`, `updateRefreshToken`, `logout` (nuevo), `validateUser` (extraer el estado de la cuenta), `register`, `setupAccount`, `confirmEmail`, `resendConfirmation`, `forgotPassword`, `resetPassword`.
+    - MODIFICAR `src/modules/auth/application/services/users.service.ts`: código de invitación con vencimiento; el cambio de contraseña borra el hash de renovación; las columnas nuevas no salen en las respuestas.
+    - MODIFICAR `src/modules/auth/domain/ports/user.repository.port.ts` y `src/modules/auth/infrastructure/repositories/user.typeorm.repository.ts`: rotación condicionada, reserva de intento y emisión del código.
+    - MODIFICAR `src/modules/auth/infrastructure/database/user.entity.orm.ts` (3 columnas), `.../controllers/auth.controller.ts` (`refresh` con DTO, `POST logout`) y `.../strategies/jwt.strategy.ts` (+ `.spec.ts`; rechaza `tokenUse: 'refresh'`).
+    - MODIFICAR `src/shared/deadlines/deadline-rules.ts` (+ `.spec.ts`): vigencias 15 min, 72 h y 2 h, y 5 intentos.
+    - MODIFICAR `src/modules/notifications/infrastructure/templates/email-templates.ts`: indicar la vigencia en los correos de confirmación e invitación.
+    - CREAR `src/modules/auth/application/services/auth-refresh.spec.ts` y `src/modules/auth/application/services/auth-codes.spec.ts`; MODIFICAR `users.service.spec.ts`.
+    - CREAR `test/auth-session.e2e-spec.ts`.
+  - **Parte B — frontend** (repo aparte, otra rama y otro PR, después de la parte A; antes de su código se registra en `specs/F00-base/tasks.md` de ese repo). Archivos, todos MODIFICAR:
+    - `src/infrastructure/api/endpoints.constant.ts` (`LOGOUT`) y `src/domain/ports/IAuthRepositoryPort.ts` (`logout`).
+    - `src/infrastructure/adapters/auth-api.adapter.ts`: `logout`; `resetPassword` envía `newPassword`.
+    - `src/features/auth/facades/auth.facade.ts` (+ `.spec.ts`): cierre de sesión con llamada al servidor separado de la limpieza local; renovación con `navigator.locks`; renovar al iniciar si `/auth/me` da 401.
+    - `src/infrastructure/interceptors/error.interceptor.ts` (+ `.spec.ts`): un 401 de `/auth/me` intenta renovar una vez; un 401 o 403 de `/auth/refresh` solo limpia lo local, sin llamar a logout, para no entrar en bucle.
+    - `src/features/shell/infrastructure/auth-session.adapter.ts` y `src/features/shell/presentation/app-shell/app-shell.component.ts` (+ `.spec.ts` de ambos): el botón usa el cierre en el servidor.
+    - CREAR `src/infrastructure/adapters/auth-api.adapter.spec.ts` (no existe).
+  - **Pruebas mínimas, unitarias (con `JwtService` y hash reales):**
+    - Se rechazan con 401 `INVALID_REFRESH_TOKEN` y **sin ninguna consulta a la base**: vencido, firmado con otro secreto, fabricado solo con el correo, access token, access token firmado con el mismo secreto que el refresh, mal formado y con otro algoritmo.
+    - Token con los mismos primeros 72 caracteres que el guardado y firma válida → 401. Hash bcrypt anterior → 401, no 500.
+    - **Rotación:** después de renovar, el token anterior → 401 y el nuevo → 201. Login y renovación en el mismo segundo (reloj fijo) producen tokens distintos.
+    - Cuenta desactivada, sin verificar y bloqueada → status y `code` del login, sin emitir tokens. `JwtStrategy` rechaza un refresh token.
+    - Los códigos no usan `Math.random` (espía con 0 llamadas), tienen 6 dígitos y están entre 100000 y 999999.
+  - **Pruebas mínimas, E2E (`ceish_test_db`, login real, usuarios `@e2e-auth-session.test` borrados al inicio y al final):**
+    - Login → refresh con solo `{ refreshToken }` → 201 y el access nuevo sirve en `/auth/me`. Con `userId` en el cuerpo → 400. Sin `refreshToken` → 400.
+    - Token rotado → 401. Dos renovaciones simultáneas con el mismo token → un 201 y un 401. Segundo login → el refresh del primero da 401.
+    - Logout → 200, hash NULL, refresh → 401; sin access token → 401; repetido → 200.
+    - Restablecer la contraseña y cambiarla desde `PATCH /auth/users/:id` → el refresh anterior da 401. Cuentas desactivada y bloqueada → rechazo.
+    - En `confirm-email`, `setup-account` y `reset-password`: código correcto dentro de la vigencia → 200; vencido → 400; sexto intento con el código correcto → 400; reenvío → el nuevo sirve y el contador vuelve a 0; código pendiente con vencimiento NULL → 400. Diez intentos fallidos simultáneos dejan el contador en 5.
+    - `reset-password` responde el mismo cuerpo para correo inexistente, código vencido, código incorrecto e intentos agotados.
+    - Migración `up` / `down` / `up`. Regresión: `login-errors` y `fixed-roles-matrix`.
+  - **Pruebas mínimas, frontend:** el cuerpo de `reset-password` lleva `newPassword`; cerrar sesión llama a `/auth/logout` y limpia lo local también si falla; un 401 de `/auth/me` renueva y conserva la sesión; un 401 y un 403 de `/auth/refresh` cierran sin bucle; con el token ya renovado por otra pestaña no se envía otra renovación.
+  - **Mutaciones:** (M1) sin `verifyAsync` · (M2) `ignoreExpiration: true` · (M3) sin comprobar `tokenUse` · (M4) volver a bcrypt para el refresh · (M5) sin `jti` · (M6) rotación sin la condición del hash anterior · (M7) sin estado de la cuenta al renovar · (M8) logout sin borrar el hash · (M9) `resetPassword` sin borrar el hash · (M10) `Math.random` en el generador · (M11) sin vencimiento · (M12) sin tope de intentos · (M13) contar el intento después de comparar · (M14) vencimiento NULL aceptado.
+  - **Fuera de alcance:** `X-Forwarded-For` (TSK-SEC-01); duración de 15 minutos y 7 días de los tokens; cualquier cambio en `ceish_db`; varias sesiones por usuario; contraseñas de más de 72 bytes, que bcrypt también trunca (Paso 0, impacto bajo); los mensajes de `confirm-email` y `setup-account` que revelan si el correo existe.
+  - **Pendiente de la usuaria:** aplicar la migración en `ceish_db` con `MIGRATION_CONFIRM_DB` **antes** de arrancar el backend nuevo, e invalidar a mano los 22 hashes existentes después del despliegue.
+  - **Hecho cuando:** unitarias y E2E como arriba, dos rondas iguales; M1 a M14 detectadas o marcadas «no detectable» con su razón; residuos en `ceish_test_db` en 0; la parte B con pruebas, lint y build dos veces.
+  - **Resultados de la parte A (25/12/2026, `ccab775`):**
+    - Unitarias: 114 suites, 1935/1935 (antes 110 suites, 1897).
+    - E2E `auth-session` 26/26, `login-errors` 8/8 y `fixed-roles-matrix` 82/82: 116/116 en dos rondas seguidas.
+    - E2E completa (62 suites, en 8 bloques, una ronda): 1117 pruebas, 971 pasan, 143 fallan y 3 son `todo`. De las fallas, 140 (9 suites) abortan por falta de `E2E_TEST_ACCOUNTS_PASSWORD`, así que esas pruebas no verifican este cambio: `evaluator-profiles`, `protocol-read-access`, `audit-secrets`, `protocol-created-audit`, `protocol-draft-submit`, `secretaria-pendientes`, `protocol-thesis` (1 de 15), `protocols-list` y `meetings-next`. Las otras 3 (`follow-up-vencimiento-prorroga`) fueron por timeout: Windows suspendió el equipo unos 21 minutos durante esa suite; repetida sola, 3/3 en tres corridas.
+    - `tsc`: 2 errores en `test/reception-checklist-version.e2e-spec.ts:328`, iguales que en `dev`. Lint: archivos nuevos 0; ningún archivo empeora (`user.typeorm.repository.ts` 14 y `users.service.spec.ts` 8, igual que en `dev`; `jwt.strategy.spec.ts` 2 → 0).
+    - Migración `2000000000028`: `up` / `down` / `up` en `ceish_test_db`. En `ceish_db`: pendiente de la usuaria, después del merge.
+    - `ceish_test_db`: residuos `@e2e-auth-session.test` 0; convocatorias huérfanas 57.
+  - **Mutaciones de la parte A** (revertidas y comprobadas por hash del archivo; M9b y M15 se agregaron a la lista; en las E2E, `skipped` son las pruebas fuera del filtro):
+
+    | Mutación | Qué se rompió | Pruebas que fallan | Tests |
+    |---|---|---|---|
+    | M1 | sin `verifyAsync` (solo decodifica) | unit: «vencido», «firmado con otro secreto», «sin firma (alg none)», «firmado con otro algoritmo» | 4 failed, 68 passed |
+    | M2 | `ignoreExpiration: true` | unit: «vencido» | 1 failed, 71 passed |
+    | M3 | sin comprobar `tokenUse` | unit: «firma válida sin tokenUse», «un access token, aunque los dos secretos sean iguales» | 2 failed, 70 passed |
+    | M4 | bcrypt en lugar de SHA-256 | unit: «firma válida y mismos primeros 72 caracteres que el guardado → 401», «rotación en el mismo segundo: …», «hash bcrypt anterior o sin hash → 401», «el estado de la cuenta no se revela …» y las 3 de `refresh-token-hash.spec.ts` | 7 failed, 65 passed |
+    | M5 | sin `jti` | unit: «rotación en el mismo segundo: …», «el refresh token lleva solo sub, tokenUse, jti y fechas», «el estado de la cuenta no se revela …» | 3 failed, 69 passed |
+    | M6 | rotación sin la condición del hash anterior | E2E: «dos renovaciones simultáneas con el mismo token → una sola tiene éxito» | 1 failed, 19 skipped, 6 passed |
+    | M7 | sin estado de la cuenta al renovar | unit: «cuenta desactivada / sin verificar / bloqueada → mismo rechazo que el login» | 3 failed, 69 passed |
+    | M8 | logout sin borrar el hash | unit: «logout borra el hash y el refresh token deja de servir» | 1 failed, 71 passed |
+    | M9 | `resetPassword` sin borrar el hash | unit: «con el código correcto borra el código y el hash de renovación» | 1 failed, 71 passed |
+    | M9b | `updateUser` con contraseña sin borrar el hash | unit: «cambiar la contraseña borra el hash de renovación» | 1 failed, 71 passed |
+    | M10 | `Math.random` en el generador | unit: «siempre tiene 6 dígitos entre 100000 y 999999 y no usa Math.random», «recuperación: 2 horas, y el código no sale de Math.random» | 2 failed, 70 passed |
+    | M11 | sin vencimiento | E2E: «código vencido o sin fecha de vencimiento → 400 aunque sea correcto» (3 endpoints) | 3 failed, 14 skipped, 9 passed |
+    | M12 | sin tope de intentos | E2E: «5 intentos fallidos → el sexto se rechaza …», «10 intentos fallidos simultáneos …» (3 endpoints) | 6 failed, 14 skipped, 6 passed |
+    | M13 | contar el intento después de comparar | unit: «código correcto con intento EXPIRED / EXHAUSTED» (`confirm-email` y `setup-account`), «todos los rechazos devuelven el mismo cuerpo» | 5 failed, 67 passed |
+    | M14 | vencimiento NULL aceptado | E2E: «código vencido o sin fecha de vencimiento → 400 aunque sea correcto» (3 endpoints) | 3 failed, 14 skipped, 9 passed |
+    | M15 | `JwtStrategy` acepta un refresh token | unit: «TSK-SEC-03: rechaza un refresh token usado como access token» | 1 failed, 71 passed |
+
+  - **Nota (M6):** la primera versión de la prueba de simultaneidad no la detectaba (7 passed); se agregó una barrera para que las dos peticiones lleguen juntas a la escritura. En la primera corrida con la barrera falló otra prueba («el token rotado → 401 y el nuevo → 201») en lugar de esa; no se guardó la salida y no se conoce la causa. En las 4 corridas siguientes con M6 falló siempre la de simultaneidad, y sin la mutación el grupo pasó en 3 de 3.
+
+---
+
 ### Módulo: Evaluaciones y Cuotas por Perfil (`evaluations`)
 
 - [ ] **TSK-12.1**: Implementar la entidad y DTO para asignación de evaluadores con su rol/perfil profesional (`ETICA_METODOLOGICO_SALUD`, `JURIDICO`, `SOCIEDAD_CIVIL`).

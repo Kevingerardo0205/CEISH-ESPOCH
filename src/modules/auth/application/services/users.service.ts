@@ -20,6 +20,8 @@ import {
   SecretariaAssignment,
 } from '../../domain/services/segregation-of-duties.service';
 import { RoleCode } from '../../domain/enums/role.enum';
+import { generateOtpCode } from '../../domain/services/otp-code';
+import { VIGENCIA_CODIGO_INVITACION_MINUTOS } from '../../../../shared/deadlines/deadline-rules';
 
 @Injectable()
 export class UsersService {
@@ -64,7 +66,7 @@ export class UsersService {
         hashedPassword = await bcrypt.hash(dto.password, salt);
       } else {
         // Flujo de Invitación: se genera OTP
-        otp = Math.floor(100000 + Math.random() * 900000).toString();
+        otp = generateOtpCode();
         hashedOtp = await bcrypt.hash(otp, 10);
       }
 
@@ -80,6 +82,16 @@ export class UsersService {
 
       const savedResult = await queryRunner.manager.save(UserOrmEntity, user);
       savedUser = { ...user, ...savedResult };
+
+      if (hashedOtp) {
+        await this.userRepository.issueCode(
+          savedUser.id,
+          'CONFIRMATION',
+          hashedOtp,
+          VIGENCIA_CODIGO_INVITACION_MINUTOS,
+          queryRunner.manager,
+        );
+      }
 
       if (dto.roles && dto.roles.length > 0) {
         await this.updateUserRoles(
@@ -118,6 +130,9 @@ export class UsersService {
     delete result.passwordHash;
     delete result.refreshTokenHash;
     delete result.confirmationTokenHash;
+    delete result.confirmationTokenExpires;
+    delete result.confirmationTokenAttempts;
+    delete result.resetPasswordTokenAttempts;
     return result;
   }
 
@@ -246,6 +261,8 @@ export class UsersService {
     if (dto.password) {
       const salt = await bcrypt.genSalt(10);
       updatePayload.passwordHash = await bcrypt.hash(dto.password, salt);
+      // HU-001 l) decisión 154: cambiar la contraseña invalida la sesión renovable.
+      updatePayload.refreshTokenHash = null;
     }
 
     if (dto.fullName) updatePayload.fullName = dto.fullName;

@@ -1,3 +1,8 @@
+import {
+  VIGENCIA_CODIGO_CONFIRMACION_MINUTOS,
+  VIGENCIA_CODIGO_INVITACION_MINUTOS,
+} from '../../../../shared/deadlines/deadline-rules';
+
 const esc = (s: string): string =>
   s
     .replace(/&/g, '&amp;')
@@ -61,6 +66,7 @@ export const getEmailConfirmationTemplate = (
   <h2>Bienvenido/a a CEISH-ESPOCH, ${name}</h2>
   <p>Gracias por registrarte en nuestra plataforma. Para activar tu cuenta, por favor ingresa el siguiente código de verificación en el sistema:</p>
   <div class="otp-code">${code}</div>
+  <p>Este código expirará en ${VIGENCIA_CODIGO_CONFIRMACION_MINUTOS} minutos.</p>
   <p>Puedes validar este código y activar tu cuenta directamente haciendo clic en el siguiente botón:</p>
   <div style="text-align: center; margin: 25px 0;">
     <a href="${url}" class="button" style="background-color: #003366; color: white; text-decoration: none; padding: 12px 25px; border-radius: 5px; font-weight: bold; display: inline-block;">Validar Código y Activar Cuenta</a>
@@ -174,6 +180,7 @@ export const getAccountInvitationTemplate = (
   <p>Se ha creado una cuenta institucional para usted en el sistema CEISH-ESPOCH.</p>
   <p>Para configurar su contraseña y activar su acceso, utilice el siguiente código de seguridad:</p>
   <div class="otp-code">${otp}</div>
+  <p>Este código expirará en ${VIGENCIA_CODIGO_INVITACION_MINUTOS / 60} horas.</p>
   <p>Puede completar la configuración haciendo clic en el siguiente enlace:</p>
   <a href="${setupUrl}" class="button">Configurar mi Cuenta</a>
   <p style="margin-top: 20px; font-size: 12px; color: #777;">Si el botón no funciona, copie y pegue la siguiente dirección en su navegador:</p>

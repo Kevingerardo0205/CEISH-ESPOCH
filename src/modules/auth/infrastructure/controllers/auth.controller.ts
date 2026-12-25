@@ -30,6 +30,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { RegisterInvestigatorDto } from '../../application/dtos/register-investigator.dto';
 import { CreateUserDto } from '../../application/dtos/create-user.dto';
 import { UpdateUserDto } from '../../application/dtos/update-user.dto';
+import { RefreshTokenDto } from '../../application/dtos/refresh-token.dto';
 import { SetupAccountDto } from '../../application/dtos/setup-account.dto';
 import { RoleAssignmentItemDto } from '../../application/dtos/assign-user-roles.dto';
 
@@ -105,11 +106,16 @@ export class AuthController {
   }
 
   @Post('refresh')
-  async refresh(
-    @Body('userId') userId: number,
-    @Body('refreshToken') refreshToken: string,
-  ) {
-    return this.authService.refreshTokens(userId, refreshToken);
+  async refresh(@Body() refreshTokenDto: RefreshTokenDto) {
+    return this.authService.refreshTokens(refreshTokenDto.refreshToken);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('logout')
+  @HttpCode(HttpStatus.OK)
+  async logout(@Request() req: ExpressRequest & { user: { id: number } }) {
+    await this.authService.logout(req.user.id);
+    return { message: 'Sesión cerrada exitosamente.' };
   }
 
   @UseGuards(ThrottlerGuard)

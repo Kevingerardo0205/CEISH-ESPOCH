@@ -2,7 +2,7 @@
 
 **Código de Especificación:** `specs/001-flujo-mvp/spec.md`  
 **Proyecto:** CEISH-ESPOCH Backend  
-**Versión:** 3.7.10
+**Versión:** 3.7.11
 **Estado:** Aprobado  
 **Historial:** 2026-10-10 — v3.3.0: alineado con decisiones de Secretaría/Tutor (ver Pendientes por confirmar)  
 **Historial:** 2026-10-10 — v3.3.1: RF-16.1 avisos de renovación actualizados a 90, 60 y 15 días; parámetro `alerta_renovacion_offsets_dias`  
@@ -27,7 +27,8 @@
 **Historial:** 2026-11-17 — v3.7.7: hallazgo de seguridad 6b (TSK-F02-9 del frontend) y decisiones de la usuaria del 17/11/2026 (TSK-001.26). RF-02.10 nuevo: `GET /protocols/:id` solo lo leen el investigador principal, quien tiene `PROTOCOLOS_LISTAR` (SECRETARIA y PRESIDENTE; un borrador no) y el evaluador con una asignación en estado 5, 6 o 7 en alguna versión; los demás reciben 404 «Protocolo no encontrado.». Límite actual del sistema: la plataforma no admite coinvestigadores por ahora (quien figura como coinvestigador recibe 404). `PROTOCOLOS_LISTAR` se lee del token (desfase aceptado de hasta 15 minutos)
 **Historial:** 2026-11-18 — v3.7.8: decisiones de la usuaria del 18/11/2026 (TSK-001.27). RF-EST.2: `GET /protocols/:id` agrega `etapa`, `etapaOrden`, `principalInvestigator { id, fullName }` y `riskLevelCode`, y llena `studyType`, `studyTypeCode` y `riskLevel` (texto, null si no está fijado); no quita ni renombra ninguna clave. `riskLevelCode` también llega a `GET /protocols`, `mis-protocolos` y `mis-subsanaciones`. El acceso de RF-02.10 no cambia  
 **Historial:** 2026-11-24 — v3.7.9: matriz de permisos de resoluciones: `RESOLUCION_CREAR` solo para SECRETARIA (la PRESIDENTE pierde la creación y ve la resolución en solo lectura con `RESOLUCION_HISTORIAL`); `RESOLUCION_FIRMAR` sin endpoint (firma externa). Ver RF-17.7 de specs/003 (decisión 24/11/2026)  
-**Historial:** 2026-11-24 — v3.7.10: nuevo permiso `PLENO_RESULTADO_REGISTRAR` (registro del resultado del pleno por protocolo, RF-17.1 de specs/003 v1.6.2), concedido solo a SECRETARIA; migración de datos separada de la de esquema
+**Historial:** 2026-11-24 — v3.7.10: nuevo permiso `PLENO_RESULTADO_REGISTRAR` (registro del resultado del pleno por protocolo, RF-17.1 de specs/003 v1.6.2), concedido solo a SECRETARIA; migración de datos separada de la de esquema  
+**Historial:** 2026-12-24 — v3.7.11: hallazgos del Paso 0 de autenticación y alcance confirmado por la usuaria el 24/12/2026 (TSK-SEC-03, decisiones 148 a 160; la numeración continúa la de specs/003, que llegó a la 147). HU-001 l) renovación de sesión: el refresh token se verifica por firma y vencimiento, el usuario sale del `sub`, el hash pasa a SHA-256 y la rotación invalida el token anterior; m) cierre de sesión en el servidor (`POST /auth/logout`); n) códigos de 6 dígitos criptográficos, con vencimiento y máximo de intentos. Se precisan la sección 5 (punto 2) y la sección 6, que fijaban 15 minutos para todos los códigos sin que el código lo cumpliera
 
 ---
 
@@ -195,6 +196,56 @@ Cada rechazo de `POST /auth/login` lleva un código estable (`code`) además del
 
 - El mensaje de correo inexistente y el de contraseña incorrecta son idénticos, para no revelar si el correo está registrado.
 - Los status, el orden de las validaciones (correo registrado → desactivada → correo sin verificar → bloqueo → contraseña) y la regla de bloqueo no cambian: el intento fallido que alcanza el máximo responde `INVALID_CREDENTIALS` y fija el bloqueo; los intentos siguientes, mientras dure, responden `ACCOUNT_LOCKED`.
+
+**l) Renovación de la sesión (`POST /auth/refresh`) (decisión 24/12/2026, TSK-SEC-03)**
+
+> Estado anterior (Paso 0, 24/12/2026): el endpoint recibía `userId` y `refreshToken`, y solo comparaba el token con bcrypt contra `usuarios.refresh_token_hash`. bcrypt usa los primeros 72 bytes, y en estos JWT ese tramo solo depende de la cabecera y del inicio del correo. En una prueba aislada se aceptaron un token vencido, uno firmado con otro secreto, uno fabricado solo con el correo y un access token. El frontend no enviaba `userId`, y toda renovación respondía 401.
+
+- **Decisión 148 — Verificación antes de la base.** El token se verifica con `jwtService.verifyAsync`, el secreto de refresh y el algoritmo `HS256` fijo. El refresh token lleva solo `sub`, `tokenUse: 'refresh'` y `jti`; no lleva correo, roles ni permisos. Un token sin `tokenUse: 'refresh'` se rechaza aunque la firma sea válida, y `JwtStrategy` rechaza como access token uno que lo tenga: la separación no depende de que los dos secretos sean distintos.
+- **Decisión 149 — `userId` se quita del cuerpo.** El cuerpo es `{ refreshToken }` y el usuario sale del `sub` verificado. No se conserva `userId` opcional: el único cliente no lo envía, y aceptarlo dejaría dos fuentes de identidad. Enviarlo responde 400 por el `ValidationPipe` global. Sin `refreshToken`, 400 (antes 500).
+- **Decisión 150 — SHA-256 en lugar de bcrypt para el refresh token.** `refresh_token_hash` guarda el SHA-256 (hexadecimal, 64 caracteres) del token completo, y se compara con `crypto.timingSafeEqual`. bcrypt protege secretos de poca entropía, como las contraseñas; el refresh token es un JWT firmado con un `jti` aleatorio y no necesita un hash lento, y SHA-256 no trunca. La columna no cambia (`varchar(255)`). Un hash bcrypt anterior nunca coincide y responde 401, sin error 500.
+- **Decisión 151 — Rotación real.** El hash nuevo reemplaza al anterior con una sola escritura condicionada a que el hash guardado siga siendo el que se comparó; si no se actualiza ninguna fila, 401. De dos renovaciones simultáneas con el mismo token, solo una tiene éxito. El `jti` es necesario: sin él, dos tokens del mismo usuario firmados en el mismo segundo son idénticos y la rotación no invalida nada. Reutilizar un token ya rotado responde 401 y no cierra la sesión vigente.
+- **Decisión 152 — Una sesión renovable por usuario.** Hay un solo hash por usuario, así que iniciar sesión en otro equipo o navegador deja sin renovación a la sesión anterior, que termina al vencer su access token (hasta 15 minutos). Antes varias sesiones convivían solo por el truncamiento de bcrypt. Permitir varias a la vez exige una tabla de sesiones y queda fuera de esta tarea.
+- **Decisión 153 — Estado de la cuenta.** Después de validar el token, la renovación aplica las mismas reglas, orden, status y `code` que el login (punto k): `ACCOUNT_DISABLED` 401, `EMAIL_NOT_VERIFIED` 403 y `ACCOUNT_LOCKED` 403. El rechazo no borra el hash. El estado solo se revela a quien presenta un token vigente.
+- **Decisión 154 — Cambio de contraseña.** Restablecer la contraseña (`POST /auth/reset-password`) o cambiarla desde la gestión de usuarios (`PATCH /auth/users/:id` con `password`) pone `refresh_token_hash` en NULL.
+
+Criterios EARS:
+- **Cuando** `POST /auth/refresh` reciba un token vencido, con firma inválida, mal formado o que no sea de renovación, **el sistema debe** responder 401 con `code = INVALID_REFRESH_TOKEN` sin consultar la base de datos.
+- **Cuando** el token sea válido pero su hash no coincida con el guardado, o no haya hash guardado, **el sistema debe** responder 401 con el mismo `code` y el mismo mensaje: «Su sesión ha expirado. Inicie sesión nuevamente.».
+- **Cuando** la renovación tenga éxito, **el sistema debe** entregar tokens nuevos y rechazar desde ese momento el refresh token anterior.
+- **Si** la cuenta está desactivada, sin verificar o bloqueada, **el sistema debe** rechazar la renovación con el status y el `code` del punto k), sin emitir tokens.
+
+**m) Cierre de sesión (`POST /auth/logout`) (decisión 24/12/2026, TSK-SEC-03)**
+
+- **Decisión 155 — Cierre en el servidor.** Endpoint nuevo con `JwtAuthGuard`, sin cuerpo: pone en NULL el `refresh_token_hash` del usuario autenticado y responde 200 `{ message }`. Es idempotente. El access token ya emitido sigue sirviendo hasta que vence (máximo 15 minutos); no se agrega una lista de revocación.
+- El frontend llama al endpoint al cerrar sesión y borra los datos locales siempre, aunque la llamada falle.
+
+Criterio EARS:
+- **Cuando** un usuario autenticado cierre sesión, **el sistema debe** invalidar su refresh token de modo que `POST /auth/refresh` con él responda 401.
+
+**n) Códigos de 6 dígitos (decisión 24/12/2026, TSK-SEC-03)**
+
+- **Decisión 156 — Generación.** Los códigos de confirmación, invitación y recuperación se generan con `crypto.randomInt(100000, 1000000)` en una sola función. Se siguen guardando con bcrypt (6 caracteres: el truncamiento no los afecta).
+- **Decisión 157 — Vencimiento**, contado desde el envío con el reloj de la base (`NOW()`):
+
+| Código | Endpoint que lo valida | Vigencia | Origen |
+|---|---|---|---|
+| Confirmación de correo (autoregistro) | `POST /auth/confirm-email` | 15 minutos | HU-008, prueba 2 |
+| Invitación al comité | `POST /auth/setup-account` | 72 horas | Decisión 157: la persona invitada no está esperando el correo |
+| Recuperación de contraseña | `POST /auth/reset-password` | 2 horas | Valor vigente y texto actual del correo; no cambia |
+
+  La vigencia depende del código emitido, no del endpoint: el reenvío (`POST /auth/resend-confirmation`) usa 72 horas si la cuenta aún no tiene contraseña y 15 minutos si la tiene. Un código pendiente sin fecha de vencimiento (emitido antes de esta versión) se trata como vencido.
+- **Decisión 158 — Máximo 5 intentos por código**, en los tres casos. `reset-password` tenía vencimiento, pero no contador de intentos. Cada intento se cuenta de forma atómica antes de comparar el código; el sexto se rechaza aunque el código sea correcto, y hay que pedir uno nuevo. Emitir un código nuevo reinicia el contador. No se reutiliza el bloqueo del login (`intentos_fallidos`, `bloqueado_hasta`): estos endpoints son públicos y cualquiera podría bloquear el acceso de otra persona.
+- Rechazos con status 400 y `code`: `CODE_INVALID`, `CODE_EXPIRED` y `CODE_ATTEMPTS_EXCEEDED`. En `reset-password` todos los rechazos usan `CODE_INVALID` con un solo mensaje («Código inválido o expirado. Solicite uno nuevo.»), para no revelar si el correo está registrado.
+- **Decisión 159 — Nombre del campo.** `POST /auth/reset-password` conserva `newPassword`: es el contrato del DTO y de Swagger. Se corrige el frontend, que envía `password` y recibe 400.
+
+Criterios EARS:
+- **Cuando** se valide un código vencido o con 5 intentos usados, **el sistema debe** rechazarlo con 400 aunque sea correcto, sin activar la cuenta ni cambiar la contraseña.
+- **Cuando** se emita un código, **el sistema debe** generarlo con una fuente criptográfica, fijar su vencimiento y poner su contador en 0.
+
+**o) Sesión en el frontend (decisión 160, 24/12/2026, TSK-SEC-03)**
+
+- **Decisión 160.** Con la rotación real, dos pestañas que renuevan a la vez con el mismo token harían fallar a una. El frontend renueva dentro de un bloqueo entre pestañas (`navigator.locks`, nativo) y, al obtenerlo, si el token guardado ya cambió usa el nuevo en lugar de renovar otra vez. Al abrir o recargar con el access token vencido, intenta renovar antes de cerrar la sesión: hoy un 401 de `/auth/me` la cierra sin intentarlo. Cualquier 401 o 403 de `/auth/refresh` cierra la sesión local.
 
 ---
 
@@ -730,7 +781,7 @@ Cada rechazo de `POST /auth/login` lleva un código estable (`code`) además del
 ## 5. Requisitos No Funcionales
 
 1. **Usabilidad**: Interfaces adaptadas a perfiles administrativos, académicos y externos, con mensajes de validación explicativos 100% en idioma **Español**.
-2. **Seguridad e Integridad**: Control de acceso basado en roles (RBAC), hashing de claves con bcrypt y tokens OTP de 6 dígitos con expiración estricta de 15 minutos.
+2. **Seguridad e Integridad**: Control de acceso basado en roles (RBAC), hashing de claves con bcrypt y códigos OTP de 6 dígitos con vencimiento y máximo de 5 intentos según HU-001 n). El refresh token se verifica por firma y vencimiento y se guarda como SHA-256 (HU-001 l). — Reemplaza a: expiración de 15 minutos para todos los códigos — decisión 24/12/2026
 3. **Parametrización**: Tamaño máximo por archivo individual, extensiones permitidas y plantillas de correo editables.
 4. **Auditabilidad**: Trazabilidad completa con usuario, fecha, hora e IP en cambios de estado, Aceptación Explícita de plazos y firma de convocatorias.
 5. **Arquitectura Limpia e Idioma Interno**: Todo el código fuente, entidades TypeORM, DTOs y clases deben redactarse en **Inglés**, manteniendo la comunicación al usuario, respuestas de error y documentos PDF exclusivamente en **Español**.
@@ -740,7 +791,7 @@ Cada rechazo de `POST /auth/login` lleva un código estable (`code`) además del
 ## 6. Casos Límite y Manejo de Excepciones
 
 - **Fallo de Envíos de Correo / SMTP**: El sistema registrará la falla en bitácora sin revertir las transacciones de cambio de estado o generación de convocatorias.
-- **Expiración de Código OTP**: Si un usuario ingresa un token OTP después de los 15 minutos, el sistema rechazará la autenticación e invitará a solicitar un nuevo código.
+- **Expiración de Código OTP**: Si un usuario ingresa un código después de su vigencia (15 minutos en la confirmación de correo, 72 horas en la invitación y 2 horas en la recuperación; HU-001 n) o tras 5 intentos, el sistema lo rechazará e invitará a solicitar un nuevo código.
 - **Superación de Cuotas de Evaluadores**: Las reglas de cuota aplican según `specs/002-flujo-mvp` RF-12.1 (mínimo configurable, Metodológico y Salud obligatorios). El sistema rechazará asignaciones que incumplan esa composición. — Reemplaza a: exactamente 4, 1 por perfil — rediseño 27/10/2026
 - **Indisponibilidad del Asistente de IA**: Si falta la API Key o falla el proveedor de IA (Gemini), el módulo responderá con una excepción 553 / Service Unavailable sin interrumpir el funcionamiento de la plataforma.
 - **Concurrencia en Convocatorias y Código Único**: Las secuencias correlativas de código CEISH (`001-2026`) y Convocatorias (`001-2026`) se aislarán mediante transacciones atómicas en PostgreSQL para evitar duplicaciones.

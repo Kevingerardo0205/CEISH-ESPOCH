@@ -140,6 +140,8 @@ describe('UsersService - Temporal Roles (Phase 1)', () => {
       (mockUserRepository as any).findById = jest
         .fn()
         .mockResolvedValue(mockSavedUser);
+      const issueCode = jest.fn().mockResolvedValue(undefined);
+      Object.assign(mockUserRepository, { issueCode });
       (dataSource.getRepository as jest.Mock).mockReturnValue(mockRepo);
       (mockEmailService as any).sendAccountInvitation = jest
         .fn()
@@ -170,6 +172,40 @@ describe('UsersService - Temporal Roles (Phase 1)', () => {
         'Nuevo Usuario Test',
       );
       expect(result).toBeDefined();
+      // TSK-SEC-03: la invitación vence a las 72 horas y se emite en la misma transacción.
+      expect(issueCode).toHaveBeenCalledWith(
+        50,
+        'CONFIRMATION',
+        expect.any(String),
+        4320,
+        qrMgr,
+      );
+    });
+  });
+
+  describe('updateUser y la sesión renovable (TSK-SEC-03, HU-001 l)', () => {
+    const update = jest.fn().mockResolvedValue(undefined);
+
+    beforeEach(() => {
+      update.mockClear();
+      Object.assign(mockUserRepository, {
+        findById: jest.fn().mockResolvedValue({ id: 50 }),
+        update,
+      });
+      (dataSource.query as jest.Mock).mockResolvedValue([]);
+    });
+
+    it('cambiar la contraseña borra el hash de renovación', async () => {
+      await service.updateUser(50, { password: 'NuevaClave_001!' });
+      expect(update).toHaveBeenCalledWith(
+        50,
+        expect.objectContaining({ refreshTokenHash: null }),
+      );
+    });
+
+    it('otros cambios no tocan el hash de renovación', async () => {
+      await service.updateUser(50, { fullName: 'Otro Nombre' });
+      expect(update).toHaveBeenCalledWith(50, { fullName: 'Otro Nombre' });
     });
   });
 

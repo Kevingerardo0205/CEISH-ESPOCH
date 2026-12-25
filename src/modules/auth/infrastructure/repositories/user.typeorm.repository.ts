@@ -1,9 +1,33 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, FindOptionsWhere, DataSource } from 'typeorm';
-import { IUserRepository } from '../../domain/ports/user.repository.port';
+import {
+  Repository,
+  FindOptionsWhere,
+  DataSource,
+  EntityManager,
+} from 'typeorm';
+import {
+  AuthCodeKind,
+  CodeAttemptResult,
+  IUserRepository,
+} from '../../domain/ports/user.repository.port';
 import { UserOrmEntity } from '../database/user.entity.orm';
 import { BaseTypeOrmRepository } from '../../../../shared/db/base.repository';
+
+const CODE_FIELDS = {
+  CONFIRMATION: {
+    hash: 'confirmationTokenHash',
+    expires: 'confirmationTokenExpires',
+    attempts: 'confirmationTokenAttempts',
+    attemptsColumn: 'token_confirmacion_intentos',
+  },
+  PASSWORD_RESET: {
+    hash: 'resetPasswordTokenHash',
+    expires: 'resetPasswordExpires',
+    attempts: 'resetPasswordTokenAttempts',
+    attemptsColumn: 'token_recuperacion_intentos',
+  },
+} as const;
 
 @Injectable()
 export class UserTypeOrmRepository
@@ -98,6 +122,67 @@ export class UserTypeOrmRepository
         'isEmailVerified',
       ],
     });
+  }
+
+  async rotateRefreshTokenHash(
+    id: number,
+    previousHash: string,
+    nextHash: string,
+  ): Promise<boolean> {
+    const result = await this.userRepo.update(
+      { id, refreshTokenHash: previousHash },
+      { refreshTokenHash: nextHash },
+    );
+    return result.affected === 1;
+  }
+
+  async issueCode(
+    id: number,
+    kind: AuthCodeKind,
+    codeHash: string,
+    validMinutes: number,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const fields = CODE_FIELDS[kind];
+    const repo = manager ? manager.getRepository(UserOrmEntity) : this.userRepo;
+    await repo
+      .createQueryBuilder()
+      .update()
+      .set({
+        [fields.hash]: codeHash,
+        [fields.expires]: () => 'NOW() + make_interval(mins => :validMinutes)',
+        [fields.attempts]: 0,
+      })
+      .where('id = :id', { id })
+      .setParameter('validMinutes', validMinutes)
+      .execute();
+  }
+
+  async reserveCodeAttempt(
+    id: number,
+    kind: AuthCodeKind,
+    codeHash: string,
+    maxAttempts: number,
+  ): Promise<CodeAttemptResult> {
+    const fields = CODE_FIELDS[kind];
+    const result = await this.userRepo
+      .createQueryBuilder()
+      .update()
+      .set({ [fields.attempts]: () => `${fields.attemptsColumn} + 1` })
+      .where('id = :id', { id })
+      .andWhere(`${fields.hash} = :codeHash`, { codeHash })
+      .andWhere(`${fields.attempts} < :maxAttempts`, { maxAttempts })
+      .andWhere(`${fields.expires} > NOW()`)
+      .execute();
+    if (result.affected === 1) return 'RESERVED';
+
+    const exhausted = await this.userRepo
+      .createQueryBuilder('user')
+      .where('user.id = :id', { id })
+      .andWhere(`user.${fields.hash} = :codeHash`, { codeHash })
+      .andWhere(`user.${fields.attempts} >= :maxAttempts`, { maxAttempts })
+      .getExists();
+    return exhausted ? 'EXHAUSTED' : 'EXPIRED';
   }
 
   async findByRoleCodes(
