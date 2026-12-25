@@ -195,7 +195,7 @@ src/
 
 | Punto | Diseño |
 |---|---|
-| Causa | `UserOrmEntity`: `select: false` y sin valor inicial en `confirmationTokenHash`, `resetPasswordTokenHash` y `resetPasswordExpires`. Todos los usos de auth leen al usuario con `findByEmail`, que ya los selecciona: el flujo de los códigos no cambia. Sin valor inicial, un `save()` de un usuario cargado sin ellos no los borra. |
+| Causa | `UserOrmEntity`: `select: false` y sin valor inicial en `confirmationTokenHash`, `resetPasswordTokenHash` y `resetPasswordExpires`; `refreshTokenHash` ya era `select: false` y también pierde su valor inicial. Todos los usos de auth leen al usuario con `findByEmail`, que ya los selecciona: el flujo de los códigos no cambia. Sin valor inicial, un `save()` de un usuario cargado sin ellos no los borra. |
 | Forma del investigador | `ProtocolMapper` ya arma `{ id, fullName }` en `toListResponse`: se extrae a un método y se agrega otro que devuelve el protocolo con el investigador limitado. No se crea otro mapper. |
 | `evaluations.service.ts` | `getProtocolsPendingPeerAssignment` y los dos caminos de `getMyPendingPeerAssignments` (canónico y legacy). |
 | `calls.service.ts` | `getPendingProtocolsForCall` y `findProtocolsByCallId`, solo el mapeo de la respuesta (decisión 170). |
