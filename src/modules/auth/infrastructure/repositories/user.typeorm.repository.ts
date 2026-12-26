@@ -104,7 +104,6 @@ export class UserTypeOrmRepository
         confirmationTokenHash: true,
         resetPasswordTokenHash: true,
         resetPasswordExpires: true,
-        lastAccess: true,
       },
     });
   }
@@ -124,6 +123,24 @@ export class UserTypeOrmRepository
     });
   }
 
+  async startSession(id: number, refreshTokenHash: string): Promise<void> {
+    await this.userRepo.update(id, {
+      refreshTokenHash,
+      lastAccess: () => 'NOW()',
+    });
+  }
+
+  async recordActivity(id: number, minIntervalSeconds: number): Promise<void> {
+    // SQL directo: update() de TypeORM cambiaría también actualizado_en.
+    await this.userRepo.query(
+      `UPDATE catalogos.usuarios SET ultimo_acceso = NOW()
+        WHERE id = $1
+          AND (ultimo_acceso IS NULL
+               OR ultimo_acceso < NOW() - make_interval(secs => $2))`,
+      [id, minIntervalSeconds],
+    );
+  }
+
   async rotateRefreshTokenHash(
     id: number,
     previousHash: string,
@@ -131,7 +148,7 @@ export class UserTypeOrmRepository
   ): Promise<boolean> {
     const result = await this.userRepo.update(
       { id, refreshTokenHash: previousHash },
-      { refreshTokenHash: nextHash },
+      { refreshTokenHash: nextHash, lastAccess: () => 'NOW()' },
     );
     return result.affected === 1;
   }

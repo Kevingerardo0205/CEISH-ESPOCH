@@ -37,6 +37,7 @@ import {
   matchesRefreshTokenHash,
 } from '../../domain/services/refresh-token-hash';
 import {
+  INACTIVIDAD_SESION_MINUTOS,
   MAX_INTENTOS_CODIGO,
   VIGENCIA_CODIGO_CONFIRMACION_MINUTOS,
   VIGENCIA_CODIGO_INVITACION_MINUTOS,
@@ -452,7 +453,7 @@ export class AuthService {
 
   /**
    * HU-001 l) Renovación: verifica el JWT antes de tocar la base, compara el SHA-256 completo,
-   * aplica el estado de la cuenta y rota el hash de forma atómica.
+   * exige actividad en la última hora, aplica el estado de la cuenta y rota el hash de forma atómica.
    */
   async refreshTokens(refreshToken: string) {
     const userId = await this.verifyRefreshToken(refreshToken);
@@ -462,6 +463,11 @@ export class AuthService {
       .createQueryBuilder('user')
       .addSelect('user.refreshTokenHash')
       .where('user.id = :userId', { userId })
+      // HU-001 p) Con 1 hora o más sin actividad, o sin actividad registrada, no hay fila.
+      .andWhere(
+        'user.lastAccess > NOW() - make_interval(mins => :inactivityMinutes)',
+        { inactivityMinutes: INACTIVIDAD_SESION_MINUTOS },
+      )
       .getOne();
 
     if (
@@ -554,9 +560,10 @@ export class AuthService {
   }
 
   private async updateRefreshToken(userId: number, refreshToken: string) {
-    await this.userRepository.update(userId, {
-      refreshTokenHash: hashRefreshToken(refreshToken),
-    });
+    await this.userRepository.startSession(
+      userId,
+      hashRefreshToken(refreshToken),
+    );
   }
 
   async register(dto: RegisterInvestigatorDto) {

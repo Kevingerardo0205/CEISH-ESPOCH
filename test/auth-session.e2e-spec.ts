@@ -2,6 +2,7 @@
 
 /**
  * TSK-SEC-03 — HU-001 l), m) y n): renovación y cierre de sesión, y códigos de 6 dígitos.
+ * TSK-SEC-04 — HU-001 p): cierre de sesión por 1 hora de inactividad.
  *
  * Login real contra ceish_test_db, con el pipe y el filtro globales de main.ts. Los códigos se
  * leen del correo simulado. Crea usuarios @e2e-auth-session.test y los elimina en beforeAll y afterAll.
@@ -304,6 +305,140 @@ describe('TSK-SEC-03 — sesión y códigos de auth (ceish_test_db)', () => {
     });
   });
 
+  describe('TSK-SEC-04 — cierre por 1 hora de inactividad', () => {
+    const get = (path: string, token: string) =>
+      request(app.getHttpServer())
+        .get(`/api/auth/${path}`)
+        .set('Authorization', `Bearer ${token}`);
+
+    /** Fija la última actividad hace `seconds` segundos; null = sin actividad. */
+    const setIdle = (user: TestUser, seconds: number | null) =>
+      ds.query(
+        `UPDATE catalogos.usuarios SET ultimo_acceso = NOW() - make_interval(secs => $2::float8) WHERE id = $1`,
+        [user.id, seconds],
+      );
+
+    const activity = async (
+      user: TestUser,
+    ): Promise<{
+      idle: number | null;
+      ultimo: string | null;
+      actualizado: string;
+    }> => {
+      const rows: Array<{
+        idle: number | null;
+        ultimo: string | null;
+        actualizado: string;
+      }> = await ds.query(
+        `SELECT EXTRACT(EPOCH FROM NOW() - ultimo_acceso)::float8 AS idle,
+                ultimo_acceso::text AS ultimo, actualizado_en::text AS actualizado
+           FROM catalogos.usuarios WHERE id = $1`,
+        [user.id],
+      );
+      return rows[0];
+    };
+
+    const expectJustNow = async (user: TestUser) => {
+      const { idle } = await activity(user);
+      expect(idle).not.toBeNull();
+      expect(idle).toBeLessThan(20);
+    };
+
+    it.each([
+      ['61 minutos', 61 * 60],
+      ['60 minutos', 60 * 60],
+      ['sin actividad registrada', null],
+    ])(
+      '%s → 401 con el mismo cuerpo que un token rotado',
+      async (_n, seconds) => {
+        const user = await createUser();
+        const first = await login(user);
+        const session = await login(user);
+        const rotated = await refresh(first.refresh);
+        const hash = (await row(user)).refresh_token_hash;
+        await setIdle(user, seconds);
+        const res = await refresh(session.refresh);
+        expectInvalidRefresh(res);
+        expect(res.body.error).toEqual(rotated.body.error);
+        expect((await row(user)).refresh_token_hash).toBe(hash);
+      },
+    );
+
+    it('58 minutos → 201 y la renovación cuenta como actividad', async () => {
+      const user = await createUser();
+      const session = await login(user);
+      await setIdle(user, 58 * 60);
+      expect((await refresh(session.refresh)).status).toBe(201);
+      await expectJustNow(user);
+    });
+
+    it('cuenta desactivada e inactiva → INVALID_REFRESH_TOKEN, no ACCOUNT_DISABLED', async () => {
+      const user = await createUser();
+      const session = await login(user);
+      await ds.query(
+        `UPDATE catalogos.usuarios SET activo = false WHERE id = $1`,
+        [user.id],
+      );
+      await setIdle(user, 61 * 60);
+      expectInvalidRefresh(await refresh(session.refresh));
+    });
+
+    it.each([
+      ['200', 'me', 200],
+      ['403', 'users', 403],
+    ])(
+      'una petición que responde %s registra la actividad sin tocar actualizado_en',
+      async (_n, path, status) => {
+        const user = await createUser();
+        const session = await login(user);
+        await setIdle(user, 65);
+        const before = await activity(user);
+        expect((await get(path, session.access)).status).toBe(status);
+        await expectJustNow(user);
+        expect((await activity(user)).actualizado).toBe(before.actualizado);
+      },
+    );
+
+    it('con la última actividad de hace menos de 60 segundos no escribe', async () => {
+      const user = await createUser();
+      const session = await login(user);
+      await setIdle(user, 30);
+      const before = await activity(user);
+      expect((await get('me', session.access)).status).toBe(200);
+      expect((await activity(user)).ultimo).toBe(before.ultimo);
+    });
+
+    it('61 minutos, petición con el access token vigente y después refresh → 201', async () => {
+      const user = await createUser();
+      const session = await login(user);
+      await setIdle(user, 61 * 60);
+      expect((await get('me', session.access)).status).toBe(200);
+      expect((await refresh(session.refresh)).status).toBe(201);
+    });
+
+    it.each([
+      ['un valor viejo', 5 * 3600],
+      ['NULL', null],
+    ])('login con %s → última actividad ahora', async (_n, seconds) => {
+      const user = await createUser();
+      await setIdle(user, seconds);
+      const session = await login(user);
+      await expectJustNow(user);
+      expect((await refresh(session.refresh)).status).toBe(201);
+    });
+
+    it('guardar un usuario cargado sin la columna no la borra', async () => {
+      const user = await createUser();
+      await login(user);
+      const users = app.get<IUserRepository>(IUserRepository);
+      const loaded = await users.findById(user.id);
+      expect(loaded).not.toBeNull();
+      expect(loaded?.lastAccess).toBeUndefined();
+      await users.save(Object.assign(loaded!, { fullName: 'E2E SESION X' }));
+      await expectJustNow(user);
+    });
+  });
+
   describe('POST /auth/logout', () => {
     it('borra el hash, el refresh deja de servir y repetirlo → 200', async () => {
       const user = await createUser();
@@ -335,6 +470,16 @@ describe('TSK-SEC-03 — sesión y códigos de auth (ceish_test_db)', () => {
         [user.id],
       );
       secretaria = await login(user);
+    });
+
+    it('TSK-SEC-04: GET /auth/users no incluye lastAccess', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/api/auth/users')
+        .set('Authorization', `Bearer ${secretaria.access}`);
+      expect(res.status).toBe(200);
+      const list = res.body as Array<Record<string, unknown>>;
+      expect(list.length).toBeGreaterThan(0);
+      expect(list.filter((u) => 'lastAccess' in u)).toEqual([]);
     });
 
     it('cambiar la contraseña con PATCH /auth/users/:id invalida el refresh anterior', async () => {

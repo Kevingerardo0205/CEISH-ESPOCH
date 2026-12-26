@@ -1,8 +1,10 @@
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PassportStrategy } from '@nestjs/passport';
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
+import { INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS } from '../../../../shared/deadlines/deadline-rules';
+import { IUserRepository } from '../../domain/ports/user.repository.port';
 
 export interface JwtPayload {
   sub: number;
@@ -16,7 +18,12 @@ export interface JwtPayload {
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(configService: ConfigService) {
+  private readonly logger = new Logger(JwtStrategy.name);
+
+  constructor(
+    configService: ConfigService,
+    private readonly userRepository: IUserRepository,
+  ) {
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
         ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -33,10 +40,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  validate(payload: JwtPayload): JwtPayload {
+  async validate(payload: JwtPayload): Promise<JwtPayload> {
     if (payload.tokenUse === 'refresh') {
       throw new UnauthorizedException();
     }
+    await this.recordActivity(payload.sub);
     return {
       sub: payload.sub,
       id: payload.sub,
@@ -44,5 +52,19 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       roles: payload.roles,
       permissions: payload.permissions,
     };
+  }
+
+  /** HU-001 p) Registra la actividad de la sesión; si falla, la petición se atiende igual. */
+  private async recordActivity(userId: number): Promise<void> {
+    try {
+      await this.userRepository.recordActivity(
+        userId,
+        INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS,
+      );
+    } catch (error) {
+      this.logger.error(
+        `No se pudo registrar la actividad de la sesión: ${error instanceof Error ? error.message : 'error desconocido'}`,
+      );
+    }
   }
 }

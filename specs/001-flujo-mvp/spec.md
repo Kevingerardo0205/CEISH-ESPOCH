@@ -29,7 +29,8 @@
 **Historial:** 2026-11-24 — v3.7.9: matriz de permisos de resoluciones: `RESOLUCION_CREAR` solo para SECRETARIA (la PRESIDENTE pierde la creación y ve la resolución en solo lectura con `RESOLUCION_HISTORIAL`); `RESOLUCION_FIRMAR` sin endpoint (firma externa). Ver RF-17.7 de specs/003 (decisión 24/11/2026)  
 **Historial:** 2026-11-24 — v3.7.10: nuevo permiso `PLENO_RESULTADO_REGISTRAR` (registro del resultado del pleno por protocolo, RF-17.1 de specs/003 v1.6.2), concedido solo a SECRETARIA; migración de datos separada de la de esquema  
 **Historial:** 2026-12-24 — v3.7.11: hallazgos del Paso 0 de autenticación y alcance confirmado por la usuaria el 24/12/2026 (TSK-SEC-03, decisiones 148 a 160; la numeración continúa la de specs/003, que llegó a la 147). HU-001 l) renovación de sesión: el refresh token se verifica por firma y vencimiento, el usuario sale del `sub`, el hash pasa a SHA-256 y la rotación invalida el token anterior; m) cierre de sesión en el servidor (`POST /auth/logout`); n) códigos de 6 dígitos criptográficos, con vencimiento y máximo de intentos. Se precisan la sección 5 (punto 2) y la sección 6, que fijaban 15 minutos para todos los códigos sin que el código lo cumpliera
-**Historial:** 2026-12-25 — v3.7.13: hallazgo de seguridad del 25/12/2026 y decisiones de la usuaria de ese día (TSK-SEC-05, decisiones 168 a 172). HU-001 q) datos de usuario en las respuestas: ningún endpoint devuelve los hashes de los códigos, y cuatro endpoints de `/evaluations` limitan el investigador principal a `{ id, fullName }`. Se registran TSK-SEC-06 y TSK-SEC-07. La v3.7.12 y el punto p) son de TSK-SEC-04, en otra rama
+**Historial:** 2026-12-25 — v3.7.12: decisiones de la usuaria del 25/12/2026 (TSK-SEC-04, decisiones 161 a 167). HU-001 p) cierre de sesión por 1 hora de inactividad: la renovación se rechaza según la última petición autenticada (`usuarios.ultimo_acceso`), sin importar cuánto le quede al refresh token. El despliegue a `ceish_db` espera un aviso previo en el frontend (decisión 167)
+**Historial:** 2026-12-25 — v3.7.13: hallazgo de seguridad del 25/12/2026 y decisiones de la usuaria de ese día (TSK-SEC-05, decisiones 168 a 172). HU-001 q) datos de usuario en las respuestas: ningún endpoint devuelve los hashes de los códigos, y cuatro endpoints de `/evaluations` limitan el investigador principal a `{ id, fullName }`. Se registran TSK-SEC-06 y TSK-SEC-07. La v3.7.12 y el punto p) son de TSK-SEC-04
 
 ---
 
@@ -247,6 +248,24 @@ Criterios EARS:
 **o) Sesión en el frontend (decisión 160, 24/12/2026, TSK-SEC-03)**
 
 - **Decisión 160.** Con la rotación real, dos pestañas que renuevan a la vez con el mismo token harían fallar a una. El frontend renueva dentro de un bloqueo entre pestañas (`navigator.locks`, nativo) y, al obtenerlo, si el token guardado ya cambió usa el nuevo en lugar de renovar otra vez. Al abrir o recargar con el access token vencido, intenta renovar antes de cerrar la sesión: hoy un 401 de `/auth/me` la cierra sin intentarlo. Cualquier 401 o 403 de `/auth/refresh` cierra la sesión local.
+
+**p) Cierre de sesión por inactividad (decisión 25/12/2026, TSK-SEC-04)**
+
+> Estado anterior (Paso 0, 25/12/2026): `usuarios.ultimo_acceso` existía, pero nada la escribía (33 usuarios en `ceish_test_db`, 0 con valor). Una sesión podía renovarse aunque llevara hasta 7 días sin uso.
+
+- **Decisión 161 — Corte por inactividad.** La renovación se rechaza si la última actividad fue hace 1 hora o más, con el reloj de la base (`NOW()`). Actividad es toda petición con un access token válido, aunque después responda 403; no lo son las rutas públicas, una petición rechazada con 401 ni el uso de la pantalla que no llama al servidor. El refresh token conserva sus 7 días, que dejan de ser el límite real: acortarlos no sirve, porque se cuentan desde la emisión y no desde la última actividad. El rechazo usa el mismo status, `code` y mensaje del punto l) (401 `INVALID_REFRESH_TOKEN`) y se decide antes de revisar el estado de la cuenta (decisión 153), para no revelar el motivo ni ese estado.
+- **Decisión 162 — Escritura cada 60 segundos como máximo.** `ultimo_acceso` se actualiza con un solo UPDATE condicionado a que el valor guardado sea NULL o de hace más de 60 segundos. El intervalo es también el error del corte, que ocurre entre los 59 y los 60 minutos de inactividad. La escritura no cambia `actualizado_en`. Si falla, se registra en el log y la petición continúa.
+- **Decisión 163 — Sin actividad registrada, se rechaza.** `ultimo_acceso` NULL responde el mismo 401. Al desplegar, las sesiones abiertas que no hagan antes una petición con un access token vigente vuelven a iniciar sesión una vez.
+- **Decisión 164 — El dato no sale en las respuestas.** La columna se marca `select: false` y la propiedad de la entidad pierde su valor inicial `null`, para que guardar un usuario cargado sin ella no la borre. `GET /auth/users` deja de incluir la clave `lastAccess`, que hoy siempre llega en `null` y el frontend no usa.
+- **Decisión 165 — Sin tope total.** Una sesión con actividad se renueva sin límite. Solo la terminan la inactividad, el cierre de sesión, otro inicio de sesión (152) o un cambio de contraseña (154).
+- **Decisión 166 — El login y la renovación cuentan como actividad.** Los dos fijan `ultimo_acceso = NOW()` en la misma escritura que guarda el hash.
+- **Decisión 167 — El despliegue espera al frontend.** Quien escriba en un formulario más de 1 hora sin llamar al servidor pierde la sesión al enviarlo, y en el Paso 0 no se encontró autoguardado en el frontend. Este corte **no se despliega contra `ceish_db`** hasta que el frontend avise antes de que la sesión termine por inactividad. Ese aviso es una tarea aparte, todavía sin número. No impide especificar ni implementar TSK-SEC-04. **Orden de despliegue (confirmado por la usuaria el 25/12/2026): TSK-SEC-03 se despliega en el VPS antes de fusionar TSK-SEC-04 a `dev`**; no hay migración que separe las dos, y desde esa fusión todo despliegue de `dev` incluye el corte.
+
+Criterios EARS:
+- **Cuando** `POST /auth/refresh` reciba un token válido y la última actividad del usuario sea de hace 1 hora o más, o no exista, **el sistema debe** responder 401 con `code = INVALID_REFRESH_TOKEN`, sin emitir tokens y sin distinguir el motivo.
+- **Cuando** una petición presente un access token válido y hayan pasado más de 60 segundos desde la última actividad guardada, **el sistema debe** actualizarla con la hora de la base.
+- **Cuando** un usuario inicie sesión o renueve con éxito, **el sistema debe** fijar su última actividad en ese momento.
+- **Si** falla el registro de la actividad, **el sistema debe** atender la petición igualmente.
 
 **q) Datos de usuario en las respuestas (decisión 25/12/2026, TSK-SEC-05)**
 
