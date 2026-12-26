@@ -35,6 +35,9 @@ import {
   SYSTEM_PARAM_FALLBACKS,
 } from '../../../sistema/application/services/system-params.service';
 
+/** Transacción opaca de runInTransaction. */
+const TX = { tx: true };
+
 describe('EvaluationsService.getMyAssignments — isUrgent (TSK-002-N06, RF-09.1)', () => {
   let service: EvaluationsService;
   let mockFindAssignments: jest.Mock;
@@ -468,6 +471,15 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
       findEvaluationByAssignmentId: jest.fn(),
       findEvaluationDetailsByEvaluationId: jest.fn(),
       filterVersionIdsInActiveConvocatoria: jest.fn(),
+      // RF-14.19: la fila bloqueada trae el mismo estado que la lectura previa, salvo que la prueba diga otra cosa.
+      lockAssignment: jest
+        .fn()
+        .mockImplementation(
+          (id: number) => mockEvalRepo.findAssignmentById(id) as unknown,
+        ),
+      runInTransaction: jest
+        .fn()
+        .mockImplementation((work: (tx: unknown) => unknown) => work(TX)),
     };
     mockStorageService = {
       getDownloadUrl: jest
@@ -740,6 +752,7 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
         expect(res).toEqual(expect.objectContaining({ id: 77, reportPath }));
         expect(mockEvalRepo.saveAssignment).toHaveBeenCalledWith(
           expect.objectContaining({ id: 1001, reportPath }),
+          TX,
         );
       });
 
@@ -755,6 +768,7 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
             id: 1001,
             statusId: AssignmentStatus.ASSIGNED,
           }),
+          TX,
         );
       });
 
@@ -763,6 +777,85 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
           service.submitEvaluation(dictamen({}), 901),
         ).rejects.toThrow(/Documento Consolidado/);
         sinEscrituras();
+      });
+    });
+
+    describe('TSK-015-DT36: nueva comprobación con la asignación bloqueada (RF-14.19)', () => {
+      const cuerpo: any = {
+        ...validDto,
+        annex10: { resultado: 'APROBADO' },
+        reportPath: 'protocols/10/docEvaluacion/informe.pdf',
+      };
+
+      beforeEach(() => {
+        mockEvalRepo.findAssignmentById.mockResolvedValue({
+          ...sampleAssignment,
+        });
+        mockEvalRepo.findEvaluationByAssignmentId.mockResolvedValue(null);
+        mockEvalRepo.saveEvaluation = jest
+          .fn()
+          .mockImplementation((e: object) => Promise.resolve({ id: 77, ...e }));
+        mockEvalRepo.saveEvaluationCriteria = jest
+          .fn()
+          .mockResolvedValue(undefined);
+        mockEvalRepo.saveAssignment = jest.fn().mockResolvedValue(undefined);
+        mockEvalRepo.findActiveAssignmentsByVersionId = jest
+          .fn()
+          .mockResolvedValue([]);
+      });
+
+      it.each([
+        [
+          'enviada',
+          AssignmentStatus.COMPLETED,
+          new BadRequestException(
+            'Esta evaluación ya ha sido enviada anteriormente.',
+          ),
+        ],
+        [
+          'reasignada',
+          AssignmentStatus.REASIGNED_COI,
+          new ConflictException('La asignación no está vigente.'),
+        ],
+      ])(
+        'si otra petición la dejó %s antes del bloqueo, el envío y el borrador se rechazan sin escribir',
+        async (_caso, statusId, error) => {
+          mockEvalRepo.lockAssignment.mockResolvedValue({
+            ...sampleAssignment,
+            statusId,
+          });
+          for (const isDraft of [true, false]) {
+            await expect(
+              service.submitEvaluation({ ...cuerpo, isDraft }, 901),
+            ).rejects.toThrow(error);
+          }
+          expect(mockEvalRepo.saveEvaluation).not.toHaveBeenCalled();
+          expect(mockEvalRepo.saveEvaluationCriteria).not.toHaveBeenCalled();
+          expect(mockEvalRepo.saveAssignment).not.toHaveBeenCalled();
+          expect(
+            mockEvalRepo.findActiveAssignmentsByVersionId,
+          ).not.toHaveBeenCalled();
+        },
+      );
+
+      it('todas las escrituras del envío usan la transacción del bloqueo', async () => {
+        await service.submitEvaluation(cuerpo, 901);
+
+        expect(mockEvalRepo.lockAssignment).toHaveBeenCalledWith(1001, TX);
+        expect(mockEvalRepo.findEvaluationByAssignmentId).toHaveBeenCalledWith(
+          1001,
+          TX,
+        );
+        for (const [metodo, veces] of [
+          ['saveEvaluation', 1],
+          ['saveEvaluationCriteria', 3],
+          ['saveAssignment', 1],
+        ] as const) {
+          const llamadas = mockEvalRepo[metodo].mock.calls as unknown[][];
+          expect(llamadas.map((args) => args[args.length - 1])).toEqual(
+            Array(veces).fill(TX),
+          );
+        }
       });
     });
 
@@ -809,6 +902,7 @@ describe('TSK-002-N52: sin guard de convocatoria en acciones de evaluador (derog
             id: 1001,
             statusId: AssignmentStatus.COMPLETED,
           }),
+          TX,
         );
         expect(
           mockEvalRepo.findActiveAssignmentsByVersionId,

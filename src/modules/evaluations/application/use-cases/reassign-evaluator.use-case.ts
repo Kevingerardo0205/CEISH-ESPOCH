@@ -18,7 +18,7 @@ import {
 } from '../../../../shared/enums/evaluator-enums';
 import {
   AssignmentStatus,
-  assignmentStatusRejection,
+  reassignmentRejection,
 } from '../../domain/enums/assignment-status.enum';
 import { EvaluationAssignmentOrmEntity } from '../../infrastructure/database/evaluation-assignment.entity.orm';
 import { AssignmentHistoryOrmEntity } from '../../infrastructure/database/entities/assignment-history.orm-entity';
@@ -145,16 +145,9 @@ export class ReassignEvaluatorUseCase {
       currentAssignmentRaw instanceof EvaluationAssignmentEntity
         ? currentAssignmentRaw.status
         : currentAssignmentRaw.statusId;
-    const estadoEnviada: number = AssignmentStatus.COMPLETED;
-    if (estadoActual === estadoEnviada) {
-      throw new ConflictException(
-        'No se puede reasignar una evaluación que ya fue enviada.',
-      );
-    }
-    // TSK-015-N28-6a (RF-14.13): solo se reasigna una asignación en estado 6.
-    const rechazo = assignmentStatusRejection(estadoActual, [
-      AssignmentStatus.ASSIGNED,
-    ]);
+    // TSK-015-N28-6a (RF-14.13): solo se reasigna una asignación en estado 6. Se vuelve a comprobar
+    // con la fila bloqueada en executeReassignmentTransaction (RF-14.19).
+    const rechazo = reassignmentRejection(estadoActual);
     if (rechazo) throw new ConflictException(rechazo);
 
     // Adaptar entidad cruda/ORM a entidad de dominio si es necesario.

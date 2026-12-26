@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-member-access */
 import { DataSource, QueryRunner, Repository } from 'typeorm';
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { EvaluationTypeOrmRepository } from './evaluation.typeorm.repository';
 import { EvaluationAssignmentOrmEntity } from '../database/evaluation-assignment.entity.orm';
 import { EvaluatorProfileOrmEntity } from '../database/evaluator-profile.entity.orm';
@@ -202,7 +202,7 @@ describe('EvaluationTypeOrmRepository (TSK-002-08)', () => {
       expect(queryRunnerMock.startTransaction).toHaveBeenCalled();
       expect(queryRunnerMock.manager.findOne).toHaveBeenCalledWith(
         EvaluationAssignmentOrmEntity,
-        { where: { id: 100 } },
+        { where: { id: 100 }, lock: { mode: 'pessimistic_write' } },
       );
       expect(result.outgoingAssignment.statusId).toBe(
         AssignmentStatus.REASIGNED_VENCIMIENTO,
@@ -213,6 +213,45 @@ describe('EvaluationTypeOrmRepository (TSK-002-08)', () => {
       expect(queryRunnerMock.commitTransaction).toHaveBeenCalled();
       expect(queryRunnerMock.release).toHaveBeenCalled();
     });
+
+    it.each([
+      [
+        'enviada',
+        AssignmentStatus.COMPLETED,
+        'No se puede reasignar una evaluación que ya fue enviada.',
+      ],
+      [
+        'reasignada',
+        AssignmentStatus.REASIGNED_COI,
+        'La asignación no está vigente.',
+      ],
+    ])(
+      'TSK-015-DT36: si al bloquearla ya está %s → 409 sin escribir y con rollback',
+      async (_caso, statusId, mensaje) => {
+        (queryRunnerMock.manager.findOne as jest.Mock).mockResolvedValueOnce({
+          id: 100,
+          statusId,
+        });
+
+        await expect(
+          repository.executeReassignmentTransaction({
+            outgoingAssignmentId: 100,
+            outgoingStatusId: AssignmentStatus.REASIGNED_COI,
+            newAssignment: { versionId: 5, evaluatorId: 15 },
+            auditHistory: {
+              previousEvaluatorId: 12,
+              newEvaluatorId: 15,
+              reason: 'COI',
+              executedBy: 1,
+            },
+          }),
+        ).rejects.toThrow(new ConflictException(mensaje));
+
+        expect(queryRunnerMock.manager.save).not.toHaveBeenCalled();
+        expect(queryRunnerMock.commitTransaction).not.toHaveBeenCalled();
+        expect(queryRunnerMock.rollbackTransaction).toHaveBeenCalled();
+      },
+    );
 
     it('should throw NotFoundException and rollback if outgoing assignment does not exist', async () => {
       (queryRunnerMock.manager.findOne as jest.Mock).mockResolvedValueOnce(

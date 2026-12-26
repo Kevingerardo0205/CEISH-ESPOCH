@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
@@ -27,7 +31,10 @@ import { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity
 import { AuditLogOrmEntity } from '../../../audit/infrastructure/database/audit-log.entity.orm';
 import { omitSecrets } from '../../../../shared/utils/omit-secrets';
 
-import { AssignmentStatus } from '../../domain/enums/assignment-status.enum';
+import {
+  AssignmentStatus,
+  reassignmentRejection,
+} from '../../domain/enums/assignment-status.enum';
 import { ACTIVATED_VERSION_STATES } from '../../domain/services/replenishment-rules';
 import { RoleCode } from '../../../auth/domain/enums/role.enum';
 import { ConvocatoriaStatus } from '../database/entities/convocatoria.orm-entity';
@@ -80,6 +87,16 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
     });
   }
 
+  async lockAssignment(
+    id: number,
+    transaction: unknown,
+  ): Promise<EvaluationAssignmentOrmEntity | null> {
+    return this.assignments(transaction).findOne({
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+  }
+
   /** Repositorio de asignaciones, ligado a la transacción si llega una. */
   private assignments(
     transaction: unknown,
@@ -89,6 +106,24 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
           EvaluationAssignmentOrmEntity,
         )
       : this.assignmentRepo;
+  }
+
+  /** Repositorio de evaluaciones, ligado a la transacción si llega una. */
+  private evaluations(transaction: unknown): Repository<EvaluationOrmEntity> {
+    return transaction
+      ? (transaction as EntityManager).getRepository(EvaluationOrmEntity)
+      : this.evaluationRepo;
+  }
+
+  /** Repositorio de los ítems de la evaluación, ligado a la transacción si llega una. */
+  private details(
+    transaction: unknown,
+  ): Repository<EvaluationResponseDetailOrmEntity> {
+    return transaction
+      ? (transaction as EntityManager).getRepository(
+          EvaluationResponseDetailOrmEntity,
+        )
+      : this.detailRepo;
   }
 
   /** Conexión de las consultas SQL: la de la transacción si llega una; si no, la del pool. */
@@ -233,6 +268,7 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
         EvaluationAssignmentOrmEntity,
         {
           where: { id: params.outgoingAssignmentId },
+          lock: { mode: 'pessimistic_write' },
         },
       );
 
@@ -241,6 +277,10 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
           `Asignación previa con ID ${params.outgoingAssignmentId} no encontrada.`,
         );
       }
+
+      // RF-14.19 (TSK-015-DT36): otra petición pudo enviarla o reasignarla antes del bloqueo.
+      const rechazo = reassignmentRejection(outgoing.statusId);
+      if (rechazo) throw new ConflictException(rechazo);
 
       outgoing.statusId = params.outgoingStatusId;
       const savedOutgoing = await queryRunner.manager.save(
@@ -452,8 +492,12 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
 
   async saveVersion(
     entity: Partial<ProtocolVersionOrmEntity>,
+    transaction?: unknown,
   ): Promise<ProtocolVersionOrmEntity> {
-    return this.versionRepo.save(entity as ProtocolVersionOrmEntity);
+    const repo = transaction
+      ? (transaction as EntityManager).getRepository(ProtocolVersionOrmEntity)
+      : this.versionRepo;
+    return repo.save(entity as ProtocolVersionOrmEntity);
   }
 
   async findVersionById(id: number): Promise<ProtocolVersionOrmEntity | null> {
@@ -471,8 +515,9 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
 
   async saveEvaluation(
     entity: Partial<EvaluationOrmEntity>,
+    transaction?: unknown,
   ): Promise<EvaluationOrmEntity> {
-    return this.evaluationRepo.save(entity as EvaluationOrmEntity);
+    return this.evaluations(transaction).save(entity as EvaluationOrmEntity);
   }
 
   async findEvaluationById(id: number): Promise<EvaluationOrmEntity | null> {
@@ -481,8 +526,9 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
 
   async findEvaluationByAssignmentId(
     assignmentId: number,
+    transaction?: unknown,
   ): Promise<EvaluationOrmEntity | null> {
-    return this.evaluationRepo.findOne({
+    return this.evaluations(transaction).findOne({
       where: { assignmentId },
       relations: ['assignment'],
     });
@@ -492,8 +538,9 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
     evaluationId: number,
     criteriaId: number,
     valor: boolean,
+    transaction?: unknown,
   ): Promise<void> {
-    await this.evaluationRepo.query(
+    await this.sql(transaction).query(
       `INSERT INTO evaluacion.evaluacion_criterio (evaluacion_id, criterio_id, valor)
        VALUES ($1, $2, $3)
        ON CONFLICT (evaluacion_id, criterio_id) DO UPDATE SET valor = $3`,
@@ -503,8 +550,9 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
 
   async saveEvaluationResponseDetails(
     details: EvaluationResponseDetailOrmEntity[],
+    transaction?: unknown,
   ): Promise<EvaluationResponseDetailOrmEntity[]> {
-    return this.detailRepo.save(details);
+    return this.details(transaction).save(details);
   }
 
   async findEvaluationDetailsByEvaluationId(
@@ -516,8 +564,11 @@ export class EvaluationTypeOrmRepository implements IEvaluationRepository {
     });
   }
 
-  async deleteEvaluationResponseDetails(evaluationId: number): Promise<void> {
-    await this.detailRepo.delete({ evaluacionId: evaluationId });
+  async deleteEvaluationResponseDetails(
+    evaluationId: number,
+    transaction?: unknown,
+  ): Promise<void> {
+    await this.details(transaction).delete({ evaluacionId: evaluationId });
   }
 
   async findReassignmentHistoryByProtocolId(

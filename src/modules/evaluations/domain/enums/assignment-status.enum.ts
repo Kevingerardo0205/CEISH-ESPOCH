@@ -21,6 +21,17 @@ export function assignmentStatusRejection(
     : 'La asignación no está vigente.';
 }
 
+/**
+ * RF-14.13 y RF-17.1 v1.6.8 (spec-003): motivo del 409 si la asignación no se puede reasignar (solo en
+ * ASIGNADO); null si se puede. Una evaluación ya enviada forma parte del resultado del pleno.
+ */
+export function reassignmentRejection(statusId: number): string | null {
+  if (statusId === +AssignmentStatus.COMPLETED) {
+    return 'No se puede reasignar una evaluación que ya fue enviada.';
+  }
+  return assignmentStatusRejection(statusId, [AssignmentStatus.ASSIGNED]);
+}
+
 /** TSK-016-SG08d (spec-003 RF-15.2 v1.7.38): la revisión del Anexo 19 no se corrige una vez entregada. */
 export const MENSAJE_REVISION_INFORME_ENTREGADA =
   'La revisión de este informe ya fue entregada.';

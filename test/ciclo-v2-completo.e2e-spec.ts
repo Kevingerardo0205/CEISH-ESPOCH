@@ -1484,21 +1484,17 @@ describe('TSK-015-N28-8 — ciclo completo de la v2.0 (ceish_test_db)', () => {
         expect(cartas.c).toBe(1);
       }, 120_000);
 
-      it('dos envíos simultáneos del mismo dictamen dejan una sola evaluación (la segunda respuesta varía: 201 o 400)', async () => {
+      it('dos envíos simultáneos del mismo dictamen dejan una sola evaluación: uno responde 201 y el otro 400 (DT-06, DT-36)', async () => {
         const c = await cicloHasta('conc-dictamen', 'activa');
         const { id } = await asignacionDe(c.v2Id, 'EVA');
         const respuestas = await Promise.all([
           dictaminar('EVA', id),
           dictaminar('EVA', id),
         ]);
-        expect(respuestas.map((r) => r.status)).toContain(201);
+        expect(respuestas.map((r) => r.status).sort()).toEqual([201, 400]);
         expect(await contarEvaluaciones(id)).toBe(1);
         expect((await asignacionDe(c.v2Id, 'EVA')).estado_id).toBe(7);
       }, 120_000);
-
-      it.todo(
-        'DT-06: a decidir si el segundo envío simultáneo del mismo dictamen debe responder siempre 400, como el repetido en serie (hoy a veces responde 201)',
-      );
     });
 
     describe('permisos', () => {
