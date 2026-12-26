@@ -785,6 +785,39 @@ Resultados finales: `npm test` 290 tests, 49 suites ✓ — E2E 93 tests, 7 suit
   - tests (MODIFICAR)
 - **Dependencias**: `TSK-009-N27`
 
+### Task TSK-009-N29 - [ ] PENDIENTE (spec v1.7.60; diseño por revisar por la usuaria antes del código)
+- **ID Único**: `TSK-009-N29`
+- **Requisito Relacionado**: `RF-09.6`, `RF-09.7` (decisiones 177 a 181). Frontend: F04-T05b (spec-ui v0.6, P1, P2 y P4).
+- **Descripción**:
+  Datos que necesita el rediseño de «Nueva convocatoria»: (a) `evaluators` y (b) `riskDiscrepancy` en `GET /evaluations/meetings/pending-protocols`; (c) `POST /evaluations/meetings/recipients-preview` con la lista de convocados, calculada por el mismo servicio que usa el envío real. Cambios aditivos, sin migración.
+- **Fuera de alcance**: estado de revisión del informe (decisión 179); cálculo del plazo de entrega y CS-06 (decisión 181, PR de docs aparte); a quién se envían los correos; correo a los revisores de informes; asistencia y quórum (RF-09.5); excluir de `pending-protocols` las versiones ya agendadas.
+- **Archivos Afectados**:
+  - `src/modules/evaluations/application/services/meeting-recipients.service.ts` (CREAR)
+  - `src/modules/evaluations/application/services/meeting-recipients.service.spec.ts` (CREAR)
+  - `src/modules/evaluations/application/dtos/meeting-recipients-preview.dto.ts` (CREAR; reutiliza los validadores de `CreateMeetingDto`)
+  - `src/modules/evaluations/application/dtos/response/meeting-recipients.dto.ts` (CREAR)
+  - `test/meeting-recipients.e2e-spec.ts` (CREAR; base real `ceish_test_db`)
+  - `src/modules/evaluations/application/services/create-meeting.use-case.ts` y su spec (MODIFICAR)
+  - `src/modules/evaluations/application/dtos/response/pending-protocol.dto.ts` (MODIFICAR)
+  - `src/modules/evaluations/application/mappers/meeting.mapper.ts` y su spec (MODIFICAR)
+  - `src/modules/evaluations/domain/entities/meeting.entity.ts` (MODIFICAR)
+  - `src/modules/evaluations/domain/ports/meeting-repository.port.ts` (MODIFICAR)
+  - `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` y su spec (MODIFICAR)
+  - `src/modules/evaluations/infrastructure/controllers/meetings.controller.ts` y su spec (MODIFICAR)
+  - `src/modules/evaluations/evaluations.module.ts` (MODIFICAR)
+  - `src/modules/auth/domain/ports/user.repository.port.ts` y `src/modules/auth/infrastructure/repositories/user.typeorm.repository.ts` (MODIFICAR: `roleCodes` en `findByRoleCodes`)
+  - Mocks de `findByRoleCodes` y del módulo en `test/meetings*.e2e-spec.ts` y `unscheduled-protocols-alert.service.spec.ts` (MODIFICAR solo si dejan de compilar)
+- **Tests**:
+  - Evaluadores: 6 y 7 entran; 5, 8, 26 y 27 no; persona repetida → una entrada (asignación de `id` mayor); sin 6 ni 7 → `[]`; una sola consulta para todas las versiones.
+  - Discrepancia: estado 16 → `true`; otro estado o `null` → `false`; con las propuestas archivadas sigue `true`.
+  - Correo: un evaluador en 7 no recibe el aviso de fecha de entrega (sin cambios) y la llamada sigue siendo con un solo argumento.
+  - Convocados: Presidencia y evaluadores activos entran; usuario solo `SECRETARIA` no; `SECRETARIA` + `EVALUADOR` entra con `['EVALUADOR']`; Presidencia que también es evaluadora → una entrada con los dos roles; asignado en 6 inactivo o sin rol → entra; revisor de informe → una sola entrada; selección vacía → 200; id no entero → 400; `INVESTIGADOR` o `EVALUADOR` → 403.
+  - Paridad: con la misma selección, `recipients` coincide con los usuarios a los que el `POST /evaluations/meetings` intenta notificar.
+  - Sin efectos: la consulta no crea convocatorias ni envía correos.
+- **Mutaciones mínimas**: valor por defecto con 6 y 7; quitar el 7 en `pending-protocols`; aceptar también 26 y 27 en `pending-protocols`; comparar propuestas en vez del estado 16; agregar `SECRETARIA` a los roles; quitar la unión del segundo grupo; quitar la deduplicación.
+- **Dependencias**: ninguna.
+- **Hecho cuando**: los dos endpoints cumplen RF-09.6 y RF-09.7, los correos de la convocatoria salen a los mismos destinatarios que antes, y pasan `npx tsc --noEmit`, `npx jest` y las E2E tocadas dos veces seguidas.
+
 ### Task TSK-SEC-01 - [ ] PENDIENTE
 - **ID Único**: `TSK-SEC-01`
 - **Requisito Relacionado**: Seguridad transversal (DosDefenseMiddleware)

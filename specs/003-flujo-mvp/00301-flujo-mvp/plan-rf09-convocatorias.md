@@ -121,7 +121,14 @@ src/
    - `POST /api/evaluations/meetings`: Creación atómica de convocatoria con Orden del Día clasificado (`JwtAuthGuard`, `RolesGuard('SECRETARIA', 'ADMIN')`).
    - `GET /api/evaluations/meetings/:id`: Consulta detallada estructurada en las 4 secciones (`JwtAuthGuard`).
    - `GET /api/evaluations/meetings/:id/pdf`: Descarga del PDF oficial del Orden del Día (`JwtAuthGuard`).
+   - `POST /api/evaluations/meetings/recipients-preview`: convocados de una selección no guardada (RF-09.7, TSK-009-N29; `SECRETARIA`, `PRESIDENTE`; `200`, sin escritura).
 2. **Protección de Rutas**: Asegurar que ningún endpoint de meetings quede expuesto sin autenticación ni validación de roles.
+
+### Fase 5b: Datos para «Nueva convocatoria» (spec v1.7.60, RF-09.6 y RF-09.7, TSK-009-N29)
+1. **Evaluadores**: `findAssignedEvaluatorsForVersions(versionIds, statuses = [AssignmentStatus.ASSIGNED])`; el SQL pasa de `estado_id = $2` a `estado_id = ANY($2)`. El correo la llama sin el segundo argumento (igual que hoy); `findPendingProtocols` la llama una sola vez con todas las versiones y los estados 6 y 7 (sin consulta por protocolo).
+2. **Discrepancia**: `findPendingProtocols` ya carga el protocolo; `riskDiscrepancy = statusId === ProtocolStatus.DISCREPANCIA_RIESGO`. Sin consulta nueva.
+3. **Convocados**: `MeetingRecipientsService` (application) con `findCallMembers()`, `findDeadlineRecipients(versionIds)` y `preview(selection)`. `CreateMeetingUseCase` usa los dos primeros en sus envíos, cada uno con su propio manejo de errores; `preview` los une, quita repetidos y ordena. `IUserRepository.findByRoleCodes` agrega `roleCodes` (solo entre los códigos pedidos) a cada usuario; el cambio es aditivo y el otro llamador (`UnscheduledProtocolsAlertService`) no lo usa.
+4. **Sin migraciones** y sin cambios en `calculateSuggestedEvalDeadline` (spec, hallazgo 23).
 
 ### Fase 6: Migración de Datos y Backfill No Destructivo
 1. **Backfill de Datos Existentes**:
