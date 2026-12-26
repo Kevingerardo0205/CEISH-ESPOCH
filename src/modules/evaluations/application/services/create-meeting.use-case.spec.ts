@@ -4,6 +4,7 @@ import { CreateMeetingUseCase } from './create-meeting.use-case';
 import type { IFollowUpReviewerSupport } from './create-meeting.use-case';
 import type { IMeetingRepositoryPort } from '../../domain/ports/meeting-repository.port';
 import type { IMeetingPdfGeneratorPort } from '../../domain/ports/meeting-pdf-generator.port';
+import { MeetingRecipientsService } from './meeting-recipients.service';
 import { CalculateMeetingDatesService } from './calculate-meeting-dates.service';
 import {
   SystemParamsService,
@@ -90,11 +91,13 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
           id: 1,
           fullName: 'Evaluador Uno',
           institutionalEmail: 'eval1@espoch.edu.ec',
+          roleCodes: ['EVALUADOR'],
         },
         {
           id: 2,
           fullName: 'Presidente CEISH',
           institutionalEmail: 'pres@espoch.edu.ec',
+          roleCodes: ['EVALUADOR'],
         },
       ]),
       findByEmail: jest.fn(),
@@ -122,7 +125,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       pdfGeneratorMock,
       calculateDatesService,
       emailServiceMock,
-      userRepoMock,
+      new MeetingRecipientsService(repositoryMock, userRepoMock),
       evaluatorEmitterMock,
       followUpReviewersMock as unknown as IFollowUpReviewerSupport,
     );
@@ -625,7 +628,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       pdfGeneratorMock,
       svcWith3,
       emailServiceMock,
-      userRepoMock,
+      new MeetingRecipientsService(repositoryMock, userRepoMock),
       evaluatorEmitterMock,
       followUpReviewersMock as unknown as IFollowUpReviewerSupport,
     );
@@ -1115,11 +1118,13 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
           id: 10,
           fullName: 'Eva Luador',
           institutionalEmail: 'eva@espoch.edu.ec',
+          roleCodes: ['EVALUADOR'],
         },
         {
           id: 20,
           fullName: 'Pres CEISH',
           institutionalEmail: 'pres@espoch.edu.ec',
+          roleCodes: ['EVALUADOR'],
         },
       ]);
 
@@ -1162,8 +1167,14 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
           id: 10,
           fullName: 'Falla',
           institutionalEmail: 'falla@espoch.edu.ec',
+          roleCodes: ['EVALUADOR'],
         },
-        { id: 20, fullName: 'OK', institutionalEmail: 'ok@espoch.edu.ec' },
+        {
+          id: 20,
+          fullName: 'OK',
+          institutionalEmail: 'ok@espoch.edu.ec',
+          roleCodes: ['EVALUADOR'],
+        },
       ]);
       (emailServiceMock.sendCallNotification as jest.Mock)
         .mockRejectedValueOnce(new Error('SMTP error'))
@@ -1206,6 +1217,7 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
           id: 1,
           fullName: 'Miembro',
           institutionalEmail: 'miembro@espoch.edu.ec',
+          roleCodes: ['EVALUADOR'],
         },
       ]);
       (emailServiceMock.sendCallNotification as jest.Mock).mockImplementation(
@@ -1255,6 +1267,15 @@ describe('CreateMeetingUseCase (T008 / TSK-009-006)', () => {
       expect(
         repositoryMock.findAssignedEvaluatorsForVersions,
       ).toHaveBeenCalledWith([137]);
+    });
+
+    it('TSK-009-N29: el correo consulta sin estados (solo ASIGNADO por defecto)', async () => {
+      await useCase.execute(baseParams);
+      await flushAsync();
+
+      expect(
+        repositoryMock.findAssignedEvaluatorsForVersions.mock.calls,
+      ).toEqual([[[137]]]);
     });
 
     it('N41-U-05 reescrito: evaluatorEmitter.emit se invoca DESPUÉS de saveMeetingWithAtomicNumber (orden N41 — deferred)', async () => {

@@ -7,6 +7,7 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import type { Response } from 'express';
 import { MeetingsController } from './meetings.controller';
 import { CreateMeetingUseCase } from '../../application/services/create-meeting.use-case';
+import { MeetingRecipientsService } from '../../application/services/meeting-recipients.service';
 import { CalculateMeetingDatesService } from '../../application/services/calculate-meeting-dates.service';
 import type { CreateMeetingDto } from '../../application/dtos/create-meeting.dto';
 import type { CalculateEvalDateDto } from '../../application/dtos/calculate-eval-date.dto';
@@ -43,6 +44,7 @@ describe('MeetingsController (T017 / RF-09)', () => {
   let calculateDatesServiceMock: jest.Mocked<CalculateMeetingDatesService>;
   let meetingRepositoryMock: jest.Mocked<IMeetingRepositoryPort>;
   let pdfGeneratorMock: jest.Mocked<IMeetingPdfGeneratorPort>;
+  let recipientsServiceMock: { preview: jest.Mock };
 
   beforeEach(async () => {
     createMeetingUseCaseMock = {
@@ -80,6 +82,7 @@ describe('MeetingsController (T017 / RF-09)', () => {
     pdfGeneratorMock = {
       generateAgendaPdf: jest.fn(),
     };
+    recipientsServiceMock = { preview: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [MeetingsController],
@@ -99,6 +102,10 @@ describe('MeetingsController (T017 / RF-09)', () => {
         {
           provide: 'IMeetingPdfGeneratorPort',
           useValue: pdfGeneratorMock,
+        },
+        {
+          provide: MeetingRecipientsService,
+          useValue: recipientsServiceMock,
         },
       ],
     })
@@ -128,6 +135,26 @@ describe('MeetingsController (T017 / RF-09)', () => {
       expect(result.data.suggestedEvalSubmissionDeadline).toBe(
         suggestedDate.toISOString(),
       );
+    });
+  });
+
+  describe('previewRecipients (TSK-009-N29, RF-09.7)', () => {
+    it('devuelve total y recipients tal como los arma el servicio', async () => {
+      const recipients = [{ userId: 1, fullName: 'A', roles: ['PRESIDENTE'] }];
+      recipientsServiceMock.preview.mockResolvedValue(recipients);
+
+      const result = await controller.previewRecipients({
+        protocolVersionIds: [137],
+      });
+
+      expect(recipientsServiceMock.preview).toHaveBeenCalledWith({
+        protocolVersionIds: [137],
+      });
+      expect(result).toEqual({
+        statusCode: 200,
+        message: 'Convocados obtenidos exitosamente',
+        data: { total: 1, recipients },
+      });
     });
   });
 

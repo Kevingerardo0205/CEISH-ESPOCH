@@ -22,6 +22,7 @@ import {
   MeetingDetailEntity,
   MeetingSummaryEntity,
   PendingProtocolEntity,
+  PendingProtocolEvaluatorModel,
   PendingFollowUpReportEntity,
   PendingRenewalRequestEntity,
   MeetingPlaceModel,
@@ -58,6 +59,7 @@ import {
   ENTREGA_EVALUACION_HORA_CORTE,
   ENTREGA_EVALUACION_ZONA_HORARIA,
 } from '../../../../shared/deadlines/deadline-rules';
+import { toEvaluatorProfile } from '../../../../shared/enums/evaluator-enums';
 import { toSafeDate } from '../../../../shared/utils/to-safe-date.util';
 import {
   TipoHitoSeguimiento,
@@ -103,6 +105,40 @@ const VERSION_REVIEW_DEADLINE_SQL = `
 
 /** Predicado único «plazo de evaluación vencido» sobre `rd` (lista y 409 al agendar). */
 const REVIEW_DEADLINE_EXPIRED_SQL = `COALESCE(rd.has_active AND NOW() > rd.review_deadline, false)`;
+
+/**
+ * TSK-009-N29 (RF-09.6): evaluadores por protocolo, uno por persona (vale la asignación de id
+ * mayor), por nombre y luego por id. Las filas son de una sola versión por protocolo.
+ */
+function groupEvaluatorsByProtocol(
+  rows: AssignedEvaluatorInfo[],
+): Map<number, PendingProtocolEvaluatorModel[]> {
+  const byProtocol = new Map<
+    number,
+    Map<number, PendingProtocolEvaluatorModel>
+  >();
+  for (const row of [...rows].sort((a, b) => a.assignmentId - b.assignmentId)) {
+    const people =
+      byProtocol.get(row.protocolId) ??
+      new Map<number, PendingProtocolEvaluatorModel>();
+    people.set(row.evaluatorId, {
+      evaluatorId: row.evaluatorId,
+      fullName: row.evaluatorFullName ?? '',
+      profile: toEvaluatorProfile(row.evaluatorProfile),
+    });
+    byProtocol.set(row.protocolId, people);
+  }
+  return new Map(
+    [...byProtocol].map(([protocolId, people]) => [
+      protocolId,
+      [...people.values()].sort(
+        (a, b) =>
+          a.fullName.localeCompare(b.fullName, 'es') ||
+          a.evaluatorId - b.evaluatorId,
+      ),
+    ]),
+  );
+}
 
 /** Fila cruda de findNextMeeting (RF-ALR.f.7). */
 interface NextMeetingRow {
@@ -954,24 +990,34 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
     type ProtocolWithVersion = ProtocolOrmEntity & {
       activeVersion: ProtocolVersionOrmEntity;
     };
-    const mapped = protocols
-      .filter((p): p is ProtocolWithVersion => p.activeVersion != null)
-      .map((p) => {
-        const deadline = toSafeDate(
-          p.responseDeadline || p.receptionDate || p.createdAt,
-        );
-        return {
-          protocolId: p.id,
-          versionId: p.activeVersion.id,
-          versionNumber: p.activeVersion.versionNumber ?? null,
-          ceishCode: p.ceishCode ?? null,
-          title: p.title ?? null,
-          studyType: p.studyType?.name ?? null,
-          investigatorName: p.principalInvestigator?.fullName ?? null,
-          receptionDate: toSafeDate(p.receptionDate),
-          deadline,
-        };
-      });
+    const withVersion = protocols.filter(
+      (p): p is ProtocolWithVersion => p.activeVersion != null,
+    );
+    const evaluators = groupEvaluatorsByProtocol(
+      await this.findAssignedEvaluatorsForVersions(
+        withVersion.map((p) => p.activeVersion.id),
+        [AssignmentStatus.ASSIGNED, AssignmentStatus.COMPLETED],
+      ),
+    );
+    const mapped = withVersion.map((p) => {
+      const deadline = toSafeDate(
+        p.responseDeadline || p.receptionDate || p.createdAt,
+      );
+      return {
+        protocolId: p.id,
+        versionId: p.activeVersion.id,
+        versionNumber: p.activeVersion.versionNumber ?? null,
+        ceishCode: p.ceishCode ?? null,
+        title: p.title ?? null,
+        studyType: p.studyType?.name ?? null,
+        investigatorName: p.principalInvestigator?.fullName ?? null,
+        receptionDate: toSafeDate(p.receptionDate),
+        deadline,
+        evaluators: evaluators.get(p.id) ?? [],
+        // RF-09.6: estado guardado; las propuestas ya están archivadas (RF-12.2e).
+        riskDiscrepancy: p.statusId === +ProtocolStatus.DISCREPANCIA_RIESGO,
+      };
+    });
 
     mapped.sort((a, b) => {
       const ta = a.deadline?.getTime() ?? 0;
@@ -1065,6 +1111,7 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
 
   async findAssignedEvaluatorsForVersions(
     versionIds: number[],
+    statuses: readonly AssignmentStatus[] = [AssignmentStatus.ASSIGNED],
   ): Promise<AssignedEvaluatorInfo[]> {
     if (!versionIds.length) return [];
     const rows: Array<{
@@ -1092,8 +1139,8 @@ export class MeetingTypeOrmRepository implements IMeetingRepositoryPort {
        LEFT JOIN catalogos.usuarios u      ON u.id  = ae.evaluador_id
        LEFT JOIN catalogos.perfiles_evaluador pe ON pe.id = ae.perfil_id
        WHERE ae.version_id = ANY($1)
-         AND ae.estado_id  = $2`,
-      [versionIds, AssignmentStatus.ASSIGNED],
+         AND ae.estado_id  = ANY($2::int[])`,
+      [versionIds, statuses],
     );
     return rows.map((r) => ({
       assignmentId: r.assignment_id,

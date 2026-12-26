@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { EvaluatorProfile } from '../../../../../shared/enums/evaluator-enums';
 
 export class PendingProtocolListResponseDto {
   @ApiProperty({ example: 200 })
@@ -9,6 +10,18 @@ export class PendingProtocolListResponseDto {
 
   @ApiProperty({ type: () => [PendingProtocolDto] })
   data!: PendingProtocolDto[];
+}
+
+/** TSK-009-N29 (RF-09.6) */
+export class PendingProtocolEvaluatorDto {
+  @ApiProperty({ example: 12 })
+  evaluatorId!: number;
+
+  @ApiProperty({ example: 'Nombre Apellido' })
+  fullName!: string;
+
+  @ApiProperty({ enum: EvaluatorProfile, nullable: true })
+  profile!: EvaluatorProfile | null;
 }
 
 export class PendingProtocolDto {
@@ -38,6 +51,20 @@ export class PendingProtocolDto {
 
   @ApiProperty({ example: '2026-10-15T00:00:00.000Z', nullable: true })
   deadline!: string | null;
+
+  @ApiProperty({
+    type: () => [PendingProtocolEvaluatorDto],
+    description:
+      'Evaluadores de la versión con asignación ASIGNADO o COMPLETADO, uno por persona.',
+  })
+  evaluators!: PendingProtocolEvaluatorDto[];
+
+  @ApiProperty({
+    example: false,
+    description:
+      'true si el protocolo está en DISCREPANCIA_RIESGO; false no indica que esté listo para decidir.',
+  })
+  riskDiscrepancy!: boolean;
 }
 
 /** TSK-016-SG08b */

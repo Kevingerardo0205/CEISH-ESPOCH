@@ -61,9 +61,14 @@ export abstract class IUserRepository {
     maxAttempts: number,
   ): Promise<CodeAttemptResult>;
   /** Devuelve usuarios activos cuyos roles incluyan alguno de los códigos dados. */
-  abstract findByRoleCodes(
-    codes: string[],
-  ): Promise<
-    Array<{ id: number; fullName: string; institutionalEmail: string }>
-  >;
+  abstract findByRoleCodes(codes: string[]): Promise<UserByRole[]>;
+}
+
+/** Usuario activo encontrado por rol. */
+export interface UserByRole {
+  id: number;
+  fullName: string;
+  institutionalEmail: string;
+  /** TSK-009-N29: cuáles de los códigos pedidos tiene (no lista sus otros roles). */
+  roleCodes: string[];
 }

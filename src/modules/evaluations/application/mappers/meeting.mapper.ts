@@ -134,5 +134,7 @@ export function toPendingProtocol(
     investigatorName: model.investigatorName,
     receptionDate: model.receptionDate?.toISOString() ?? null,
     deadline: model.deadline?.toISOString() ?? null,
+    evaluators: model.evaluators,
+    riskDiscrepancy: model.riskDiscrepancy,
   };
 }

@@ -785,6 +785,63 @@ Resultados finales: `npm test` 290 tests, 49 suites ✓ — E2E 93 tests, 7 suit
   - tests (MODIFICAR)
 - **Dependencias**: `TSK-009-N27`
 
+### Task TSK-009-N29 - [x] COMPLETADA (rama `feat/tsk-009-n29-datos-nueva-convocatoria`, commit de código `5a612cd`; spec v1.7.60)
+- **ID Único**: `TSK-009-N29`
+- **Requisito Relacionado**: `RF-09.6`, `RF-09.7` (decisiones 177 a 182). Frontend: F04-T05b (spec-ui v0.6, P1, P2 y P4).
+- **Descripción**:
+  Datos que necesita el rediseño de «Nueva convocatoria»: (a) `evaluators` y (b) `riskDiscrepancy` en `GET /evaluations/meetings/pending-protocols`; (c) `POST /evaluations/meetings/recipients-preview` con la lista de convocados, calculada por el mismo servicio que usa el envío real. Cambios aditivos, sin migración.
+- **Fuera de alcance**: estado de revisión del informe (decisión 179); chip «Listo» o campo de dictámenes completos (decisión 182); cálculo del plazo de entrega y CS-06 (decisión 181, PR de docs aparte); a quién se envían los correos; correo a los revisores de informes; asistencia y quórum (RF-09.5); excluir de `pending-protocols` las versiones ya agendadas.
+- **Archivos Afectados**:
+  - `src/modules/evaluations/application/services/meeting-recipients.service.ts` (CREAR)
+  - `src/modules/evaluations/application/services/meeting-recipients.service.spec.ts` (CREAR)
+  - `src/modules/evaluations/application/dtos/meeting-recipients-preview.dto.ts` (CREAR; reutiliza los validadores de `CreateMeetingDto`)
+  - `src/modules/evaluations/application/dtos/response/meeting-recipients.dto.ts` (CREAR)
+  - `test/meeting-recipients.e2e-spec.ts` (CREAR; base real `ceish_test_db`)
+  - `src/modules/evaluations/application/services/create-meeting.use-case.ts` y su spec (MODIFICAR)
+  - `src/modules/evaluations/application/dtos/response/pending-protocol.dto.ts` (MODIFICAR)
+  - `src/modules/evaluations/application/mappers/meeting.mapper.ts` y su spec (MODIFICAR)
+  - `src/modules/evaluations/domain/entities/meeting.entity.ts` (MODIFICAR)
+  - `src/modules/evaluations/domain/ports/meeting-repository.port.ts` (MODIFICAR)
+  - `src/modules/evaluations/infrastructure/repositories/meeting-typeorm.repository.ts` y su spec (MODIFICAR)
+  - `src/modules/evaluations/infrastructure/controllers/meetings.controller.ts` y su spec (MODIFICAR)
+  - `src/modules/evaluations/evaluations.module.ts` (MODIFICAR)
+  - `src/modules/auth/domain/ports/user.repository.port.ts` y `src/modules/auth/infrastructure/repositories/user.typeorm.repository.ts` (MODIFICAR: `roleCodes` en `findByRoleCodes`)
+  - Mocks de `findByRoleCodes` y del módulo en `test/meetings*.e2e-spec.ts` y `unscheduled-protocols-alert.service.spec.ts` (MODIFICAR solo si dejan de compilar)
+- **Tests**:
+  - Evaluadores: 6 y 7 entran; 5, 8, 26 y 27 no; persona repetida → una entrada (asignación de `id` mayor); sin 6 ni 7 → `[]`; una sola consulta para todas las versiones.
+  - Discrepancia: estado 16 → `true`; otro estado o `null` → `false`; con las propuestas archivadas sigue `true`.
+  - Correo: un evaluador en 7 no recibe el aviso de fecha de entrega (sin cambios) y la llamada sigue siendo con un solo argumento.
+  - Convocados: Presidencia y evaluadores activos entran; usuario solo `SECRETARIA` no; `SECRETARIA` + `EVALUADOR` entra con `['EVALUADOR']`; Presidencia que también es evaluadora → una entrada con los dos roles; asignado en 6 inactivo o sin rol → entra; revisor de informe → una sola entrada; selección vacía → 200; id no entero → 400; `INVESTIGADOR` o `EVALUADOR` → 403.
+  - Paridad: con la misma selección, `recipients` coincide con los usuarios a los que el `POST /evaluations/meetings` intenta notificar.
+  - Sin efectos: la consulta no crea convocatorias ni envía correos.
+- **Mutaciones mínimas**: valor por defecto con 6 y 7; quitar el 7 en `pending-protocols`; aceptar también 26 y 27 en `pending-protocols`; comparar propuestas en vez del estado 16; agregar `SECRETARIA` a los roles; quitar la unión del segundo grupo; quitar la deduplicación.
+- **Dependencias**: ninguna.
+- **Hecho cuando**: los dos endpoints cumplen RF-09.6 y RF-09.7, los correos de la convocatoria salen a los mismos destinatarios que antes, y pasan `npx tsc --noEmit`, `npx jest` y las E2E tocadas dos veces seguidas.
+- **Resultados medidos (26/12/2026)**:
+  - **Unitarias**: antes `Tests: 1960 passed` (115 suites); después `Test Suites: 116 passed, 116 total | Tests: 1975 passed, 1975 total`, dos veces.
+  - **`npx tsc --noEmit`**: solo los 2 errores previos de `test/reception-checklist-version.e2e-spec.ts:328`.
+  - **E2E nueva** `test/meeting-recipients.e2e-spec.ts`: 13/13, dos veces. Comprueba al final que no deja protocolos, usuarios ni convocatorias de prueba.
+  - **E2E relacionadas**, dos rondas: `meetings` 16/16, `meetings-concurrency` 3/3, `meetings-pdf` 3/3, `meetings-con-informes` 23/23, `meetings-resultado-pleno` 3/3, `meeting-pdf-real` 9/9, `meeting-candidates-deadline` 10/10, `real-db-evaluations` 65/65, `fixed-roles-matrix` 82/82, `swc-entities-boot` 2/2.
+  - **`evaluations-contract`**: 0/31 en la primera ronda por este cambio (arma el módulo a mano y le faltaba `MeetingRecipientsService`). Con el proveedor agregado, 31/31 en tres corridas.
+  - **`meetings-next`**: **NO VERIFICADA** (0/17 en las dos rondas): aborta porque falta `E2E_TEST_ACCOUNTS_PASSWORD`.
+  - **Suite E2E completa**: **NO EJECUTADO**; la corre la usuaria.
+  - **ESLint**: sin problemas nuevos; `user.typeorm.repository.ts` (14 errores) y `meetings.controller.spec.ts` (1 aviso) quedan igual que en `dev`.
+- **Mutaciones** (unitarias: 104 pruebas de 3 specs; E2E: 13 de `meeting-recipients`; todas revertidas editando, con el diff idéntico al anterior):
+
+  | # | Mutación | Unitaria que falla | E2E que falla | Unitarias | E2E |
+  |---|---|---|---|---|---|
+  | M1 | Valor por defecto con 6 y 7 | `findAssignedEvaluatorsForVersions sin estados consulta solo ASIGNADO (6)` | C2 y C5 | 1 failed, 103 passed | 2 failed, 11 passed |
+  | M2 | Quitar el 7 de `pending-protocols` | `una sola consulta para todas las versiones, con los estados 6 y 7…` | P1 | 1 failed, 103 passed | 1 failed, 12 passed |
+  | M3 | Aceptar 26 y 27 | la misma de M2 | P1 | 1 failed, 103 passed | 1 failed, 12 passed |
+  | M4 | Comparar propuestas vigentes en vez del estado 16 | `estado 16 → riskDiscrepancy true` y la de M2 | P3 | 2 failed, 102 passed | 1 failed, 12 passed |
+  | M5 | Agregar `SECRETARIA` a los roles | `pide solo los roles PRESIDENTE y EVALUADOR (la Secretaría no)` | C1 | 1 failed, 103 passed | 1 failed, 12 passed |
+  | M6 | Quitar la unión del segundo grupo | `une los dos grupos sin repetidos…` | C2 y C5 | 1 failed, 103 passed | 2 failed, 11 passed |
+  | M7 | Quitar la deduplicación de convocados | la misma de M6 | C5 | 1 failed, 103 passed | 1 failed, 12 passed |
+  | M8 | Quitar la deduplicación de `evaluators` | `persona repetida → una entrada…` | P1 | 1 failed, 103 passed | 1 failed, 12 passed |
+- **Notas**:
+  - Archivos modificados fuera de la lista inicial: `test/real-db-evaluations.e2e-spec.ts` (claves del contrato y `roleCodes` en un mock) y `test/evaluations-contract.e2e-spec.ts` (proveedor nuevo). `unscheduled-protocols-alert.service.spec.ts` y `test/meetings*.e2e-spec.ts` no hicieron falta.
+  - `CreateMeetingUseCase` recibe `MeetingRecipientsService` en lugar de `IUserRepository`; no le quedaba otro uso.
+
 ### Task TSK-SEC-01 - [ ] PENDIENTE
 - **ID Único**: `TSK-SEC-01`
 - **Requisito Relacionado**: Seguridad transversal (DosDefenseMiddleware)

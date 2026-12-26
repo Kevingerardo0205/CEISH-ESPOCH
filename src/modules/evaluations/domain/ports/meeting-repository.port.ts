@@ -8,6 +8,7 @@ import {
   MeetingPlaceFullModel,
   NextMeetingEntity,
 } from '../entities/meeting.entity';
+import type { AssignmentStatus } from '../enums/assignment-status.enum';
 import { TipoHitoSeguimiento } from '../../../follow-up/domain/agenda-entregable.enums';
 
 /**
@@ -265,8 +266,12 @@ export interface IMeetingRepositoryPort {
 
   deletePlace(id: string): Promise<void>;
 
-  /** Devuelve asignaciones ASSIGNED activas con datos de contacto para emitir notificación al agendar (TSK-002-N41). */
+  /**
+   * Asignaciones de las versiones con datos de contacto. Por defecto solo ASSIGNED, para emitir la
+   * notificación al agendar (TSK-002-N41); `statuses` permite otros estados (TSK-009-N29).
+   */
   findAssignedEvaluatorsForVersions(
     versionIds: number[],
+    statuses?: readonly AssignmentStatus[],
   ): Promise<AssignedEvaluatorInfo[]>;
 }
