@@ -785,12 +785,12 @@ Resultados finales: `npm test` 290 tests, 49 suites ✓ — E2E 93 tests, 7 suit
   - tests (MODIFICAR)
 - **Dependencias**: `TSK-009-N27`
 
-### Task TSK-009-N29 - [ ] PENDIENTE (spec v1.7.60; diseño por revisar por la usuaria antes del código)
+### Task TSK-009-N29 - [ ] PENDIENTE (spec v1.7.60; diseño aprobado por la usuaria el 26/12/2026)
 - **ID Único**: `TSK-009-N29`
-- **Requisito Relacionado**: `RF-09.6`, `RF-09.7` (decisiones 177 a 181). Frontend: F04-T05b (spec-ui v0.6, P1, P2 y P4).
+- **Requisito Relacionado**: `RF-09.6`, `RF-09.7` (decisiones 177 a 182). Frontend: F04-T05b (spec-ui v0.6, P1, P2 y P4).
 - **Descripción**:
   Datos que necesita el rediseño de «Nueva convocatoria»: (a) `evaluators` y (b) `riskDiscrepancy` en `GET /evaluations/meetings/pending-protocols`; (c) `POST /evaluations/meetings/recipients-preview` con la lista de convocados, calculada por el mismo servicio que usa el envío real. Cambios aditivos, sin migración.
-- **Fuera de alcance**: estado de revisión del informe (decisión 179); cálculo del plazo de entrega y CS-06 (decisión 181, PR de docs aparte); a quién se envían los correos; correo a los revisores de informes; asistencia y quórum (RF-09.5); excluir de `pending-protocols` las versiones ya agendadas.
+- **Fuera de alcance**: estado de revisión del informe (decisión 179); chip «Listo» o campo de dictámenes completos (decisión 182); cálculo del plazo de entrega y CS-06 (decisión 181, PR de docs aparte); a quién se envían los correos; correo a los revisores de informes; asistencia y quórum (RF-09.5); excluir de `pending-protocols` las versiones ya agendadas.
 - **Archivos Afectados**:
   - `src/modules/evaluations/application/services/meeting-recipients.service.ts` (CREAR)
   - `src/modules/evaluations/application/services/meeting-recipients.service.spec.ts` (CREAR)
