@@ -188,6 +188,23 @@ src/
 
 ---
 
+## 1g. Datos de usuario en las respuestas (TSK-SEC-05)
+
+**Requisitos:** HU-001 q) del spec v3.7.13 (25/12/2026), decisiones 168 a 172
+**Módulos:** `auth` (entidad), `protocols` (mapper), `evaluations` (dos servicios). Sin migración, sin rutas nuevas y sin cambios en el frontend.
+
+| Punto | Diseño |
+|---|---|
+| Causa | `UserOrmEntity`: `select: false` y sin valor inicial en `confirmationTokenHash`, `resetPasswordTokenHash` y `resetPasswordExpires`; `refreshTokenHash` ya era `select: false` y también pierde su valor inicial. Todos los usos de auth leen al usuario con `findByEmail`, que ya los selecciona: el flujo de los códigos no cambia. Sin valor inicial, un `save()` de un usuario cargado sin ellos no los borra. |
+| Forma del investigador | `ProtocolMapper` ya arma `{ id, fullName }` en `toListResponse`: se extrae a un método y se agrega otro que devuelve el protocolo con el investigador limitado. No se crea otro mapper. |
+| `evaluations.service.ts` | `getProtocolsPendingPeerAssignment` y los dos caminos de `getMyPendingPeerAssignments` (canónico y legacy). |
+| `calls.service.ts` | `getPendingProtocolsForCall` y `findProtocolsByCallId`, solo el mapeo de la respuesta (decisión 170). |
+| Prueba permanente | `test/response-secrets.e2e-spec.ts`: lee las rutas GET del router de la aplicación, sustituye los parámetros por ids de prueba y busca claves de hash, valores con forma de bcrypt y los hashes reales de los usuarios de prueba. |
+| Frontend | Lee de estas respuestas `principalInvestigator.fullName`, y en `my-pending` solo `id`, `ceishCode` y `title` del protocolo: no hay que cambiarlo. |
+| Despliegue | Sin orden especial: no hay migración ni bloqueo. |
+
+---
+
 ## 2. Modelo de Datos (Esquema JSON & Ejemplo)
 
 Representación del modelo de dominio serializado para un Protocolo de Investigación completo con su historial de versión v2.0, Aceptación Explícita con IP, Asignación de Evaluadores con Cuotas, y Referencia Quipux:

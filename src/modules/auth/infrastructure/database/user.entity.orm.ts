@@ -34,7 +34,7 @@ export class UserOrmEntity extends BaseOrmEntity {
     nullable: true,
     select: false,
   })
-  refreshTokenHash: string | null = null;
+  refreshTokenHash?: string | null;
 
   @Column({ name: 'ultimo_acceso', type: 'timestamptz', nullable: true })
   lastAccess: Date | null = null;
@@ -47,8 +47,9 @@ export class UserOrmEntity extends BaseOrmEntity {
     type: 'varchar',
     length: 255,
     nullable: true,
+    select: false,
   })
-  confirmationTokenHash: string | null = null;
+  confirmationTokenHash?: string | null;
 
   @Column({
     name: 'token_confirmacion_expira',
@@ -71,15 +72,17 @@ export class UserOrmEntity extends BaseOrmEntity {
     type: 'varchar',
     length: 255,
     nullable: true,
+    select: false,
   })
-  resetPasswordTokenHash: string | null = null;
+  resetPasswordTokenHash?: string | null;
 
   @Column({
     name: 'token_recuperacion_expira',
     type: 'timestamptz',
     nullable: true,
+    select: false,
   })
-  resetPasswordExpires: Date | null = null;
+  resetPasswordExpires?: Date | null;
 
   @Column({
     name: 'token_recuperacion_intentos',

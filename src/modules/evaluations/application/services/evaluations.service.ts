@@ -89,6 +89,10 @@ import { ReceptionStatus } from '../../../protocols/domain/enums/reception-statu
 import { PeerRiskAssignmentOrmEntity } from '../../infrastructure/database/peer-assignment.entity.orm';
 import { RiskLevelOrmEntity } from '../../../protocols/infrastructure/database/risk-level.entity.orm';
 import { ProtocolOrmEntity } from '../../../protocols/infrastructure/database/protocol.entity.orm';
+import {
+  ProtocolMapper,
+  ProtocolWithLimitedInvestigator,
+} from '../../../protocols/application/mappers/protocol.mapper';
 import { UserOrmEntity } from '../../../auth/infrastructure/database/user.entity.orm';
 import { AssignPeerEvaluatorsDto } from '../dtos/assign-peer-evaluators.dto';
 import { SubmitPeerRiskDto } from '../dtos/submit-peer-risk.dto';
@@ -131,8 +135,14 @@ export interface PendingPeerRiskAssignmentItem {
   proposedRiskLevelId: number | null;
   observations: string | null;
   reportPath: string | null;
-  protocol?: ProtocolOrmEntity;
+  protocol?: ProtocolWithLimitedInvestigator;
 }
+
+/** Asignación legacy (`asignaciones_pares_riesgo`) con el investigador principal limitado. */
+type LegacyPeerRiskAssignmentItem = Omit<
+  PeerRiskAssignmentOrmEntity,
+  'protocol'
+> & { protocol?: ProtocolWithLimitedInvestigator };
 
 @Injectable()
 export class EvaluationsService {
@@ -1020,8 +1030,10 @@ export class EvaluationsService {
   /**
    * Obtener protocolos completados que requieren asignación de pares evaluadores (Secretaría)
    */
-  async getProtocolsPendingPeerAssignment() {
-    return this.protocolOrmRepository.find({
+  async getProtocolsPendingPeerAssignment(): Promise<
+    ProtocolWithLimitedInvestigator[]
+  > {
+    const protocols = await this.protocolOrmRepository.find({
       where: {
         activeVersion: {
           reception: {
@@ -1040,6 +1052,7 @@ export class EvaluationsService {
       ],
       order: { createdAt: 'DESC' },
     });
+    return protocols.map((p) => ProtocolMapper.withLimitedInvestigator(p));
   }
 
   /**
@@ -1262,7 +1275,7 @@ export class EvaluationsService {
   async getMyPendingPeerAssignments(
     evaluatorId: number,
   ): Promise<
-    Array<PendingPeerRiskAssignmentItem | PeerRiskAssignmentOrmEntity>
+    Array<PendingPeerRiskAssignmentItem | LegacyPeerRiskAssignmentItem>
   > {
     // 1. Asignaciones canónicas (asignaciones_evaluacion con es_asignado_anexo_10 = true)
     const canonicalAssignments = await this.evalAssignmentRepo.find({
@@ -1298,7 +1311,9 @@ export class EvaluationsService {
           proposedRiskLevelId: null,
           observations: null,
           reportPath: null,
-          protocol: a.version?.protocol,
+          protocol:
+            a.version?.protocol &&
+            ProtocolMapper.withLimitedInvestigator(a.version.protocol),
         });
       }
     }
@@ -1326,9 +1341,13 @@ export class EvaluationsService {
     );
 
     // TSK-002-N52: RF-12.7 (4) y (4b) derogados; el evaluador trabaja su asignación desde que se asigna, sin esperar la convocatoria (antes filtro N42 legacy).
-    const filteredLegacy = legacyAssignments.filter(
-      (l) => !canonicalProtocolIds.has(l.protocolId),
-    );
+    const filteredLegacy = legacyAssignments
+      .filter((l) => !canonicalProtocolIds.has(l.protocolId))
+      .map((l) => ({
+        ...l,
+        protocol:
+          l.protocol && ProtocolMapper.withLimitedInvestigator(l.protocol),
+      }));
 
     return [...canonicalMapped, ...filteredLegacy];
   }

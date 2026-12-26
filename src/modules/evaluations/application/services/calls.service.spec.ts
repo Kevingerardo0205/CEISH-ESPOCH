@@ -110,3 +110,74 @@ describe('CallsService.createCall — fecha límite solo en estado 6 (TSK-015-N2
     }
   });
 });
+
+/** TSK-SEC-05 (HU-001 q, decisión 169): del investigador principal solo salen id y fullName. */
+describe('CallsService — investigador principal limitado (TSK-SEC-05)', () => {
+  const protocolo = (id: number, conInvestigador = true) => ({
+    id,
+    title: `Protocolo ${id}`,
+    createdAt: new Date(2026, 0, id),
+    principalInvestigator: conInvestigador
+      ? {
+          id: 90,
+          fullName: 'Investigador de Prueba',
+          nationalId: 'ZZ_TEST_CEDULA',
+          institutionalEmail: 'ip@prueba.test',
+          resetPasswordTokenHash: 'hash-de-prueba',
+        }
+      : null,
+  });
+
+  const montar = (protocolos: unknown[], items: unknown[] = []) => {
+    const qb = {
+      innerJoinAndSelect: () => qb,
+      leftJoinAndSelect: () => qb,
+      where: () => qb,
+      andWhere: () => qb,
+      getMany: () => Promise.resolve(protocolos),
+    };
+    const sinUso = {} as never;
+    return new CallsService(
+      sinUso,
+      { find: jest.fn().mockResolvedValue(items) } as never,
+      sinUso,
+      sinUso,
+      sinUso,
+      sinUso,
+      sinUso,
+      { createQueryBuilder: () => qb } as never,
+      sinUso,
+      sinUso,
+      sinUso,
+      sinUso,
+      sinUso,
+    );
+  };
+
+  const LIMITADO = { id: 90, fullName: 'Investigador de Prueba' };
+
+  it('getPendingProtocolsForCall devuelve { id, fullName } y conserva el resto', async () => {
+    const [con, sin] = await montar([
+      protocolo(1),
+      protocolo(2, false),
+    ]).getPendingProtocolsForCall();
+    expect(con).toEqual({ ...protocolo(1), principalInvestigator: LIMITADO });
+    expect(sin.principalInvestigator).toBeNull();
+  });
+
+  it('findProtocolsByCallId devuelve { id, fullName } y admite un ítem sin protocolo', async () => {
+    const res = await montar(
+      [],
+      [
+        { id: 'a', orden: 1, protocolo: protocolo(1) },
+        { id: 'b', orden: 2, protocolo: null },
+      ],
+    ).findProtocolsByCallId('conv');
+    expect(res[0]).toEqual({
+      id: 'a',
+      orden: 1,
+      protocolo: { ...protocolo(1), principalInvestigator: LIMITADO },
+    });
+    expect(res[1].protocolo).toBeNull();
+  });
+});

@@ -2,7 +2,7 @@
 
 **Código de Especificación:** `specs/001-flujo-mvp/spec.md`  
 **Proyecto:** CEISH-ESPOCH Backend  
-**Versión:** 3.7.11
+**Versión:** 3.7.13
 **Estado:** Aprobado  
 **Historial:** 2026-10-10 — v3.3.0: alineado con decisiones de Secretaría/Tutor (ver Pendientes por confirmar)  
 **Historial:** 2026-10-10 — v3.3.1: RF-16.1 avisos de renovación actualizados a 90, 60 y 15 días; parámetro `alerta_renovacion_offsets_dias`  
@@ -29,6 +29,7 @@
 **Historial:** 2026-11-24 — v3.7.9: matriz de permisos de resoluciones: `RESOLUCION_CREAR` solo para SECRETARIA (la PRESIDENTE pierde la creación y ve la resolución en solo lectura con `RESOLUCION_HISTORIAL`); `RESOLUCION_FIRMAR` sin endpoint (firma externa). Ver RF-17.7 de specs/003 (decisión 24/11/2026)  
 **Historial:** 2026-11-24 — v3.7.10: nuevo permiso `PLENO_RESULTADO_REGISTRAR` (registro del resultado del pleno por protocolo, RF-17.1 de specs/003 v1.6.2), concedido solo a SECRETARIA; migración de datos separada de la de esquema  
 **Historial:** 2026-12-24 — v3.7.11: hallazgos del Paso 0 de autenticación y alcance confirmado por la usuaria el 24/12/2026 (TSK-SEC-03, decisiones 148 a 160; la numeración continúa la de specs/003, que llegó a la 147). HU-001 l) renovación de sesión: el refresh token se verifica por firma y vencimiento, el usuario sale del `sub`, el hash pasa a SHA-256 y la rotación invalida el token anterior; m) cierre de sesión en el servidor (`POST /auth/logout`); n) códigos de 6 dígitos criptográficos, con vencimiento y máximo de intentos. Se precisan la sección 5 (punto 2) y la sección 6, que fijaban 15 minutos para todos los códigos sin que el código lo cumpliera
+**Historial:** 2026-12-25 — v3.7.13: hallazgo de seguridad del 25/12/2026 y decisiones de la usuaria de ese día (TSK-SEC-05, decisiones 168 a 172). HU-001 q) datos de usuario en las respuestas: ningún endpoint devuelve los hashes de los códigos, y cuatro endpoints de `/evaluations` limitan el investigador principal a `{ id, fullName }`. Se registran TSK-SEC-06 y TSK-SEC-07. La v3.7.12 y el punto p) son de TSK-SEC-04, en otra rama
 
 ---
 
@@ -246,6 +247,20 @@ Criterios EARS:
 **o) Sesión en el frontend (decisión 160, 24/12/2026, TSK-SEC-03)**
 
 - **Decisión 160.** Con la rotación real, dos pestañas que renuevan a la vez con el mismo token harían fallar a una. El frontend renueva dentro de un bloqueo entre pestañas (`navigator.locks`, nativo) y, al obtenerlo, si el token guardado ya cambió usa el nuevo en lugar de renovar otra vez. Al abrir o recargar con el access token vencido, intenta renovar antes de cerrar la sesión: hoy un 401 de `/auth/me` la cierra sin intentarlo. Cualquier 401 o 403 de `/auth/refresh` cierra la sesión local.
+
+**q) Datos de usuario en las respuestas (decisión 25/12/2026, TSK-SEC-05)**
+
+> Estado anterior (Paso 0, 25/12/2026, reproducido en `ceish_test_db` con datos ficticios): cuatro endpoints devolvían al investigador principal como entidad completa, con cédula, correo y los hashes de sus códigos de confirmación y de recuperación: `GET /evaluations/calls/protocols/pending` y `GET /evaluations/protocols/pending-peer-assignment` (SECRETARIA y PRESIDENTE), `GET /evaluations/calls/:id/protocols` (también EVALUADOR) y `GET /evaluations/peer-assignments/my-pending` (EVALUADOR). Un código tiene 900 000 valores posibles: quien lee su hash puede probarlos fuera del sistema, donde no aplica el máximo de 5 intentos (158), y cambiar la contraseña de esa persona.
+
+- **Decisión 168 — Los hashes no se cargan por defecto.** `token_confirmacion_hash`, `token_recuperacion_hash` y `token_recuperacion_expira` pasan a `select: false`, como ya lo son `password_hash` y `refresh_token_hash`, y, junto con `refresh_token_hash`, pierden su valor inicial `null` en la entidad (hacía que `GET /evaluations/evaluators/active` incluyera la clave `refreshTokenHash` en `null`). Solo los lee quien los pide de forma explícita (`findByEmail` y `findWithToken`). Cierra la causa para todos los endpoints, no solo para los cuatro reproducidos. `GET /auth/users` deja de incluir `resetPasswordExpires`, que el frontend no usa.
+- **Decisión 169 — Investigador principal limitado.** Los cuatro endpoints devuelven `principalInvestigator: { id, fullName }`, o `null` si no hay, con la misma forma que `GET /protocols` (RF-EST.3). El resto de cada respuesta no cambia.
+- **Decisión 170 — Excepción puntual para `/evaluations/calls`.** `CLAUDE.md` pide no agregar lógica a `CallsController` ni a `calls.service.ts`. La usuaria autorizó cambiar los dos endpoints obsoletos porque la fuga está activa; es el arreglo mínimo mientras se retiran por completo en una tarea aparte. La regla sigue vigente para todo lo demás.
+- **Decisión 171 — Prueba permanente.** Una E2E recorre todas las rutas GET registradas, con cada rol, y falla si una respuesta trae un hash. Una ruta GET nueva con parámetros que la prueba no conozca también la hace fallar, para que nadie la omita sin darse cuenta.
+- **Decisión 172 — El costo de bcrypt no sube.** Los códigos siguen con bcrypt de costo 10: subirlo encarece por igual cada validación legítima y no cierra la fuerza bruta sobre 900 000 valores. La defensa ante otra fuga es combinar el código con una clave del servidor (TSK-SEC-06).
+
+Criterios EARS:
+- **Cuando** cualquier endpoint responda, **el sistema debe** omitir los hashes de contraseña, de renovación y de códigos de cualquier usuario, incluido el propio.
+- **Cuando** uno de los cuatro endpoints devuelva un protocolo, **el sistema debe** incluir del investigador principal solo `id` y `fullName`.
 
 ---
 
