@@ -1,3 +1,4 @@
+import type { EvaluatorProfile } from '../../../../shared/enums/evaluator-enums';
 import { ConvocatoriaItemTipo } from '../../../../shared/enums/agenda-section.enum';
 
 /** Entidad ligera devuelta por saveMeetingWithAtomicNumber. */
@@ -130,6 +131,13 @@ export interface MeetingSummaryModel {
   informesCount: number;
 }
 
+/** TSK-009-N29 (RF-09.6): evaluador de un protocolo por agendar, sin correo. */
+export interface PendingProtocolEvaluatorModel {
+  evaluatorId: number;
+  fullName: string;
+  profile: EvaluatorProfile | null;
+}
+
 /**
  * Modelo de lectura para GET /meetings/pending-protocols.
  * El repositorio devuelve Date; el mapper genera ISO strings.
@@ -144,6 +152,10 @@ export interface PendingProtocolModel {
   investigatorName: string | null;
   receptionDate: Date | null;
   deadline: Date | null;
+  /** TSK-009-N29 (RF-09.6): evaluadores en ASIGNADO o COMPLETADO, uno por persona. */
+  evaluators: PendingProtocolEvaluatorModel[];
+  /** TSK-009-N29 (RF-09.6): el protocolo está en DISCREPANCIA_RIESGO. */
+  riskDiscrepancy: boolean;
 }
 
 /**

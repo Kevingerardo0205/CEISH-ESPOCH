@@ -57,6 +57,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { CreateMeetingUseCase } from '../../application/services/create-meeting.use-case';
 import { CalculateMeetingDatesService } from '../../application/services/calculate-meeting-dates.service';
+import { MeetingRecipientsService } from '../../application/services/meeting-recipients.service';
+import { MeetingRecipientsPreviewDto } from '../../application/dtos/meeting-recipients-preview.dto';
+import { MeetingRecipientsResponseDto } from '../../application/dtos/response/meeting-recipients.dto';
 import { CreateMeetingDto } from '../../application/dtos/create-meeting.dto';
 import { CalculateEvalDateDto } from '../../application/dtos/calculate-eval-date.dto';
 import {
@@ -87,6 +90,7 @@ export class MeetingsController {
     private readonly meetingRepository: IMeetingRepositoryPort,
     @Inject('IMeetingPdfGeneratorPort')
     private readonly pdfGenerator: IMeetingPdfGeneratorPort,
+    private readonly recipientsService: MeetingRecipientsService,
   ) {}
 
   // ==========================================
@@ -373,6 +377,27 @@ export class MeetingsController {
         suggestedEvalSubmissionDeadline:
           suggestedEvalSubmissionDeadline.toISOString(),
       },
+    };
+  }
+
+  /** TSK-009-N29 (RF-09.7): convocados de una selección sin guardar; no escribe ni envía nada. */
+  @Post('recipients-preview')
+  @Roles(RoleCode.SECRETARIA, RoleCode.PRESIDENTE)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Consultar a quién se notificaría al crear la convocatoria',
+    description:
+      'Lista sin repetidos de los usuarios que recibirían la convocatoria o el aviso de fecha de entrega con la selección indicada. No guarda ni envía nada, ni valida si la selección se puede agendar.',
+  })
+  @ApiOkResponse({ type: MeetingRecipientsResponseDto })
+  async previewRecipients(
+    @Body() dto: MeetingRecipientsPreviewDto,
+  ): Promise<MeetingRecipientsResponseDto> {
+    const recipients = await this.recipientsService.preview(dto);
+    return {
+      statusCode: HttpStatus.OK,
+      message: 'Convocados obtenidos exitosamente',
+      data: { total: recipients.length, recipients },
     };
   }
 

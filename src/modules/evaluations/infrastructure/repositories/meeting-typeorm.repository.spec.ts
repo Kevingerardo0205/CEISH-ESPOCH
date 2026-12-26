@@ -32,6 +32,7 @@ function makeDataSourceMock(findOneResult: unknown, qbResult?: unknown) {
         .fn()
         .mockReturnValue(makeQbMock(qbResult ?? [[], 0])),
     }),
+    query: jest.fn().mockResolvedValue([]),
   } as unknown as DataSource;
 }
 
@@ -1051,6 +1052,94 @@ describe('MeetingTypeOrmRepository — tolerancia a fechas string del ORM', () =
       // receptionDate debe ser Date, no string
       expect(result[0].receptionDate).toBeInstanceOf(Date);
       expect(() => result[0].receptionDate!.toISOString()).not.toThrow();
+    });
+
+    describe('TSK-009-N29 (RF-09.6): evaluators y riskDiscrepancy', () => {
+      const protocolo = (id: number, statusId: number | null) => ({
+        id,
+        statusId,
+        activeVersion: { id: id * 10, versionNumber: 1 },
+        createdAt: new Date('2026-01-01'),
+      });
+      const fila = (
+        assignmentId: number,
+        protocolId: number,
+        evaluatorId: number,
+        nombre: string,
+        perfil: string | null,
+      ) => ({
+        assignment_id: assignmentId,
+        evaluator_id: evaluatorId,
+        protocol_id: protocolId,
+        evaluator_email: 'x@test.local',
+        evaluator_full_name: nombre,
+        protocol_code: null,
+        evaluator_profile: perfil,
+        is_assigned_for_annex10: false,
+      });
+
+      it('una sola consulta para todas las versiones, con los estados 6 y 7; [] sin filas', async () => {
+        const ds = makeDataSourceMock(undefined, [
+          protocolo(1, 10),
+          protocolo(2, 10),
+        ]);
+        (ds.query as jest.Mock).mockResolvedValue([
+          fila(1, 1, 5, 'Beta', 'Salud'),
+          fila(2, 1, 6, 'Alfa', null),
+        ]);
+        const result = await new MeetingTypeOrmRepository(
+          ds,
+        ).findPendingProtocols();
+
+        expect((ds.query as jest.Mock).mock.calls).toHaveLength(1);
+        expect((ds.query as jest.Mock).mock.calls[0][1]).toEqual([
+          [10, 20],
+          [6, 7],
+        ]);
+        expect(result.map((p) => p.evaluators)).toEqual([
+          [
+            { evaluatorId: 6, fullName: 'Alfa', profile: null },
+            { evaluatorId: 5, fullName: 'Beta', profile: 'SALUD' },
+          ],
+          [],
+        ]);
+      });
+
+      it('persona repetida → una entrada, con el perfil de la asignación de id mayor', async () => {
+        const ds = makeDataSourceMock(undefined, [protocolo(1, 10)]);
+        (ds.query as jest.Mock).mockResolvedValue([
+          fila(9, 1, 5, 'Beta', 'Salud'),
+          fila(3, 1, 5, 'Beta', 'Jurídico'),
+        ]);
+        const [p] = await new MeetingTypeOrmRepository(
+          ds,
+        ).findPendingProtocols();
+
+        expect(p.evaluators).toEqual([
+          { evaluatorId: 5, fullName: 'Beta', profile: 'SALUD' },
+        ]);
+      });
+
+      it.each([
+        [16, true],
+        [10, false],
+        [14, false],
+        [null, false],
+      ])('estado %s → riskDiscrepancy %s', async (estado, esperado) => {
+        const ds = makeDataSourceMock(undefined, [protocolo(1, estado)]);
+        const [p] = await new MeetingTypeOrmRepository(
+          ds,
+        ).findPendingProtocols();
+        expect(p.riskDiscrepancy).toBe(esperado);
+      });
+    });
+
+    it('TSK-009-N29: findAssignedEvaluatorsForVersions sin estados consulta solo ASIGNADO (6)', async () => {
+      const ds = makeDataSourceMock(undefined);
+      await new MeetingTypeOrmRepository(ds).findAssignedEvaluatorsForVersions([
+        137,
+      ]);
+      expect((ds.query as jest.Mock).mock.calls[0][1]).toEqual([[137], [6]]);
     });
   });
 

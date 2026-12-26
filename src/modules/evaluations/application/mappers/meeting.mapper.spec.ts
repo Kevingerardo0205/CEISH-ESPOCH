@@ -4,6 +4,7 @@ import {
   toPendingProtocol,
   toNextMeeting,
 } from './meeting.mapper';
+import { EvaluatorProfile } from '../../../../shared/enums/evaluator-enums';
 import type {
   MeetingSummaryModel,
   MeetingDetailModel,
@@ -369,7 +370,23 @@ describe('meeting.mapper', () => {
       investigatorName: 'Juan Pérez',
       receptionDate: RECEPTION_DATE,
       deadline: EVAL_DEADLINE,
+      evaluators: [
+        {
+          evaluatorId: 7,
+          fullName: 'Evaluador Siete',
+          profile: EvaluatorProfile.SALUD,
+        },
+      ],
+      riskDiscrepancy: true,
     };
+
+    it('TSK-009-N29: conserva evaluators y riskDiscrepancy', () => {
+      const dto = toPendingProtocol(model);
+      expect(dto.evaluators).toEqual([
+        { evaluatorId: 7, fullName: 'Evaluador Siete', profile: 'SALUD' },
+      ]);
+      expect(dto.riskDiscrepancy).toBe(true);
+    });
 
     it('convierte receptionDate a ISO string', () => {
       const dto = toPendingProtocol(model);
@@ -414,9 +431,11 @@ describe('meeting.mapper', () => {
       const expected = [
         'ceishCode',
         'deadline',
+        'evaluators',
         'investigatorName',
         'protocolId',
         'receptionDate',
+        'riskDiscrepancy',
         'studyType',
         'title',
         'versionId',

@@ -20,6 +20,7 @@ import { SubmitEvaluationUseCase } from '../src/modules/evaluations/application/
 import { EvaluationsService } from '../src/modules/evaluations/application/services/evaluations.service';
 import { EvaluationConsolidationService } from '../src/modules/evaluations/application/services/evaluation-consolidation.service';
 import { CallsService } from '../src/modules/evaluations/application/services/calls.service';
+import { MeetingRecipientsService } from '../src/modules/evaluations/application/services/meeting-recipients.service';
 import { CreateMeetingUseCase } from '../src/modules/evaluations/application/services/create-meeting.use-case';
 import { CalculateMeetingDatesService } from '../src/modules/evaluations/application/services/calculate-meeting-dates.service';
 import { EvaluatorAssignmentAdapterService } from '../src/modules/evaluations/application/services/evaluator-assignment-adapter.service';
@@ -333,6 +334,10 @@ describe('Phase 2 Safety Net: Evaluations Contract & Authorization Tests (e2e)',
         },
         { provide: CallsService, useValue: mockCallsService },
         { provide: CreateMeetingUseCase, useValue: mockCreateMeetingUseCase },
+        {
+          provide: MeetingRecipientsService,
+          useValue: { preview: jest.fn().mockResolvedValue([]) },
+        },
         {
           provide: CalculateMeetingDatesService,
           useValue: mockCalculateDatesService,

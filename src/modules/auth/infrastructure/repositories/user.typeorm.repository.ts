@@ -10,6 +10,7 @@ import {
   AuthCodeKind,
   CodeAttemptResult,
   IUserRepository,
+  UserByRole,
 } from '../../domain/ports/user.repository.port';
 import { UserOrmEntity } from '../database/user.entity.orm';
 import { BaseTypeOrmRepository } from '../../../../shared/db/base.repository';
@@ -202,29 +203,29 @@ export class UserTypeOrmRepository
     return exhausted ? 'EXHAUSTED' : 'EXPIRED';
   }
 
-  async findByRoleCodes(
-    codes: string[],
-  ): Promise<
-    Array<{ id: number; fullName: string; institutionalEmail: string }>
-  > {
+  async findByRoleCodes(codes: string[]): Promise<UserByRole[]> {
     if (!codes.length) return [];
     const rows: Array<{
       id: number;
       nombres_completos: string;
       email_institucional: string;
+      role_codes: string[];
     }> = await this.dataSource.query(
-      `SELECT DISTINCT u.id, u.nombres_completos, u.email_institucional
+      `SELECT u.id, u.nombres_completos, u.email_institucional,
+              array_agg(DISTINCT r.codigo::text) AS role_codes
        FROM catalogos.usuarios u
        JOIN catalogos.usuarios_roles ur ON ur.usuario_id = u.id
        JOIN catalogos.roles r           ON r.id = ur.rol_id
        WHERE r.codigo = ANY($1)
-         AND u.activo = true`,
+         AND u.activo = true
+       GROUP BY u.id, u.nombres_completos, u.email_institucional`,
       [codes],
     );
     return rows.map((row) => ({
       id: row.id,
       fullName: row.nombres_completos,
       institutionalEmail: row.email_institucional,
+      roleCodes: row.role_codes,
     }));
   }
 }

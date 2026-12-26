@@ -40,8 +40,7 @@ import { MeetingDatesValueObject } from '../../domain/value-objects/meeting-date
 import { ENTREGA_EVALUACION_HORA_CORTE } from '../../../../shared/deadlines/deadline-rules';
 import { meetingPdfUrl } from '../../../../shared/utils/meeting-pdf-url.helper';
 import { IEmailServicePort } from '../../../notifications/domain/ports/email.service.port';
-import { IUserRepository } from '../../../auth/domain/ports/user.repository.port';
-import { RoleCode } from '../../../auth/domain/enums/role.enum';
+import { MeetingRecipientsService } from './meeting-recipients.service';
 import {
   toCalendarDateString,
   toDayMonthYear,
@@ -128,8 +127,7 @@ export class CreateMeetingUseCase {
     private readonly calculateDatesService: CalculateMeetingDatesService,
     @Inject(IEmailServicePort)
     private readonly emailService: IEmailServicePort,
-    @Inject(IUserRepository)
-    private readonly userRepository: IUserRepository,
+    private readonly recipients: MeetingRecipientsService,
     private readonly evaluatorEmitter: IEvaluatorEventEmitter,
     private readonly followUpReviewers: IFollowUpReviewerSupport,
   ) {}
@@ -461,7 +459,7 @@ export class CreateMeetingUseCase {
     if (!params.protocolVersionIds?.length) return;
     let assigned: AssignedEvaluatorInfo[];
     try {
-      assigned = await this.meetingRepository.findAssignedEvaluatorsForVersions(
+      assigned = await this.recipients.findDeadlineRecipients(
         params.protocolVersionIds,
       );
     } catch (e) {
@@ -519,10 +517,7 @@ export class CreateMeetingUseCase {
         minute: '2-digit',
       }).format(params.meetingDate);
 
-      const members = await this.userRepository.findByRoleCodes([
-        RoleCode.EVALUADOR,
-        RoleCode.PRESIDENTE,
-      ]);
+      const members = await this.recipients.findCallMembers();
 
       if (!members.length) {
         this.logger.log(

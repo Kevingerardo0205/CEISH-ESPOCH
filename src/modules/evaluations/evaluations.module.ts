@@ -24,6 +24,7 @@ import { ConflictOfInterestService } from './application/services/conflict-of-in
 import { EvaluationConsolidationService } from './application/services/evaluation-consolidation.service';
 import { CallsService } from './application/services/calls.service';
 import { CreateMeetingUseCase } from './application/services/create-meeting.use-case';
+import { MeetingRecipientsService } from './application/services/meeting-recipients.service';
 import { CalculateMeetingDatesService } from './application/services/calculate-meeting-dates.service';
 import { ConvocatoriaProtocoloResultadoOrmEntity } from './infrastructure/database/entities/convocatoria-protocolo-resultado.orm-entity';
 import { AssignEvaluatorsUseCase } from './application/use-cases/assign-evaluators.use-case';
@@ -49,7 +50,6 @@ import { MeetingTypeOrmRepository } from './infrastructure/repositories/meeting-
 import { IEmailServicePort } from '../notifications/domain/ports/email.service.port';
 import type { IMeetingRepositoryPort } from './domain/ports/meeting-repository.port';
 import type { IMeetingPdfGeneratorPort } from './domain/ports/meeting-pdf-generator.port';
-import { IUserRepository } from '../auth/domain/ports/user.repository.port';
 
 import { ProtocolsModule } from '../protocols/protocols.module';
 import { forwardRef } from '@nestjs/common';
@@ -131,7 +131,7 @@ import {
         pdfGen: IMeetingPdfGeneratorPort,
         calcDates: CalculateMeetingDatesService,
         emailService: IEmailServicePort,
-        userRepo: IUserRepository,
+        recipients: MeetingRecipientsService,
         mailer: MailerNotificationAdapter,
         evaluationRepo: IEvaluationRepository,
         inheritance: InheritEvaluatorsUseCase,
@@ -142,7 +142,7 @@ import {
           pdfGen,
           calcDates,
           emailService,
-          userRepo,
+          recipients,
           buildEvaluatorAssignedBridge(mailer, 'N41'),
           // TSK-016-SG08c: revisores de informes de seguimiento.
           { candidates: evaluationRepo, eligibility: inheritance, users },
@@ -152,7 +152,7 @@ import {
         'IMeetingPdfGeneratorPort',
         CalculateMeetingDatesService,
         IEmailServicePort,
-        IUserRepository,
+        MeetingRecipientsService,
         MailerNotificationAdapter,
         IEvaluationRepository,
         InheritEvaluatorsUseCase,
@@ -160,6 +160,7 @@ import {
       ],
     },
     CalculateMeetingDatesService,
+    MeetingRecipientsService,
     PdfGeneratorService,
     DocxGeneratorService,
     ProtocolDeadlineService,
