@@ -785,7 +785,7 @@ Resultados finales: `npm test` 290 tests, 49 suites ✓ — E2E 93 tests, 7 suit
   - tests (MODIFICAR)
 - **Dependencias**: `TSK-009-N27`
 
-### Task TSK-009-N29 - [ ] PENDIENTE (spec v1.7.60; diseño aprobado por la usuaria el 26/12/2026)
+### Task TSK-009-N29 - [x] COMPLETADA (rama `feat/tsk-009-n29-datos-nueva-convocatoria`, commit de código `5a612cd`; spec v1.7.60)
 - **ID Único**: `TSK-009-N29`
 - **Requisito Relacionado**: `RF-09.6`, `RF-09.7` (decisiones 177 a 182). Frontend: F04-T05b (spec-ui v0.6, P1, P2 y P4).
 - **Descripción**:
@@ -817,6 +817,30 @@ Resultados finales: `npm test` 290 tests, 49 suites ✓ — E2E 93 tests, 7 suit
 - **Mutaciones mínimas**: valor por defecto con 6 y 7; quitar el 7 en `pending-protocols`; aceptar también 26 y 27 en `pending-protocols`; comparar propuestas en vez del estado 16; agregar `SECRETARIA` a los roles; quitar la unión del segundo grupo; quitar la deduplicación.
 - **Dependencias**: ninguna.
 - **Hecho cuando**: los dos endpoints cumplen RF-09.6 y RF-09.7, los correos de la convocatoria salen a los mismos destinatarios que antes, y pasan `npx tsc --noEmit`, `npx jest` y las E2E tocadas dos veces seguidas.
+- **Resultados medidos (26/12/2026)**:
+  - **Unitarias**: antes `Tests: 1960 passed` (115 suites); después `Test Suites: 116 passed, 116 total | Tests: 1975 passed, 1975 total`, dos veces.
+  - **`npx tsc --noEmit`**: solo los 2 errores previos de `test/reception-checklist-version.e2e-spec.ts:328`.
+  - **E2E nueva** `test/meeting-recipients.e2e-spec.ts`: 13/13, dos veces. Comprueba al final que no deja protocolos, usuarios ni convocatorias de prueba.
+  - **E2E relacionadas**, dos rondas: `meetings` 16/16, `meetings-concurrency` 3/3, `meetings-pdf` 3/3, `meetings-con-informes` 23/23, `meetings-resultado-pleno` 3/3, `meeting-pdf-real` 9/9, `meeting-candidates-deadline` 10/10, `real-db-evaluations` 65/65, `fixed-roles-matrix` 82/82, `swc-entities-boot` 2/2.
+  - **`evaluations-contract`**: 0/31 en la primera ronda por este cambio (arma el módulo a mano y le faltaba `MeetingRecipientsService`). Con el proveedor agregado, 31/31 en tres corridas.
+  - **`meetings-next`**: **NO VERIFICADA** (0/17 en las dos rondas): aborta porque falta `E2E_TEST_ACCOUNTS_PASSWORD`.
+  - **Suite E2E completa**: **NO EJECUTADO**; la corre la usuaria.
+  - **ESLint**: sin problemas nuevos; `user.typeorm.repository.ts` (14 errores) y `meetings.controller.spec.ts` (1 aviso) quedan igual que en `dev`.
+- **Mutaciones** (unitarias: 104 pruebas de 3 specs; E2E: 13 de `meeting-recipients`; todas revertidas editando, con el diff idéntico al anterior):
+
+  | # | Mutación | Unitaria que falla | E2E que falla | Unitarias | E2E |
+  |---|---|---|---|---|---|
+  | M1 | Valor por defecto con 6 y 7 | `findAssignedEvaluatorsForVersions sin estados consulta solo ASIGNADO (6)` | C2 y C5 | 1 failed, 103 passed | 2 failed, 11 passed |
+  | M2 | Quitar el 7 de `pending-protocols` | `una sola consulta para todas las versiones, con los estados 6 y 7…` | P1 | 1 failed, 103 passed | 1 failed, 12 passed |
+  | M3 | Aceptar 26 y 27 | la misma de M2 | P1 | 1 failed, 103 passed | 1 failed, 12 passed |
+  | M4 | Comparar propuestas vigentes en vez del estado 16 | `estado 16 → riskDiscrepancy true` y la de M2 | P3 | 2 failed, 102 passed | 1 failed, 12 passed |
+  | M5 | Agregar `SECRETARIA` a los roles | `pide solo los roles PRESIDENTE y EVALUADOR (la Secretaría no)` | C1 | 1 failed, 103 passed | 1 failed, 12 passed |
+  | M6 | Quitar la unión del segundo grupo | `une los dos grupos sin repetidos…` | C2 y C5 | 1 failed, 103 passed | 2 failed, 11 passed |
+  | M7 | Quitar la deduplicación de convocados | la misma de M6 | C5 | 1 failed, 103 passed | 1 failed, 12 passed |
+  | M8 | Quitar la deduplicación de `evaluators` | `persona repetida → una entrada…` | P1 | 1 failed, 103 passed | 1 failed, 12 passed |
+- **Notas**:
+  - Archivos modificados fuera de la lista inicial: `test/real-db-evaluations.e2e-spec.ts` (claves del contrato y `roleCodes` en un mock) y `test/evaluations-contract.e2e-spec.ts` (proveedor nuevo). `unscheduled-protocols-alert.service.spec.ts` y `test/meetings*.e2e-spec.ts` no hicieron falta.
+  - `CreateMeetingUseCase` recibe `MeetingRecipientsService` en lugar de `IUserRepository`; no le quedaba otro uso.
 
 ### Task TSK-SEC-01 - [ ] PENDIENTE
 - **ID Único**: `TSK-SEC-01`
